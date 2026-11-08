@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies goes into the context.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!web
+!schemas
+web/node_modules
+web/dist

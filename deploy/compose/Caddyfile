@@ -1,0 +1,24 @@
+# Behind Cloudflare (proxied): set SSL/TLS mode to Full (strict). Caddy gets its
+# certificate with the HTTP-01 challenge, which Cloudflare passes through on port 80.
+{
+	servers {
+		# Only these may say who the caller is; anyone else is who their connection says
+		#. The board's sign-in limits count by this address.
+		trusted_proxies static {$THRUM_TRUSTED_PROXIES:private_ranges}
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+{$THRUM_DOMAIN} {
+	encode zstd gzip
+	# The server accepts files up to 20 MiB; leave room for the request around them.
+	request_body {
+		max_size 25MB
+	}
+	# Leases and conversations long-poll for up to 30 s; Caddy's proxy has no read
+	# timeout by default, so nothing to raise here.
+	reverse_proxy thrum:8080 {
+		# Always overwritten, so what a caller sends in this header never reaches the board.
+		header_up X-Thrum-Client-IP {client_ip}
+	}
+}

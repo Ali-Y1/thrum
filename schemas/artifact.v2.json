@@ -1,0 +1,464 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Artifact",
+  "description": "What one station run leaves: exactly one per run, a crashed run included. An item's\ntimeline is its artifacts in order.",
+  "type": "object",
+  "properties": {
+    "body": {
+      "description": "Markdown with the sections of the station's kind and verdict\n([`required_sections`](crate::required_sections)).",
+      "type": "string"
+    },
+    "column": {
+      "description": "The column the station ran in, and its place there.",
+      "$ref": "#/$defs/State"
+    },
+    "cost": {
+      "$ref": "#/$defs/Cost"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FileRef"
+      }
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "inputs": {
+      "$ref": "#/$defs/Inputs"
+    },
+    "item": {
+      "$ref": "#/$defs/ItemKey"
+    },
+    "job": {
+      "description": "The job this run answered.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Link"
+      }
+    },
+    "model": {
+      "description": "Absent only when the run broke before a model was chosen.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelRef"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "parts": {
+      "description": "A passing spec may split its item into parts, each its own pull request:\nnone, or at least two.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartPlan"
+      }
+    },
+    "runner": {
+      "$ref": "#/$defs/RunnerRef"
+    },
+    "schema": {
+      "$ref": "#/$defs/ArtifactSchema"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "station": {
+      "$ref": "#/$defs/StationRef"
+    },
+    "step": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "summary": {
+      "description": "One paragraph, shown on the card.",
+      "type": "string"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "job",
+    "item",
+    "column",
+    "step",
+    "station",
+    "runner",
+    "started_at",
+    "finished_at",
+    "verdict",
+    "summary",
+    "body",
+    "inputs",
+    "cost"
+  ],
+  "$defs": {
+    "ArtifactSchema": {
+      "description": "Tag of the artifact format.",
+      "type": "string",
+      "enum": [
+        "artifact/v2"
+      ]
+    },
+    "Cost": {
+      "description": "What the run cost. Money in micro-dollars (1 USD = 1 000 000).",
+      "type": "object",
+      "properties": {
+        "tokens_in": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tokens_out": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usd_micros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tokens_in",
+        "tokens_out",
+        "usd_micros"
+      ]
+    },
+    "FileRef": {
+      "description": "An attached file: a screenshot, a log, a report. The bytes live in object storage,\naddressed by the digest.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "media_type",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "Inputs": {
+      "description": "What the station read: the item as the job carried it, and earlier artifacts.",
+      "type": "object",
+      "properties": {
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "item_digest": {
+          "description": "[`ItemSnapshot::digest`](crate::ItemSnapshot::digest) of the job's item.",
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_digest"
+      ]
+    },
+    "ItemKey": {
+      "description": "An org prefix, a dash and a number: SB-12.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}$"
+    },
+    "Link": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LinkKind"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "url"
+      ]
+    },
+    "LinkKind": {
+      "type": "string",
+      "enum": [
+        "pull_request",
+        "commit",
+        "run",
+        "release",
+        "item",
+        "other"
+      ]
+    },
+    "ModelRef": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "PartPlan": {
+      "description": "One part a spec splits its item into. Approving the spec files it as an item of its own.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "description": "The parts it waits for to be merged, by number: 1 is the first part.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "repository": {
+          "description": "The one repository it changes, by its name in the org.",
+          "type": "string"
+        },
+        "tasks": {
+          "description": "Its tasks, Markdown: the spec's `- [ ]` lines that belong to it.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its card's title.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "repository",
+        "tasks"
+      ]
+    },
+    "RunnerKind": {
+      "oneOf": [
+        {
+          "description": "An attached device: a laptop, a homelab or cloud machine.",
+          "type": "string",
+          "const": "device"
+        },
+        {
+          "description": "Inside a GitHub Actions job.",
+          "type": "string",
+          "const": "github"
+        },
+        {
+          "description": "A person's own Claude Code session, through the thrum plugin: they took the job\n(`claim`) and the work ran on their machine, with them watching.",
+          "type": "string",
+          "const": "session"
+        }
+      ]
+    },
+    "RunnerRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RunnerKind"
+        },
+        "run_url": {
+          "description": "The GitHub Actions run; required when `kind` is `github`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ]
+    },
+    "Sha256": {
+      "description": "A SHA-256 digest, 64 lowercase hex characters.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "State": {
+      "description": "A column of the board. The set is the same for every org; an org's\n[`Workflow`](crate::Workflow) decides which stations run in each and which moves exist.",
+      "oneOf": [
+        {
+          "description": "Filed: the chat with the reporter validates it, then the plan is written. Staff\napprove the plan.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "The specification is written; staff approve it.",
+          "type": "string",
+          "const": "spec"
+        },
+        {
+          "description": "The build implements the spec on its branch and opens a draft pull request.",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "The pull request is ready: the check runs its gates, then the review.",
+          "type": "string",
+          "const": "review"
+        },
+        {
+          "description": "Merged, so on stage: the verification runs, and a tester passes or fails it.",
+          "type": "string",
+          "const": "test"
+        },
+        {
+          "description": "Tested: the release notes are written, and it waits for the release.",
+          "type": "string",
+          "const": "ship"
+        },
+        {
+          "description": "The end: shipped (done), or it will not be done.",
+          "type": "string",
+          "const": "close"
+        }
+      ]
+    },
+    "StationKind": {
+      "description": "The kinds of station. Each kind has a fixed artifact body (`thrum-protocol` holds the\nsections), so an artifact reads the same in every org.",
+      "oneOf": [
+        {
+          "description": "Talks with the reporter until the report is confirmed and the item contract is\nwritten, or hands the item to a person.",
+          "type": "string",
+          "const": "triage"
+        },
+        {
+          "description": "Approach, files likely touched, risks and size, once an item is validated.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "The specification of an item whose plan is approved: why, requirements with\nscenarios, design, tasks and verification.",
+          "type": "string",
+          "const": "spec"
+        },
+        {
+          "description": "Implements the approved specification on its own branch and opens a draft pull\nrequest.",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "Runs the repository's gates on the pull request and records their counts.",
+          "type": "string",
+          "const": "check"
+        },
+        {
+          "description": "Findings by severity, and the repository's contracts checked.",
+          "type": "string",
+          "const": "review"
+        },
+        {
+          "description": "Runs the item's verification steps on stage and suggests a verdict to the tester.",
+          "type": "string",
+          "const": "verify"
+        },
+        {
+          "description": "The changelog line and the note a client reads.",
+          "type": "string",
+          "const": "release"
+        },
+        {
+          "description": "The reason an item is closed, and the duplicate it points to.",
+          "type": "string",
+          "const": "close"
+        }
+      ]
+    },
+    "StationRef": {
+      "description": "Which station definition ran.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/StationKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "version"
+      ]
+    },
+    "Verdict": {
+      "description": "A station run's verdict, carried by its artifact.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        {
+          "description": "A person has to look: questions for the reporter, or a hand-over to staff.",
+          "type": "string",
+          "const": "needs_human"
+        },
+        {
+          "description": "The run itself broke; the artifact says how.",
+          "type": "string",
+          "const": "error"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "thrum",
+  "owner": { "name": "Ali Youssef" },
+  "plugins": [
+    {
+      "name": "thrum",
+      "source": "./plugins/thrum",
+      "description": "Drive the thrum board from Claude Code: read it, talk on items, approve or send back, and run a station (/build SB-1) in this session instead of a runner."
+    }
+  ]
+}

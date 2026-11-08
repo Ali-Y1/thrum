@@ -1,0 +1,235 @@
+{
+  "schema": "workflow/v2",
+  "intake": {
+    "filed_by": [
+      "reporter",
+      "tester",
+      "staff"
+    ]
+  },
+  "stations": {
+    "plan": [
+      {
+        "station": "triage",
+        "budget": {
+          "tokens": 4000000,
+          "seconds": 3600,
+          "usd_micros": 4000000
+        }
+      },
+      {
+        "station": "plan",
+        "budget": {
+          "tokens": 4000000,
+          "seconds": 1200,
+          "usd_micros": 3000000
+        }
+      }
+    ],
+    "spec": [
+      {
+        "station": "spec",
+        "budget": {
+          "tokens": 5000000,
+          "seconds": 1200,
+          "usd_micros": 4000000
+        }
+      }
+    ],
+    "build": [
+      {
+        "station": "build",
+        "runner_labels": [
+          "build",
+          "push"
+        ],
+        "budget": {
+          "tokens": 30000000,
+          "seconds": 3600,
+          "usd_micros": 20000000
+        }
+      }
+    ],
+    "review": [
+      {
+        "station": "check",
+        "runner_labels": [
+          "build"
+        ],
+        "budget": {
+          "tokens": 5000000,
+          "seconds": 1800,
+          "usd_micros": 4000000
+        }
+      },
+      {
+        "station": "review",
+        "budget": {
+          "tokens": 5000000,
+          "seconds": 1200,
+          "usd_micros": 4000000
+        }
+      }
+    ],
+    "test": [
+      {
+        "station": "verify",
+        "runner_labels": [
+          "stage-access"
+        ],
+        "budget": {
+          "tokens": 4000000,
+          "seconds": 1800,
+          "usd_micros": 3000000
+        }
+      }
+    ],
+    "ship": [
+      {
+        "station": "release",
+        "budget": {
+          "tokens": 1000000,
+          "seconds": 300,
+          "usd_micros": 500000
+        }
+      }
+    ],
+    "close": [
+      {
+        "station": "close",
+        "budget": {
+          "tokens": 1000000,
+          "seconds": 300,
+          "usd_micros": 500000
+        }
+      }
+    ]
+  },
+  "moves": [
+    {
+      "from": "plan",
+      "to": "spec",
+      "moved_by": [
+        "staff"
+      ],
+      "requires": [
+        "plan"
+      ]
+    },
+    {
+      "from": "spec",
+      "to": "build",
+      "moved_by": [
+        "staff"
+      ],
+      "requires": [
+        "spec"
+      ]
+    },
+    {
+      "from": "spec",
+      "to": "plan",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "build",
+      "to": "spec",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "build",
+      "to": "review",
+      "moved_by": [
+        "staff",
+        "forge"
+      ]
+    },
+    {
+      "from": "review",
+      "to": "build",
+      "moved_by": [
+        "staff",
+        "forge"
+      ]
+    },
+    {
+      "from": "review",
+      "to": "test",
+      "moved_by": [
+        "staff",
+        "forge"
+      ]
+    },
+    {
+      "from": "test",
+      "to": "ship",
+      "moved_by": [
+        "tester",
+        "staff"
+      ]
+    },
+    {
+      "from": "test",
+      "to": "build",
+      "moved_by": [
+        "tester",
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "ship",
+      "to": "close",
+      "moved_by": [
+        "staff",
+        "forge"
+      ]
+    },
+    {
+      "from": "plan",
+      "to": "close",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "spec",
+      "to": "close",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "build",
+      "to": "close",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "review",
+      "to": "close",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "test",
+      "to": "close",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    }
+  ]
+}

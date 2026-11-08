@@ -1,0 +1,4 @@
+# The development cluster of scripts/dev-pg.sh. sqlx::test creates a fresh database per test
+# in it. Development credentials only; nothing secret.
+[env]
+DATABASE_URL = "postgres://thrum:thrum_dev@localhost:5440/thrum"

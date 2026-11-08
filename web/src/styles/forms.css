@@ -1,0 +1,192 @@
+/* ---- The form kit ---------------------------------------------------------- */
+.form-section {
+  border: 1px solid var(--outline-variant, var(--surface-highest));
+  border-radius: var(--radius);
+  background: var(--surface-low);
+  padding: 18px 20px;
+}
+.form-section + .form-section {
+  margin-top: 16px;
+}
+.form-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.form-section-head h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+.form-section-head p {
+  margin: 0;
+}
+.form-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.form-grid {
+  display: grid;
+  gap: 14px;
+}
+.form-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.form-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 720px) {
+  .form-grid.cols-2,
+  .form-grid.cols-3 {
+    grid-template-columns: 1fr;
+  }
+}
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.toggle-track {
+  flex: none;
+  width: 38px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 11px;
+  background: var(--surface-highest);
+  position: relative;
+  transition: background 120ms;
+}
+.toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--outline);
+  transition: transform 120ms, background 120ms;
+}
+.toggle input:checked + .toggle-track {
+  background: var(--primary);
+}
+.toggle input:checked + .toggle-track::after {
+  transform: translateX(16px);
+  background: var(--on-primary, #fff);
+}
+.toggle input:focus-visible + .toggle-track {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tag-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-container);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 6px 8px;
+  min-height: 44px;
+}
+.tag-input:focus-within {
+  border: 1.5px solid var(--primary);
+}
+.field .tag-input input {
+  flex: 1;
+  min-width: 120px;
+  background: none;
+  border: none;
+  padding: 4px;
+}
+.chip-remove {
+  display: inline-flex;
+  margin-left: 4px;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.kv-row input {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--surface-container);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 9px 12px;
+}
+.kv-row input:focus {
+  outline: none;
+  border: 1.5px solid var(--primary);
+}
+.form-card {
+  position: relative;
+  padding: 16px 48px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.form-card-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.form-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  background: var(--surface);
+  border-top: 1px solid var(--surface-highest);
+  margin-top: 16px;
+  z-index: 2;
+}
+/* Rows of a few fields each (RowList): the fields side by side, the remove button after. */
+.form-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.form-row-fields {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 12px;
+}
+.form-row-fields .field.wide {
+  grid-column: 1 / -1;
+}
+.form-row > .icon-btn {
+  margin-top: 22px;
+}
+.form-subhead {
+  margin: 4px 0 0;
+  font-size: 14px;
+}

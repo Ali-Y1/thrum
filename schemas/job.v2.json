@@ -1,0 +1,814 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Job",
+  "description": "What a runner is handed: one station on one item, in the column the item stands in, with\nwhat it may read and spend. A runner answers with exactly one\n[`Artifact`](crate::Artifact).",
+  "type": "object",
+  "properties": {
+    "approved": {
+      "description": "The artifacts a person approved on the way here, by station: the plan an item was\naccepted on, the spec it was specified on. Each is also readable.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "budget": {
+      "$ref": "#/$defs/Budget"
+    },
+    "column": {
+      "description": "The column the station runs in; the item stands there.",
+      "$ref": "#/$defs/State"
+    },
+    "conversation": {
+      "description": "The item's conversation as it stands at the lease: triage talks in it, every other\nstation reads it (the rulings people made there, their screenshots).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Conversation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "feedback": {
+      "description": "Staff's comment when they sent this station's last output back, or a person's reason\nfor the move that brought the item here (a failed test, for the build).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "item": {
+      "$ref": "#/$defs/ItemSnapshot"
+    },
+    "readable_artifacts": {
+      "description": "Earlier artifacts the station may read.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "related": {
+      "description": "Items of the org like this one, for precedent and duplicates.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RelatedItem"
+      }
+    },
+    "runner_labels": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "schema": {
+      "$ref": "#/$defs/JobSchema"
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Scope"
+      },
+      "uniqueItems": true
+    },
+    "station": {
+      "$ref": "#/$defs/StationSpec"
+    },
+    "step": {
+      "description": "The station's place among the column's stations, from 0.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "item",
+    "column",
+    "step",
+    "station",
+    "scopes",
+    "budget",
+    "issued_at",
+    "deadline"
+  ],
+  "$defs": {
+    "ActorKind": {
+      "description": "Who causes a move. The first three are people; an agent is a station running on a\nrunner; the forge is a GitHub event (branch pushed, pull request opened or merged,\nrelease published).",
+      "oneOf": [
+        {
+          "description": "A client's user who files and follows their client's items.",
+          "type": "string",
+          "const": "reporter"
+        },
+        {
+          "description": "A client's user, or staff, who signs the verification on stage.",
+          "type": "string",
+          "const": "tester"
+        },
+        {
+          "description": "Works every client of their orgs: triages, accepts, overrides.",
+          "type": "string",
+          "const": "staff"
+        },
+        {
+          "description": "A station on a runner. Never accepts, verifies, releases or overrides.",
+          "type": "string",
+          "const": "agent"
+        },
+        {
+          "description": "An event from the forge.",
+          "type": "string",
+          "const": "forge"
+        }
+      ]
+    },
+    "Budget": {
+      "description": "The ceiling for one station run. Money is in micro-dollars (1 USD = 1 000 000), so no\nfloat ever holds a cost.",
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usd_micros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tokens",
+        "seconds",
+        "usd_micros"
+      ]
+    },
+    "Contract": {
+      "description": "The item as a contract: one shape for the reporter, the agent, the developer and the\ntester.",
+      "type": "object",
+      "properties": {
+        "context": {
+          "description": "Where it happens, with pointers, not copies.",
+          "type": "string"
+        },
+        "directive": {
+          "description": "What should be true afterwards, and what is out of scope.",
+          "type": "string"
+        },
+        "verification": {
+          "description": "How a tester proves it on stage.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "directive",
+        "context",
+        "verification"
+      ]
+    },
+    "Conversation": {
+      "description": "An item's conversation as a job carries it: what was said so far, and how long the\nrunner waits for a person's next message before it ends the run.",
+      "type": "object",
+      "properties": {
+        "idle_seconds": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Message"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "idle_seconds"
+      ]
+    },
+    "Effort": {
+      "description": "How hard the agent thinks: Claude Code's effort levels.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "FileRef": {
+      "description": "An attached file: a screenshot, a log, a report. The bytes live in object storage,\naddressed by the digest.",
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "media_type",
+        "sha256",
+        "bytes"
+      ]
+    },
+    "ItemKey": {
+      "description": "An org prefix, a dash and a number: SB-12.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}$"
+    },
+    "ItemKind": {
+      "type": "string",
+      "enum": [
+        "bug",
+        "feature",
+        "task"
+      ]
+    },
+    "ItemSnapshot": {
+      "description": "The item as the board held it when the job was issued.",
+      "type": "object",
+      "properties": {
+        "blocked_by": {
+          "description": "What the item waits for before its build may start.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Wait"
+          }
+        },
+        "body": {
+          "description": "The report as written, Markdown.",
+          "type": "string"
+        },
+        "context": {
+          "description": "What the product's Report button captured: app version, page, the request id of the\nlast failed call.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "contract": {
+          "description": "Absent until triage has written it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contract"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/ItemKey"
+        },
+        "kind": {
+          "$ref": "#/$defs/ItemKind"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "links": {
+          "description": "What the forge linked to the item: its pull request, its release.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Link"
+          }
+        },
+        "part_of": {
+          "description": "The item is one part of another: the build changes only its repository and\ndoes only its tasks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartOf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parts": {
+          "description": "The item is split: its parts carry the work, each with its own pull request.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSummary"
+          }
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Repository"
+          }
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "title",
+        "state",
+        "body"
+      ]
+    },
+    "JobSchema": {
+      "description": "Tag of the job format.",
+      "type": "string",
+      "enum": [
+        "job/v2"
+      ]
+    },
+    "Link": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LinkKind"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "url"
+      ]
+    },
+    "LinkKind": {
+      "type": "string",
+      "enum": [
+        "pull_request",
+        "commit",
+        "run",
+        "release",
+        "item",
+        "other"
+      ]
+    },
+    "Message": {
+      "description": "One message of an item's conversation.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "body": {
+          "description": "Markdown; may be empty when the message carries files.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Screenshots and other files sent with the message.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileRef"
+          }
+        },
+        "from": {
+          "description": "A reporter, a tester, staff, or the agent.",
+          "$ref": "#/$defs/ActorKind"
+        },
+        "id": {
+          "description": "The board's id; a later message has a larger one.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "name": {
+          "description": "The person's name; absent for the agent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "from",
+        "body"
+      ]
+    },
+    "Outcome": {
+      "description": "How a closed item ended.",
+      "oneOf": [
+        {
+          "description": "It shipped: it reached Close from Ship.",
+          "type": "string",
+          "const": "done"
+        },
+        {
+          "description": "It will not be done: a duplicate, cannot reproduce, out of scope.",
+          "type": "string",
+          "const": "wont_do"
+        }
+      ]
+    },
+    "PartOf": {
+      "description": "The item this part belongs to, and the part's share of the work.",
+      "type": "object",
+      "properties": {
+        "number": {
+          "description": "Its place among the parent's parts, from 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parent": {
+          "$ref": "#/$defs/ItemKey"
+        },
+        "parent_title": {
+          "type": "string"
+        },
+        "repository": {
+          "description": "The one repository this part changes.",
+          "type": "string"
+        },
+        "siblings": {
+          "description": "The parent's other parts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSummary"
+          }
+        },
+        "tasks": {
+          "description": "This part's tasks, Markdown: the spec's tasks that belong to it.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "parent",
+        "parent_title",
+        "number",
+        "repository",
+        "tasks"
+      ]
+    },
+    "PartSummary": {
+      "description": "One part of a split item, as it stands.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/ItemKey"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Link"
+          }
+        },
+        "number": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "repository": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "number",
+        "title",
+        "repository",
+        "state"
+      ]
+    },
+    "RelatedItem": {
+      "description": "An item like the job's, found by the board: its key, where it stands, and what its latest\nspec, plan or close note said.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/ItemKey"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Outcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        },
+        "summary": {
+          "description": "The summary of its latest spec, plan, close note or triage, in that preference.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "title",
+        "state"
+      ]
+    },
+    "Repository": {
+      "type": "object",
+      "properties": {
+        "git_ref": {
+          "description": "Branch, tag or commit to check out; the default branch when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "github": {
+          "description": "`owner/name` on GitHub: where the build station opens its pull request.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url"
+      ]
+    },
+    "Scope": {
+      "description": "What a job's credential may do. Nothing beyond the one item it was issued for.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "read_item",
+            "read_artifacts",
+            "write_artifact"
+          ]
+        },
+        {
+          "description": "Read the item's conversation as it goes on.",
+          "type": "string",
+          "const": "read_messages"
+        },
+        {
+          "description": "Post to the item's conversation.",
+          "type": "string",
+          "const": "write_message"
+        }
+      ]
+    },
+    "Sha256": {
+      "description": "A SHA-256 digest, 64 lowercase hex characters.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "State": {
+      "description": "A column of the board. The set is the same for every org; an org's\n[`Workflow`](crate::Workflow) decides which stations run in each and which moves exist.",
+      "oneOf": [
+        {
+          "description": "Filed: the chat with the reporter validates it, then the plan is written. Staff\napprove the plan.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "The specification is written; staff approve it.",
+          "type": "string",
+          "const": "spec"
+        },
+        {
+          "description": "The build implements the spec on its branch and opens a draft pull request.",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "The pull request is ready: the check runs its gates, then the review.",
+          "type": "string",
+          "const": "review"
+        },
+        {
+          "description": "Merged, so on stage: the verification runs, and a tester passes or fails it.",
+          "type": "string",
+          "const": "test"
+        },
+        {
+          "description": "Tested: the release notes are written, and it waits for the release.",
+          "type": "string",
+          "const": "ship"
+        },
+        {
+          "description": "The end: shipped (done), or it will not be done.",
+          "type": "string",
+          "const": "close"
+        }
+      ]
+    },
+    "StationKind": {
+      "description": "The kinds of station. Each kind has a fixed artifact body (`thrum-protocol` holds the\nsections), so an artifact reads the same in every org.",
+      "oneOf": [
+        {
+          "description": "Talks with the reporter until the report is confirmed and the item contract is\nwritten, or hands the item to a person.",
+          "type": "string",
+          "const": "triage"
+        },
+        {
+          "description": "Approach, files likely touched, risks and size, once an item is validated.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "The specification of an item whose plan is approved: why, requirements with\nscenarios, design, tasks and verification.",
+          "type": "string",
+          "const": "spec"
+        },
+        {
+          "description": "Implements the approved specification on its own branch and opens a draft pull\nrequest.",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "Runs the repository's gates on the pull request and records their counts.",
+          "type": "string",
+          "const": "check"
+        },
+        {
+          "description": "Findings by severity, and the repository's contracts checked.",
+          "type": "string",
+          "const": "review"
+        },
+        {
+          "description": "Runs the item's verification steps on stage and suggests a verdict to the tester.",
+          "type": "string",
+          "const": "verify"
+        },
+        {
+          "description": "The changelog line and the note a client reads.",
+          "type": "string",
+          "const": "release"
+        },
+        {
+          "description": "The reason an item is closed, and the duplicate it points to.",
+          "type": "string",
+          "const": "close"
+        }
+      ]
+    },
+    "StationSpec": {
+      "description": "The station definition a job runs.",
+      "type": "object",
+      "properties": {
+        "effort": {
+          "description": "How hard the agent thinks; the runner's own default when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "instructions": {
+          "description": "The station's instructions to the agent, Markdown.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/StationKind"
+        },
+        "model": {
+          "description": "The model to run; the runner's own default when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "version",
+        "instructions"
+      ]
+    },
+    "Until": {
+      "description": "What a \"blocked by\" link waits for: how far its blocker must get.",
+      "oneOf": [
+        {
+          "description": "Merged: in Test, Ship, or done.",
+          "type": "string",
+          "const": "merged"
+        },
+        {
+          "description": "A tester passed it: in Ship, or done.",
+          "type": "string",
+          "const": "verified"
+        },
+        {
+          "description": "The release holding it is tagged: done.",
+          "type": "string",
+          "const": "released"
+        }
+      ]
+    },
+    "Wait": {
+      "description": "A \"blocked by\" link: the item waits until `key` gets to `until`.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/ItemKey"
+        },
+        "reached": {
+          "description": "The blocker got there.",
+          "type": "boolean"
+        },
+        "state": {
+          "description": "Where the blocker stands.",
+          "$ref": "#/$defs/State"
+        },
+        "until": {
+          "$ref": "#/$defs/Until"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "until",
+        "state",
+        "reached"
+      ]
+    }
+  }
+}

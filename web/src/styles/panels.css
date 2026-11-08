@@ -1,0 +1,140 @@
+/* ---- Panels, tabs ----------------------------------------------------------------- */
+
+/* A bordered block with a header strip: where one thing ends and the next begins. */
+.panel {
+  background: var(--surface-low);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+}
+.panel.attention {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px 4px 14px;
+  background: var(--panel-head);
+  border-bottom: 1px solid var(--border);
+  border-radius: 11px 11px 0 0;
+}
+.panel.attention > .panel-head {
+  background: color-mix(in srgb, var(--primary) 12%, var(--panel-head));
+  color: var(--primary);
+}
+.panel-head h3 {
+  font-size: 13px;
+  font-weight: 650;
+}
+.panel-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+.panel-trailing {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  min-width: 0;
+}
+.panel-body.flush {
+  display: block;
+  padding: 0;
+}
+/* A card of a stand-alone page is a row here: the panel is its border. */
+.panel-body > .card.list-row {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+}
+.panel-body.flush > .list > .list-row:first-child {
+  border-top: 0;
+}
+
+/* Sticks under the top bar (60px, `tabsStickTop` in common.tsx). */
+.tabbed {
+  scroll-margin-top: 60px;
+}
+.tabs {
+  position: sticky;
+  top: 60px;
+  z-index: 4;
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--on-surface-variant);
+  font-weight: 600;
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--on-surface);
+}
+.tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+.tab:focus-visible {
+  outline-offset: -2px;
+}
+.tab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--surface-high);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.tab-count.alert {
+  background: var(--error);
+  color: var(--surface-low);
+}
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+}
+.tab-panel[hidden] {
+  display: none;
+}
+
+.clamp {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.clamp-body {
+  width: 100%;
+  min-width: 0;
+}
+.clamp-body.cut {
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 64px), transparent);
+}

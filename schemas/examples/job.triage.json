@@ -1,0 +1,72 @@
+{
+  "schema": "job/v2",
+  "id": "0192f0a0-0000-7000-8000-000000000001",
+  "item": {
+    "key": "EX-12",
+    "kind": "bug",
+    "title": "Totals sit outside the box on the statement",
+    "state": "plan",
+    "body": "The amounts at the top of the statement are outside the box.",
+    "context": {
+      "app_version": "1.4.0",
+      "page": "/reports/statement",
+      "role": "accountant"
+    },
+    "repositories": [
+      {
+        "name": "example-app",
+        "url": "https://github.com/example/example-app",
+        "github": "example/example-app"
+      }
+    ]
+  },
+  "column": "plan",
+  "step": 0,
+  "station": {
+    "kind": "triage",
+    "name": "triage",
+    "version": "1",
+    "instructions": "Talk with the reporter until the report is confirmed, then write the item contract.",
+    "model": "opus",
+    "effort": "high"
+  },
+  "conversation": {
+    "idle_seconds": 600,
+    "messages": [
+      {
+        "id": 1,
+        "at": "2026-10-17T08:59:30Z",
+        "from": "reporter",
+        "name": "Rana",
+        "body": "It is the March statement; on my phone it is worse.",
+        "files": [
+          {
+            "name": "statement.png",
+            "media_type": "image/png",
+            "sha256": "6c043a95dd43f123ccc16ed42802fff8fa70fd20b0c49f77c814a44a1e2f3549",
+            "bytes": 48213
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "at": "2026-10-17T08:59:50Z",
+        "from": "agent",
+        "body": "Thank you. Do the amounts themselves look right, or only their place?"
+      }
+    ]
+  },
+  "scopes": [
+    "read_item",
+    "write_artifact",
+    "read_messages",
+    "write_message"
+  ],
+  "budget": {
+    "tokens": 4000000,
+    "seconds": 3600,
+    "usd_micros": 4000000
+  },
+  "issued_at": "2026-10-17T09:00:00Z",
+  "deadline": "2026-10-17T09:15:00Z"
+}

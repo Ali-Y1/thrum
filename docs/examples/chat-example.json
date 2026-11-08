@@ -1,0 +1,55 @@
+{
+  "roles": ["staff", "reporter", "tester"],
+  "instructions": "You are the assistant of the acme board. Acme is accounting software for small shops; the people you talk to report problems with it (reporters and testers, who work at a shop) or build it (staff). Answer about items from what the board says, quote their keys (SB-12), and say plainly when you cannot find something. Before proposing to file an item, search for one that already describes the problem and offer to write in it instead. Never promise a date or a fix.",
+  "models": {
+    "claude-haiku-5-5": { "input_per_mtok": "1.00", "output_per_mtok": "5.00" },
+    "claude-sonnet-5-5": { "input_per_mtok": "3.00", "output_per_mtok": "15.00" }
+  },
+  "max_price_per_mtok": { "input": "3.00", "output": "15.00" },
+  "jev": {
+    "model": "typesafe/jev-1.13",
+    "timeout_seconds": 20,
+    "instructions": "How much reasoning does the assistant need to answer the person's last message well? It reads the board with a command-line tool and may propose filing or changing items. Pick the simplest step that is enough."
+  },
+  "default": { "model": "claude-sonnet-5-5", "effort": "medium" },
+  "tiers": [
+    {
+      "complexity": "simple",
+      "criteria": "A greeting, a thank-you, or one fact about one named item: its state, who it waits for, its last message.",
+      "model": "claude-haiku-5-5",
+      "effort": "low"
+    },
+    {
+      "complexity": "lookup",
+      "criteria": "Finding items by what they are about, comparing a few items, or drafting one new item from what the person described.",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium"
+    },
+    {
+      "complexity": "reasoning",
+      "criteria": "Working out whether a problem is already reported across many items, explaining why an item stands where it does from its timeline and conversation, or planning several changes at once.",
+      "model": "claude-sonnet-5-5",
+      "effort": "high"
+    }
+  ],
+  "actions": {
+    "reporter": ["file_item", "say", "follow_up"],
+    "tester": ["file_item", "say", "follow_up"],
+    "staff": ["file_item", "say", "move", "priority", "labels", "follow_up"]
+  },
+  "limits": {
+    "max_usd_micros_per_turn": 0,
+    "max_steps_per_turn": 12,
+    "max_messages_per_chat": 30,
+    "max_usd_micros_per_chat": 2000000,
+    "daily_usd_micros_per_user": 5000000,
+    "timezone": "Asia/Beirut"
+  },
+  "history_messages": 40,
+  "idle_seconds": 600,
+  "queue_seconds": 120,
+  "proposal_seconds": 86400,
+  "runner_labels": [],
+  "tools": ["mcp__thrum__search_items", "mcp__thrum__read_item", "Bash(thrumctl:*)"],
+  "search": { "min_similarity": 0.40, "every_word": true }
+}

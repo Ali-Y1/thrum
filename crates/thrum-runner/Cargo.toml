@@ -1,0 +1,37 @@
+[package]
+name = "thrum-runner"
+description = "Runs thrum station jobs on an attached device or inside GitHub Actions, and answers each with one artifact."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "thrum-runner"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+thrum-protocol.workspace = true
+chrono.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+thrum-lifecycle.workspace = true
+thrum-server.workspace = true
+sqlx.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

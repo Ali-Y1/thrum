@@ -1,0 +1,28 @@
+# One job per container start, on a read-only filesystem whose writable parts are memory, so nothing a
+# run leaves behind reaches the next one. See README.md here.
+name: thrum-runner
+
+services:
+  runner:
+    image: ${THRUM_RUNNER_IMAGE:-thrum-runner}
+    build:
+      context: ../..
+      dockerfile: deploy/runner/Dockerfile
+    restart: always
+    environment:
+      THRUM_SERVER: ${THRUM_SERVER:?set THRUM_SERVER in .env}
+      THRUM_RUNNER_TOKEN: ${THRUM_RUNNER_TOKEN:?set THRUM_RUNNER_TOKEN in .env}
+      THRUM_RUNNER_NAME: ${THRUM_RUNNER_NAME:-sandbox}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
+      THRUM_GITHUB_TOKEN: ${THRUM_GITHUB_TOKEN:-}
+    read_only: true
+    tmpfs:
+      - /work:mode=1777,size=4g
+      - /home/runner:mode=1777,size=512m
+      - /tmp:mode=1777,size=512m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 2

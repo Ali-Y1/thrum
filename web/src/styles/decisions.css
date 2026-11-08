@@ -1,0 +1,119 @@
+/* ---- Decisions ---------------------------------------------------- */
+
+.nav-indicator {
+  position: relative;
+}
+.nav-badge {
+  position: absolute;
+  top: -4px;
+  right: 4px;
+}
+.decision {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.decision-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.decision-item .ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.decision-question {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.decision-why {
+  margin: 0;
+}
+.decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.decision-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.decision-options legend {
+  margin-bottom: 4px;
+}
+.decision-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.decision-option.selected {
+  border-color: var(--primary);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+.decision-option input[type='radio'] {
+  margin-top: 3px;
+  flex: none;
+  accent-color: var(--primary);
+}
+.decision-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.decision-option.selected .muted {
+  color: inherit;
+  opacity: 0.85;
+}
+.decision-lesson {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.decision-lesson input {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+.decision-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.decision-history summary {
+  cursor: pointer;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.decision-asked-options {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.decision-asked-options li > span.small {
+  display: block;
+}

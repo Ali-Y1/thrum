@@ -1,0 +1,37 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-00000000002a",
+  "job": "0192f0a0-0000-7000-8000-000000000029",
+  "item": "EX-41",
+  "column": "plan",
+  "step": 0,
+  "station": {
+    "kind": "triage",
+    "name": "triage",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-opus-5-5",
+    "settings": {
+      "effort": "high"
+    }
+  },
+  "started_at": "2026-10-17T09:00:05Z",
+  "finished_at": "2026-10-17T09:02:41Z",
+  "verdict": "fail",
+  "summary": "A duplicate of EX-12: the statement's header totals overflow their box on a phone. The reporter confirmed it is the same problem.",
+  "body": "## Reason\nThe same problem as EX-12, which is being built: the header box is sized for five-figure totals. The reporter confirmed it in the chat.\n",
+  "duplicate_of": "EX-12",
+  "inputs": {
+    "item_digest": "e7d3394f2bce156a1c2af1521227c83369c430ac2510bf863a9c4c46673f00fa"
+  },
+  "cost": {
+    "tokens_in": 18400,
+    "tokens_out": 1200,
+    "usd_micros": 310000
+  }
+}

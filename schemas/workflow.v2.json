@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workflow",
+  "description": "An org's life cycle: who files, which stations run in each column in what\norder, and every move between columns with who makes it. Every org has the same\n[`State`]s; this decides the rest.",
+  "type": "object",
+  "properties": {
+    "intake": {
+      "$ref": "#/$defs/Intake"
+    },
+    "moves": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Move"
+      }
+    },
+    "schema": {
+      "$ref": "#/$defs/WorkflowSchema"
+    },
+    "stations": {
+      "description": "Each column's stations, run in order when an item enters it. A column without an\nentry runs none.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/StationStep"
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "intake",
+    "moves"
+  ],
+  "$defs": {
+    "ActorKind": {
+      "description": "Who causes a move. The first three are people; an agent is a station running on a\nrunner; the forge is a GitHub event (branch pushed, pull request opened or merged,\nrelease published).",
+      "oneOf": [
+        {
+          "description": "A client's user who files and follows their client's items.",
+          "type": "string",
+          "const": "reporter"
+        },
+        {
+          "description": "A client's user, or staff, who signs the verification on stage.",
+          "type": "string",
+          "const": "tester"
+        },
+        {
+          "description": "Works every client of their orgs: triages, accepts, overrides.",
+          "type": "string",
+          "const": "staff"
+        },
+        {
+          "description": "A station on a runner. Never accepts, verifies, releases or overrides.",
+          "type": "string",
+          "const": "agent"
+        },
+        {
+          "description": "An event from the forge.",
+          "type": "string",
+          "const": "forge"
+        }
+      ]
+    },
+    "Budget": {
+      "description": "The ceiling for one station run. Money is in micro-dollars (1 USD = 1 000 000), so no\nfloat ever holds a cost.",
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "usd_micros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tokens",
+        "seconds",
+        "usd_micros"
+      ]
+    },
+    "Effort": {
+      "description": "How hard the agent thinks: Claude Code's effort levels.",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "Intake": {
+      "description": "Who may file an item. A filed item enters the first column, Plan, and its stations run.",
+      "type": "object",
+      "properties": {
+        "filed_by": {
+          "description": "People only.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActorKind"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "filed_by"
+      ]
+    },
+    "Move": {
+      "description": "One move between two columns.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/State"
+        },
+        "moved_by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActorKind"
+          },
+          "uniqueItems": true
+        },
+        "reason": {
+          "description": "A person making it says why; the reason becomes the feedback of the first station\nof `to`.",
+          "type": "boolean"
+        },
+        "requires": {
+          "description": "Stations of `from` whose latest artifact on the item must have passed: approving a\nplan waits for one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StationKind"
+          },
+          "uniqueItems": true
+        },
+        "to": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "moved_by"
+      ]
+    },
+    "State": {
+      "description": "A column of the board. The set is the same for every org; an org's\n[`Workflow`](crate::Workflow) decides which stations run in each and which moves exist.",
+      "oneOf": [
+        {
+          "description": "Filed: the chat with the reporter validates it, then the plan is written. Staff\napprove the plan.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "The specification is written; staff approve it.",
+          "type": "string",
+          "const": "spec"
+        },
+        {
+          "description": "The build implements the spec on its branch and opens a draft pull request.",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "The pull request is ready: the check runs its gates, then the review.",
+          "type": "string",
+          "const": "review"
+        },
+        {
+          "description": "Merged, so on stage: the verification runs, and a tester passes or fails it.",
+          "type": "string",
+          "const": "test"
+        },
+        {
+          "description": "Tested: the release notes are written, and it waits for the release.",
+          "type": "string",
+          "const": "ship"
+        },
+        {
+          "description": "The end: shipped (done), or it will not be done.",
+          "type": "string",
+          "const": "close"
+        }
+      ]
+    },
+    "StationKind": {
+      "description": "The kinds of station. Each kind has a fixed artifact body (`thrum-protocol` holds the\nsections), so an artifact reads the same in every org.",
+      "oneOf": [
+        {
+          "description": "Talks with the reporter until the report is confirmed and the item contract is\nwritten, or hands the item to a person.",
+          "type": "string",
+          "const": "triage"
+        },
+        {
+          "description": "Approach, files likely touched, risks and size, once an item is validated.",
+          "type": "string",
+          "const": "plan"
+        },
+        {
+          "description": "The specification of an item whose plan is approved: why, requirements with\nscenarios, design, tasks and verification.",
+          "type": "string",
+          "const": "spec"
+        },
+        {
+          "description": "Implements the approved specification on its own branch and opens a draft pull\nrequest.",
+          "type": "string",
+          "const": "build"
+        },
+        {
+          "description": "Runs the repository's gates on the pull request and records their counts.",
+          "type": "string",
+          "const": "check"
+        },
+        {
+          "description": "Findings by severity, and the repository's contracts checked.",
+          "type": "string",
+          "const": "review"
+        },
+        {
+          "description": "Runs the item's verification steps on stage and suggests a verdict to the tester.",
+          "type": "string",
+          "const": "verify"
+        },
+        {
+          "description": "The changelog line and the note a client reads.",
+          "type": "string",
+          "const": "release"
+        },
+        {
+          "description": "The reason an item is closed, and the duplicate it points to.",
+          "type": "string",
+          "const": "close"
+        }
+      ]
+    },
+    "StationStep": {
+      "description": "One station in a column. A column's stations run in the order listed: each\nstarts when the one before it passed.",
+      "type": "object",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/Budget"
+        },
+        "effort": {
+          "description": "How hard it thinks when nothing earlier on the item chose, and the most an artifact may\nask for: a higher effort runs at this one. The runner's own default when\nabsent, and then no ceiling.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "description": "The model the agent runs (`opus`, `sonnet`, or a full name) when nothing earlier on the\nitem chose one, and the most an artifact may ask for: an ask of a higher family runs at\nthis one. The runner's own default when absent, and then no ceiling.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runner_labels": {
+          "description": "Labels a runner must carry to take the job (`build`, `stage-access`, …); empty means\nany runner.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "station": {
+          "$ref": "#/$defs/StationKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "station",
+        "budget"
+      ]
+    },
+    "WorkflowSchema": {
+      "description": "Tag of the configuration format.",
+      "type": "string",
+      "enum": [
+        "workflow/v2"
+      ]
+    }
+  }
+}

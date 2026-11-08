@@ -1,0 +1,101 @@
+/* ---- Motion ------------------------------------------------------------------------ */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7) rotate(-8deg);
+  }
+}
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.btn {
+  transition: filter 0.15s, background 0.15s, border-color 0.15s, transform 0.1s ease;
+}
+.btn:not(:disabled):active,
+.icon-btn:not(:disabled):active {
+  transform: scale(0.96);
+}
+.icon-btn {
+  transition: background 0.15s, transform 0.1s ease;
+}
+.backdrop {
+  animation: fade-in 0.16s ease both;
+}
+.dialog {
+  animation: dialog-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+.tab {
+  transition: color 0.15s, border-color 0.15s;
+}
+.tab-panel:not([hidden]) {
+  animation: rise 0.22s ease both;
+}
+.panel {
+  transition: border-color 0.2s;
+}
+.settings-main .panel,
+.settings-main .fold-box:not(.plain) {
+  animation: rise 0.3s ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-main,
+  .settings-mark,
+  .set-list > *,
+  .stat,
+  .stat-meter > span,
+  .pipe-column,
+  .backdrop,
+  .dialog,
+  .tab-panel:not([hidden]),
+  .settings-main .panel,
+  .settings-main .fold-box:not(.plain) {
+    animation: none;
+  }
+  .settings-pill,
+  .fold,
+  .fold-inner,
+  .fold-chevron,
+  .set-actions,
+  .set-icon,
+  .set-chevron,
+  .pipe-step,
+  .btn,
+  .icon-btn {
+    transition: none;
+  }
+  .btn:not(:disabled):active,
+  .icon-btn:not(:disabled):active {
+    transform: none;
+  }
+  .pipe-step:hover:not(:disabled),
+  .set-row:hover .set-icon,
+  .set-row.clickable:hover .set-chevron {
+    transform: none;
+  }
+}

@@ -1,0 +1,154 @@
+/* ---- Dialogs, menus, toasts ------------------------------------------------------ */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgb(0 0 0 / 0.4);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.dialog {
+  background: var(--surface-low);
+  border-radius: 20px;
+  padding: 24px;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
+}
+.dialog h2 {
+  margin-bottom: 16px;
+}
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+.dialog-note {
+  margin: -8px 0 8px;
+}
+.pick-list {
+  display: flex;
+  flex-direction: column;
+}
+.pick-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.pick-option:hover {
+  background: var(--hover);
+}
+.pick-label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.image-viewer {
+  max-width: calc(100vw - 64px);
+}
+.image-viewer img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 160px);
+  margin: 0 auto;
+  border-radius: 8px;
+}
+.secret {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.secret-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.secret-value {
+  display: block;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-container);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+  user-select: all;
+}
+
+.menu {
+  position: relative;
+}
+.menu-list {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  z-index: 30;
+  min-width: 240px;
+  padding: 6px 0;
+  background: var(--surface-low);
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+.menu-list hr {
+  border: 0;
+  border-top: 1px solid var(--outline-variant);
+  margin: 6px 0;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--on-surface);
+  cursor: pointer;
+}
+.menu-item svg {
+  color: var(--on-surface-variant);
+}
+.menu-item:hover:not(.static) {
+  background: var(--hover);
+}
+.menu-item.static {
+  cursor: default;
+}
+.menu-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, calc(100vw - 32px));
+}
+.toast {
+  background: var(--on-surface);
+  color: var(--surface);
+  padding: 12px 16px;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}

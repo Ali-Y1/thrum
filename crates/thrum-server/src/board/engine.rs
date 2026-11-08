@@ -1,0 +1,1695 @@
+//! The board's rules in motion: filing, moving, the stations each column runs in order, jobs,
+//! artifacts and forge events. Every function takes the connection of an open
+//! transaction and leaves it consistent.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use chrono::{Duration, Utc};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use sqlx::types::Json;
+use thrum_lifecycle::{
+    ActorKind, MoveError, Outcome, Standing, State, StationKind, StationStep, Verdict, Workflow,
+};
+use thrum_protocol::{
+    Artifact, Contract, Conversation, ItemKey, ItemKind, ItemSnapshot, Job, JobSchema, Link,
+    LinkKind, Message, Repository, Scope, StationSpec, section_text,
+};
+use uuid::Uuid;
+
+use crate::db::{self, ItemRow, JobRow, OrgRow, from_text, text_of};
+use crate::error::{AppError, AppResult};
+use crate::{
+    automation::auto_fix, board::decisions, board::epics, board::follow_ups, board::lessons,
+    board::messages, board::parts, board::stations, board::thinking, triage::duplicates,
+    triage::related, triage::sort,
+};
+
+/// Who acts. People carry their user id; agents and the forge do not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Actor {
+    pub kind: ActorKind,
+    pub user_id: Option<Uuid>,
+}
+
+impl Actor {
+    pub fn person(kind: ActorKind, user_id: Uuid) -> Actor {
+        Actor {
+            kind,
+            user_id: Some(user_id),
+        }
+    }
+
+    pub fn agent() -> Actor {
+        Actor {
+            kind: ActorKind::Agent,
+            user_id: None,
+        }
+    }
+
+    pub fn forge() -> Actor {
+        Actor {
+            kind: ActorKind::Forge,
+            user_id: None,
+        }
+    }
+}
+
+/// Where `item` stands: its column, and how it ended once closed.
+pub fn standing(item: &ItemRow) -> AppResult<Standing> {
+    Ok(Standing {
+        state: item.column()?,
+        outcome: item.outcome.as_deref().map(from_text).transpose()?,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Timeline
+
+pub async fn event(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    kind: &str,
+    actor: Actor,
+    data: Value,
+) -> AppResult<()> {
+    record(
+        conn,
+        item_id,
+        kind,
+        actor.kind.as_str(),
+        actor.user_id,
+        data,
+    )
+    .await
+}
+
+/// An event the board itself causes: a job queued, a lease lost, a cap reached.
+pub async fn system_event(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    kind: &str,
+    data: Value,
+) -> AppResult<()> {
+    record(conn, item_id, kind, "system", None, data).await
+}
+
+async fn record(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    kind: &str,
+    actor_kind: &str,
+    user_id: Option<Uuid>,
+    data: Value,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO events (item_id, kind, actor_kind, actor_user_id, data) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(item_id)
+    .bind(kind)
+    .bind(actor_kind)
+    .bind(user_id)
+    .bind(data)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE items SET updated_at = now() WHERE id = $1")
+        .bind(item_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// Filing
+
+pub struct NewItem {
+    pub title: String,
+    pub body: String,
+    pub kind: ItemKind,
+    pub context: BTreeMap<String, String>,
+    /// Screenshots filed with the report: they open the conversation, before any station
+    /// reads it.
+    pub files: Vec<thrum_protocol::FileRef>,
+    /// The shipped item it follows up, checked by `follow_ups::file`.
+    pub follows_up: Option<Uuid>,
+}
+
+/// File an item into Plan; the column's first station (the chat) starts. `space_id` is
+/// `None` for an internal item.
+pub async fn file_item(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    project: &db::ProjectRow,
+    space_id: Option<Uuid>,
+    reporter_id: Option<Uuid>,
+    actor: Actor,
+    new: NewItem,
+) -> AppResult<ItemRow> {
+    org.workflow.may_file(actor.kind)?;
+    if new.title.trim().is_empty() {
+        return Err(AppError::invalid("an item needs a title", Vec::new()));
+    }
+    let number = next_number(conn, org).await?;
+    let id = Uuid::new_v4();
+    let key = format!("{}-{number}", org.key);
+    let column = Workflow::FIRST;
+    sqlx::query(
+        "INSERT INTO items (id, org_id, number, key, project_id, space_id, reporter_id, kind, title, body, state, context, follows_up_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+    )
+    .bind(id)
+    .bind(org.id)
+    .bind(number)
+    .bind(&key)
+    .bind(project.id)
+    .bind(space_id)
+    .bind(reporter_id)
+    .bind(text_of(new.kind))
+    .bind(new.title.trim())
+    .bind(&new.body)
+    .bind(column.as_str())
+    .bind(Json(&new.context))
+    .bind(new.follows_up)
+    .execute(&mut *conn)
+    .await?;
+    event(conn, id, "filed", actor, json!({ "state": column })).await?;
+    // A follow-up's conversation opens with what it follows up, before its first station.
+    let opening = match new.follows_up {
+        Some(origin) => {
+            let item = db::item_by_id(conn, id, false).await?;
+            follow_ups::linked(conn, &item, origin, actor).await?
+        }
+        None => String::new(),
+    };
+    if !opening.is_empty() || !new.files.is_empty() {
+        messages::post(conn, id, actor, None, &opening, &new.files).await?;
+    }
+    start_column(conn, org, id, None).await?;
+    db::item_by_id(conn, id, false).await
+}
+
+/// The org's next item number, taken: items and epics share one sequence (`SB-25`).
+pub(crate) async fn next_number(conn: &mut PgConnection, org: &OrgRow) -> AppResult<i64> {
+    Ok(sqlx::query_scalar(
+        "UPDATE orgs SET next_number = next_number + 1 WHERE id = $1 RETURNING next_number - 1",
+    )
+    .bind(org.id)
+    .fetch_one(conn)
+    .await?)
+}
+
+// ---------------------------------------------------------------------------------------
+// Moves
+
+/// Ask for a move. It commits at once: there are no gates. A person making a move
+/// that needs a reason gives it; it is kept on the timeline and becomes the feedback of the
+/// first station of the column entered.
+pub async fn request_move(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    to: State,
+    actor: Actor,
+    reason: Option<&str>,
+) -> AppResult<()> {
+    let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+    let from: State = item.column()?;
+    if parts::has_parts(conn, item.id).await?
+        && !(actor.kind.is_person() && thrum_lifecycle::person_may_move_parent(from, to))
+    {
+        return Err(AppError::invalid(
+            format!(
+                "{}'s work is in its parts, and it follows them; a person passes or fails its \
+                 test, or closes it",
+                item.key
+            ),
+            Vec::new(),
+        ));
+    }
+    let plan = org.workflow.plan_move(from, to, actor.kind)?;
+    if plan.reason && reason.is_none() {
+        return Err(MoveError::ReasonRequired { from, to }.into());
+    }
+    for station in &plan.requires {
+        // A part has no plan or spec of its own: it carries its parent's.
+        let holder = match item.parent_id {
+            Some(parent) if !station.runs_on_part() => parent,
+            _ => item.id,
+        };
+        let passed = match latest_artifact(conn, holder, *station).await? {
+            Some((id, Verdict::Pass)) => Some(id),
+            _ => None,
+        };
+        let Some(approved) = passed else {
+            return Err(MoveError::RequirementNotMet {
+                from,
+                to,
+                station: *station,
+            }
+            .into());
+        };
+        // What it asked staff is answered before it is approved.
+        let open = decisions::open_on(conn, approved).await?;
+        if open > 0 {
+            return Err(AppError::conflict(format!(
+                "answer the open decisions first: the {station} of {} has {open} open",
+                item.key
+            )));
+        }
+    }
+    commit_move(
+        conn,
+        org,
+        item.id,
+        from,
+        to,
+        actor,
+        &plan.requires,
+        plan.outcome,
+        reason,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn commit_move(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    from: State,
+    to: State,
+    actor: Actor,
+    requires: &[StationKind],
+    outcome: Option<Outcome>,
+    reason: Option<&str>,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE items SET state = $2, outcome = $3, updated_at = now(), \
+         behind = behind AND $2 NOT IN ('test', 'ship', 'close') WHERE id = $1",
+    )
+    .bind(item_id)
+    .bind(to.as_str())
+    .bind(outcome.map(Outcome::as_str))
+    .execute(&mut *conn)
+    .await?;
+    cancel_column_runs(conn, item_id, from).await?;
+    // Done with marks the sort set: they were right.
+    if outcome == Some(Outcome::Done) {
+        crate::triage::examples::confirm(conn, item_id).await?;
+    }
+    let mut data = json!({ "from": from, "to": to });
+    if let Some(reason) = reason {
+        data["reason"] = json!(reason);
+    }
+    if let Some(outcome) = outcome {
+        data["outcome"] = json!(outcome);
+    }
+    let mut approved = serde_json::Map::new();
+    for station in requires {
+        if let Some((id, Verdict::Pass)) = latest_artifact(conn, item_id, *station).await? {
+            sqlx::query(
+                "UPDATE items SET approved = approved || jsonb_build_object($2::text, $3::text) WHERE id = $1",
+            )
+            .bind(item_id)
+            .bind(station.as_str())
+            .bind(id.to_string())
+            .execute(&mut *conn)
+            .await?;
+            approved.insert(station.as_str().to_owned(), json!(id));
+        }
+    }
+    if !approved.is_empty() {
+        data["approved"] = Value::Object(approved);
+    }
+    event(conn, item_id, "moved", actor, data).await?;
+    // Nothing leaves Close, so `from` held no outcome.
+    epics::member_moved(conn, item_id, Standing::open(from)).await?;
+    // Its duplicates' reporters hear where it went.
+    duplicates::original_moved(conn, item_id, to).await?;
+    if requires.contains(&StationKind::Spec) {
+        parts::split_from_spec(conn, org, item_id, actor).await?;
+    }
+    start_column(conn, org, item_id, reason).await?;
+    parts::settle(conn, org, item_id).await?;
+    if to == State::Ship {
+        // What a release already holds closes at once.
+        Box::pin(crate::board::releases::entered_ship(conn, org, item_id)).await?;
+    }
+    Ok(())
+}
+
+/// A passing verification ships the item when its project says so: the board's
+/// move, Test → Ship, once nothing else runs in Test and the workflow has that move. A
+/// verification that does not pass leaves it in Test, where a tester passes or fails it.
+async fn ship_on_verify(conn: &mut PgConnection, org: &OrgRow, item_id: Uuid) -> AppResult<()> {
+    let item = db::item_by_id(conn, item_id, true).await?;
+    if item.state.as_deref() != Some(State::Test.as_str()) {
+        return Ok(());
+    }
+    let on: bool = sqlx::query_scalar("SELECT ship_on_verify FROM projects WHERE id = $1")
+        .bind(item.project_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE item_id = $1 AND column_state = 'test' \
+                        AND status IN ('queued', 'leased'))",
+    )
+    .bind(item_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let has_move = org
+        .workflow
+        .moves
+        .iter()
+        .any(|m| m.from == State::Test && m.to == State::Ship);
+    if !on || open || !has_move {
+        return Ok(());
+    }
+    system_move(
+        conn,
+        org,
+        item_id,
+        State::Test,
+        State::Ship,
+        json!({ "ship_on_verify": true }),
+        None,
+    )
+    .await
+}
+
+/// The board moves the item itself, `from` → `to`: no person and no
+/// forge asked, so the move is recorded with actor `system` and `extra` merged into the
+/// `moved` event. The column entered starts with `feedback`.
+pub(crate) async fn system_move(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    from: State,
+    to: State,
+    extra: Value,
+    feedback: Option<&str>,
+) -> AppResult<()> {
+    board_move(conn, org, item_id, from, to, None, None, extra, feedback).await
+}
+
+/// A move the board makes on its own rules, `from` → `to`, ending the item with `outcome` when
+/// `to` is Close: by itself (`actor` `None`, recorded as `system`) or for a person whose
+/// decision it carries out (closing a duplicate). `extra` is merged into the `moved`
+/// event; the column entered starts with `feedback`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn board_move(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    from: State,
+    to: State,
+    outcome: Option<Outcome>,
+    actor: Option<Actor>,
+    extra: Value,
+    feedback: Option<&str>,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE items SET state = $2, outcome = coalesce($3, outcome), updated_at = now(), \
+         behind = behind AND $2 NOT IN ('test', 'ship', 'close') WHERE id = $1",
+    )
+    .bind(item_id)
+    .bind(to.as_str())
+    .bind(outcome.map(Outcome::as_str))
+    .execute(&mut *conn)
+    .await?;
+    cancel_column_runs(conn, item_id, from).await?;
+    let mut data = json!({ "from": from, "to": to });
+    if let Some(outcome) = outcome {
+        data["outcome"] = json!(outcome);
+    }
+    if let (Some(data), Value::Object(extra)) = (data.as_object_mut(), extra) {
+        data.extend(extra);
+    }
+    match actor {
+        Some(actor) => event(conn, item_id, "moved", actor, data).await?,
+        None => system_event(conn, item_id, "moved", data).await?,
+    }
+    epics::member_moved(conn, item_id, Standing::open(from)).await?;
+    duplicates::original_moved(conn, item_id, to).await?;
+    start_column(conn, org, item_id, feedback).await?;
+    parts::settle(conn, org, item_id).await?;
+    if to == State::Ship {
+        Box::pin(crate::board::releases::entered_ship(conn, org, item_id)).await?;
+    }
+    Ok(())
+}
+
+/// The open runs of the column an item leaves are moot: a column's stations work on the item
+/// while it stands there.
+pub(crate) async fn cancel_column_runs(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    from: State,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE jobs SET status = 'cancelled', token_hash = NULL, finished_at = now() \
+         WHERE item_id = $1 AND status IN ('queued', 'leased') AND column_state = $2",
+    )
+    .bind(item_id)
+    .bind(from.as_str())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether `station` runs on `item` where it stands: build, check and review on parts and
+/// plain items, never on a parent with parts; close only for an item that will not be done.
+async fn runs_here(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    station: StationKind,
+) -> AppResult<bool> {
+    let split = parts::has_parts(conn, item.id).await?;
+    if !parts::station_runs(item, split, station) {
+        return Ok(false);
+    }
+    // Nor for a duplicate: the board wrote why.
+    if station == StationKind::Close
+        && (standing(item)?.is_done() || item.duplicate_of_id.is_some())
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// The item entered its column: queue the column's first station that runs on it, with
+/// `feedback` (a person's reason for the move). A build that waits for another item is not
+/// queued; it starts once nothing holds it.
+pub(crate) async fn start_column(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    feedback: Option<&str>,
+) -> AppResult<()> {
+    queue_from(conn, org, item_id, 0, feedback).await
+}
+
+/// Queue the first station from place `from` on in the item's column that runs on it.
+async fn queue_from(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    from: usize,
+    feedback: Option<&str>,
+) -> AppResult<()> {
+    let item = db::item_by_id(conn, item_id, false).await?;
+    let column: State = item.column()?;
+    let steps: Vec<StationStep> = org.workflow.stations_in(column).to_vec();
+    for (index, step) in steps.iter().enumerate().skip(from) {
+        if !runs_here(conn, &item, step.station).await? {
+            continue;
+        }
+        if step.station == StationKind::Build && parts::held_by(conn, item.id).await?.is_some() {
+            return Ok(());
+        }
+        queue_job(conn, org, item.id, column, index, step, feedback).await?;
+        return Ok(());
+    }
+    Ok(())
+}
+
+/// The station at `place` in `column` passed: the next one starts, when the item is still
+/// there.
+async fn continue_column(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    column: State,
+    place: usize,
+) -> AppResult<()> {
+    let item = db::item_by_id(conn, item_id, false).await?;
+    if item.column()? != column {
+        return Ok(());
+    }
+    queue_from(conn, org, item_id, place + 1, None).await
+}
+
+/// The station that holds the item in its column, with how its last run ended: the latest
+/// result since the item entered the column did not pass, or its run expired, and nothing
+/// runs there now. A skip clears it.
+pub async fn held(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+) -> AppResult<Option<(StationKind, Verdict)>> {
+    let column: State = item.column()?;
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE item_id = $1 AND column_state = $2 \
+                        AND status IN ('queued', 'leased'))",
+    )
+    .bind(item.id)
+    .bind(column.as_str())
+    .fetch_one(&mut *conn)
+    .await?;
+    if open {
+        return Ok(None);
+    }
+    let last: Option<(String, Value)> = sqlx::query_as(
+        "SELECT kind, data FROM events WHERE item_id = $1 \
+           AND id > (SELECT coalesce(max(id), 0) FROM events WHERE item_id = $1 AND kind IN ('filed', 'moved')) \
+           AND kind IN ('artifact', 'job_expired', 'skipped') \
+           AND coalesce(data ->> 'station', '') <> 'sort' \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(item.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((kind, data)) = last else {
+        return Ok(None);
+    };
+    let Some(station) = data["station"].as_str().and_then(|s| from_text(s).ok()) else {
+        return Ok(None);
+    };
+    if org.workflow.step(column, station).is_none() {
+        return Ok(None);
+    }
+    let verdict = match kind.as_str() {
+        "job_expired" => Verdict::Error,
+        "artifact" => match data["verdict"].as_str().map(from_text::<Verdict>) {
+            Some(Ok(v)) if v != Verdict::Pass => v,
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    Ok(Some((station, verdict)))
+}
+
+/// Staff skip a station that held the item, with the reason: the next one starts.
+pub async fn skip(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    station: StationKind,
+    reason: &str,
+    actor: Actor,
+) -> AppResult<()> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return Err(AppError::invalid(
+            "skipping a station needs a reason",
+            Vec::new(),
+        ));
+    }
+    let column: State = item.column()?;
+    let (place, _) = station_here(org, column, station)?;
+    if !matches!(held(conn, org, item).await?, Some((s, _)) if s == station) {
+        return Err(AppError::conflict(format!(
+            "the {station} station does not hold {}: only a station whose last run did not \
+             pass is skipped",
+            item.key
+        )));
+    }
+    event(
+        conn,
+        item.id,
+        "skipped",
+        actor,
+        json!({ "station": station, "reason": reason }),
+    )
+    .await?;
+    continue_column(conn, org, item.id, column, place).await
+}
+
+// ---------------------------------------------------------------------------------------
+// Jobs
+
+pub(crate) async fn snapshot(conn: &mut PgConnection, item: &ItemRow) -> AppResult<ItemSnapshot> {
+    // Only the item's project's repositories.
+    let repos: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, url, github_full_name FROM repositories WHERE project_id = $1 ORDER BY name",
+    )
+    .bind(item.project_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let links: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT kind, url, title FROM item_links WHERE item_id = $1 ORDER BY kind, url",
+    )
+    .bind(item.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let (part_of, parts, blocked_by) = parts::snapshot(conn, item).await?;
+    // A part stacked on another builds on its branch and targets it.
+    let base = parts::stack_base(conn, item).await?;
+    let own_repository = item.part.as_ref().map(|p| p.0.repository.clone());
+    Ok(ItemSnapshot {
+        key: item
+            .key
+            .parse()
+            .map_err(|e| AppError::internal(format!("stored key: {e}")))?,
+        kind: from_text(&item.kind)?,
+        title: item.title.clone(),
+        state: item.column()?,
+        body: item.body.clone(),
+        contract: item.contract.as_ref().map(|c| c.0.clone()),
+        labels: item.labels.iter().cloned().collect(),
+        context: item.context.0.clone(),
+        repositories: repos
+            .into_iter()
+            .filter_map(|(name, url, github)| {
+                let base = base
+                    .clone()
+                    .filter(|_| own_repository.as_deref() == Some(name.as_str()));
+                Some(Repository {
+                    name,
+                    url: url.parse().ok()?,
+                    git_ref: None,
+                    github,
+                    base,
+                })
+            })
+            .collect(),
+        branch: Some(item.branch()),
+        links: links
+            .into_iter()
+            .filter_map(|(kind, url, title)| {
+                Some(Link {
+                    kind: from_text(&kind).ok()?,
+                    url: url.parse().ok()?,
+                    title,
+                })
+            })
+            .collect(),
+        part_of,
+        parts,
+        blocked_by,
+    })
+}
+
+/// Queue one station run at `place` in `column`, with `feedback` when staff sent its last
+/// output back or a person's move gave a reason. `None` when the org's monthly cap is
+/// spent.
+#[allow(clippy::too_many_arguments)]
+pub async fn queue_job(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    column: State,
+    place: usize,
+    step: &StationStep,
+    feedback: Option<&str>,
+) -> AppResult<Option<Uuid>> {
+    if org.monthly_cap_usd_micros > 0 {
+        let spent = db::month_spend(conn, org.id).await?;
+        if spent >= org.monthly_cap_usd_micros {
+            system_event(
+                conn,
+                item_id,
+                "cap_reached",
+                json!({
+                    "station": step.station, "spent_usd_micros": spent,
+                    "cap_usd_micros": org.monthly_cap_usd_micros,
+                }),
+            )
+            .await?;
+            return Ok(None);
+        }
+    }
+    let item = db::item_by_id(conn, item_id, false).await?;
+    if item.is_epic() {
+        return Err(AppError::internal(format!(
+            "no station runs on an epic: {} queued nothing",
+            item.key
+        )));
+    }
+    // A new run of the station makes its open decisions moot.
+    decisions::drop_open(conn, item_id, step.station).await?;
+    // A part reads its parent's artifacts too: the plan and the spec it was split from.
+    let readable: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM artifacts WHERE (item_id = $1 OR item_id = $2) AND station <> 'sort' \
+         ORDER BY created_at, id",
+    )
+    .bind(item_id)
+    .bind(item.parent_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut scopes = BTreeSet::from([Scope::ReadItem, Scope::WriteArtifact, Scope::WriteMessage]);
+    if !readable.is_empty() {
+        scopes.insert(Scope::ReadArtifacts);
+    }
+    let feedback = feedback.map(str::trim).filter(|f| !f.is_empty());
+    // The station as this org defines it, with the lessons it learnt here.
+    let definition = stations::definition(conn, org.id, step.station).await?;
+    let learnt = lessons::active(conn, org.id, step.station).await?;
+    let lesson_ids: Vec<Uuid> = learnt.iter().map(|(id, _)| *id).collect();
+    let lesson_texts: Vec<String> = learnt.into_iter().map(|(_, text)| text).collect();
+    // Precedent and duplicates for the stations that decide what an item is and how it is done:
+    // by words here, found again by words and meaning when the job is leased.
+    let related = if finds_related(step.station) {
+        related::find(conn, &item, None, false).await?
+    } else {
+        Vec::new()
+    };
+    // The model and effort: staff's, else what an earlier artifact asked under the step's
+    // ceiling, else the step's own.
+    // A part reads its parent's sort.
+    let kept = thinking::chosen_for(conn, &item, step.station).await?;
+    let chosen = thinking::resolve(kept.as_ref(), step);
+    // The item's sort runs before a reasoning station is leased: the job waits
+    // for it, at most the sort file's timeout and a margin, and is let go with what
+    // it chose.
+    let hold = sort::holds(conn, org, &item, step.station).await?;
+    let now = Utc::now();
+    let job = Job {
+        schema: JobSchema::V3,
+        id: Uuid::new_v4(),
+        item: snapshot(conn, &item).await?,
+        column,
+        step: u32::try_from(place).unwrap_or(u32::MAX),
+        station: StationSpec {
+            kind: step.station,
+            name: step.station.as_str().to_owned(),
+            version: definition.version,
+            instructions: stations::instructions(
+                step.station,
+                &definition.body,
+                &lesson_texts,
+                feedback.is_some(),
+            ),
+            model: chosen.thinking.model,
+            effort: chosen.thinking.effort,
+            chosen_by: Some(chosen.chosen_by),
+            capped: chosen.capped,
+        },
+        readable_artifacts: readable,
+        approved: item.approved.0.clone(),
+        feedback: feedback.map(str::to_owned),
+        related,
+        // What staff keep for every station of the org and the item's project.
+        context: crate::board::context::for_job(conn, org.id, item.project_id).await?,
+        decisions: decisions::made(conn, &item).await?,
+        // The goal its plan and spec serve, and the other members.
+        epic: epics::context(conn, &item).await?,
+        // What the item it follows up shipped as.
+        follows_up: follow_ups::context(conn, &item).await?,
+        // Where a review stands in its project's fix loop.
+        auto_fix: auto_fix::of_job(conn, &item, step.station).await?,
+        // Added when a runner leases the job, with the conversation as it is then.
+        conversation: None,
+        scopes,
+        budget: step.budget,
+        runner_labels: step.runner_labels.clone(),
+        // Rewritten when a runner leases the job.
+        issued_at: now,
+        deadline: now + Duration::days(1),
+    };
+    if let Err(errors) = job.validate() {
+        let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        return Err(AppError::internal(format!(
+            "built a malformed job: {errors:?}"
+        )));
+    }
+    // clock_timestamp: jobs queued in one transaction (a split's parts) are leased in the
+    // order they were queued.
+    sqlx::query(
+        "INSERT INTO jobs (id, org_id, item_id, station, step_index, column_state, runner_labels, payload, lesson_ids, created_at, sort_hold_until) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), \
+                 clock_timestamp() + make_interval(secs => $10))",
+    )
+    .bind(job.id)
+    .bind(org.id)
+    .bind(item_id)
+    .bind(step.station.as_str())
+    .bind(i32::try_from(place).unwrap_or(i32::MAX))
+    .bind(column.as_str())
+    .bind(step.runner_labels.iter().cloned().collect::<Vec<_>>())
+    .bind(Json(&job))
+    .bind(&lesson_ids)
+    // NULL when the job does not wait for a sort.
+    .bind(hold.map(|seconds| seconds as f64))
+    .execute(&mut *conn)
+    .await?;
+    system_event(
+        conn,
+        item_id,
+        "job_queued",
+        json!({ "job_id": job.id, "station": step.station }),
+    )
+    .await?;
+    Ok(Some(job.id))
+}
+
+/// Whether jobs of `station` carry related items.
+fn finds_related(station: StationKind) -> bool {
+    matches!(
+        station,
+        StationKind::Triage | StationKind::Plan | StationKind::Spec
+    )
+}
+
+/// Hand the oldest queued job the runner's labels cover to the runner, with a fresh token.
+/// `default_idle_seconds` is the host's triage idle time, for an org that sets none.
+/// `min_similarity` is the floor of related items found by meaning.
+pub async fn lease(
+    conn: &mut PgConnection,
+    runner: &db::RunnerRow,
+    only: Option<Uuid>,
+    lease_seconds: i64,
+    default_idle_seconds: u64,
+    min_similarity: f64,
+) -> AppResult<Option<(Job, String)>> {
+    sqlx::query("UPDATE runners SET last_seen_at = now() WHERE id = $1")
+        .bind(runner.id)
+        .execute(&mut *conn)
+        .await?;
+    if runner.paused {
+        return Ok(None);
+    }
+    let row: Option<(Uuid, Uuid, Json<Job>)> = sqlx::query_as(
+        "SELECT id, item_id, payload FROM jobs \
+         WHERE org_id = $1 AND status = 'queued' AND runner_labels <@ $2::text[] \
+           AND (sort_hold_until IS NULL OR sort_hold_until < now()) \
+           AND ($3::uuid IS NULL OR id = $3) \
+           AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = jobs.item_id AND i.kind = 'epic') \
+         ORDER BY (SELECT priority_rank(coalesce(p.priority, i.priority)) FROM items i \
+                   LEFT JOIN items p ON p.id = i.parent_id WHERE i.id = jobs.item_id), \
+                  created_at, id \
+         LIMIT 1 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(runner.org_id)
+    .bind(&runner.labels)
+    .bind(only)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, item_id, Json(job))) = row else {
+        return Ok(None);
+    };
+    let (job, token) = issue(
+        conn,
+        id,
+        item_id,
+        job,
+        Holder::Runner(runner.id),
+        lease_seconds,
+        default_idle_seconds,
+        min_similarity,
+    )
+    .await?;
+    Ok(Some((job, token)))
+}
+
+/// Who holds a leased job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holder {
+    Runner(Uuid),
+    /// A person's own Claude Code session (the thrum plugin).
+    Person(Uuid),
+}
+
+/// How long a person's session holds a job it took without a heartbeat: the work runs with
+/// them, at their pace.
+pub const CLAIM_SECONDS: i64 = 4 * 3600;
+
+/// Lease job `id` to `holder` with a fresh token: the conversation and the related items as
+/// they stand, the clock.
+#[allow(clippy::too_many_arguments)]
+async fn issue(
+    conn: &mut PgConnection,
+    id: Uuid,
+    item_id: Uuid,
+    mut job: Job,
+    holder: Holder,
+    lease_seconds: i64,
+    default_idle_seconds: u64,
+    min_similarity: f64,
+) -> AppResult<(Job, String)> {
+    // The conversation as it stands now: the reporter may have written while the job waited.
+    // Triage talks in it; every other station reads it. A part shares its parent's. It waits
+    // for a person as long as the item's org says.
+    let item = db::item_by_id(conn, item_id, false).await?;
+    let idle_seconds = db::triage_idle_seconds(conn, item.org_id, default_idle_seconds).await?;
+    job.conversation = Some(Conversation {
+        idle_seconds,
+        messages: messages::after(conn, parts::conversation_of(&item), 0).await?,
+    });
+    job.scopes.insert(Scope::ReadMessages);
+    // Found again now, by words and meaning: the item was embedded after it was filed, and
+    // items like it may have been filed or embedded while the job waited.
+    if finds_related(job.station.kind) {
+        // A plan or spec also matches through earlier plans' and specs' sections.
+        let sections = matches!(job.station.kind, StationKind::Plan | StationKind::Spec);
+        job.related = related::find(conn, &item, Some(min_similarity), sections).await?;
+    }
+    let now = Utc::now();
+    let budget_seconds = i64::try_from(job.budget.seconds).unwrap_or(i64::MAX / 4);
+    job.issued_at = now;
+    job.deadline = now
+        + Duration::seconds(
+            budget_seconds
+                .max(lease_seconds)
+                .saturating_add(lease_seconds),
+        );
+    if let Err(errors) = job.validate() {
+        let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        return Err(AppError::internal(format!(
+            "leased a malformed job: {errors:?}"
+        )));
+    }
+    let (runner_id, claimed_by) = match holder {
+        Holder::Runner(r) => (Some(r), None),
+        Holder::Person(u) => (None, Some(u)),
+    };
+    let token = crate::identity::secrets::new_token();
+    sqlx::query(
+        "UPDATE jobs SET status = 'leased', runner_id = $2, claimed_by = $3, token_hash = $4, \
+         lease_expires_at = now() + make_interval(secs => $5), attempts = attempts + 1, payload = $6 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(runner_id)
+    .bind(claimed_by)
+    .bind(crate::identity::secrets::token_hash(&token))
+    .bind(lease_seconds as f64)
+    .bind(Json(&job))
+    .execute(&mut *conn)
+    .await?;
+    Ok((job, token))
+}
+
+/// Where `station` runs in `column`: its place and its step. Staff run a station only in the
+/// column it belongs to.
+pub(crate) fn station_here(
+    org: &OrgRow,
+    column: State,
+    station: StationKind,
+) -> AppResult<(usize, StationStep)> {
+    org.workflow
+        .step(column, station)
+        .map(|(place, step)| (place, step.clone()))
+        .ok_or_else(|| {
+            AppError::invalid(
+                format!("the {station} station does not run in {column}"),
+                Vec::new(),
+            )
+        })
+}
+
+/// A person takes `station`'s job on the item into their own Claude Code session (the thrum
+/// plugin): the open job when one waits, else a new one queued in the item's column. A job
+/// a runner already works on stays with it.
+pub async fn claim(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    station: StationKind,
+    actor: Actor,
+    default_idle_seconds: u64,
+    min_similarity: f64,
+) -> AppResult<(Job, String)> {
+    let user_id = actor
+        .user_id
+        .ok_or_else(|| AppError::internal("only a person claims a job"))?;
+    parts::refuse_station(conn, item, station).await?;
+    let open: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, status FROM jobs WHERE item_id = $1 AND station = $2 \
+         AND status IN ('queued', 'leased') ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+    )
+    .bind(item.id)
+    .bind(station.as_str())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let id = match open {
+        Some((id, status)) if status == "queued" => id,
+        Some(_) => {
+            return Err(AppError::conflict(format!(
+                "the {station} station is already running on {}; wait for it, or send it back",
+                item.key
+            )));
+        }
+        None => {
+            let column: State = item.column()?;
+            let (place, step) = station_here(org, column, station)?;
+            queue_job(conn, org, item.id, column, place, &step, None)
+                .await?
+                .ok_or_else(|| {
+                    AppError::conflict("the org's monthly cap is spent; no station runs")
+                })?
+        }
+    };
+    let Json(job): Json<Job> = sqlx::query_scalar("SELECT payload FROM jobs WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let (job, token) = issue(
+        conn,
+        id,
+        item.id,
+        job,
+        Holder::Person(user_id),
+        CLAIM_SECONDS,
+        default_idle_seconds,
+        min_similarity,
+    )
+    .await?;
+    event(
+        conn,
+        item.id,
+        "claimed",
+        actor,
+        json!({ "station": station, "job_id": id }),
+    )
+    .await?;
+    Ok((job, token))
+}
+
+// ---------------------------------------------------------------------------------------
+// Artifacts
+
+/// Record a runner's artifact for its leased job and apply what it decides: a pass starts
+/// the column's next station. Returns the overrun flags; refuses an artifact that is
+/// malformed or answers another job.
+pub async fn accept_artifact(
+    conn: &mut PgConnection,
+    job_row: &JobRow,
+    artifact: &Artifact,
+) -> AppResult<Vec<String>> {
+    let job = &job_row.payload.0;
+    let mut problems: Vec<String> = Vec::new();
+    if let Err(errors) = artifact.validate() {
+        problems.extend(errors.iter().map(ToString::to_string));
+    }
+    let mut flags = Vec::new();
+    if let Err(errors) = artifact.answers(job) {
+        for e in errors {
+            if e.is_mismatch() {
+                problems.push(e.to_string());
+            } else {
+                flags.push(e.to_string());
+            }
+        }
+    }
+    for file in &artifact.files {
+        let uploaded: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM job_files WHERE job_id = $1 AND name = $2 AND sha256 = $3 AND bytes = $4 AND media_type = $5",
+        )
+        .bind(job_row.id)
+        .bind(&file.name)
+        .bind(file.sha256.as_str())
+        .bind(i64::try_from(file.bytes).unwrap_or(-1))
+        .bind(&file.media_type)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if uploaded.is_none() {
+            problems.push(format!(
+                "file {:?} was not uploaded for this job",
+                file.name
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(AppError::invalid("the artifact was refused", problems));
+    }
+
+    let cost = i64::try_from(artifact.cost.usd_micros).unwrap_or(i64::MAX);
+    let tokens = i64::try_from(
+        artifact
+            .cost
+            .tokens_in
+            .saturating_add(artifact.cost.tokens_out),
+    )
+    .unwrap_or(i64::MAX);
+    sqlx::query(
+        "INSERT INTO artifacts (id, job_id, item_id, org_id, station, verdict, payload, cost_usd_micros, tokens, flags) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(artifact.id)
+    .bind(job_row.id)
+    .bind(job_row.item_id)
+    .bind(job_row.org_id)
+    .bind(artifact.station.kind.as_str())
+    .bind(artifact.verdict.as_str())
+    .bind(Json(artifact))
+    .bind(cost)
+    .bind(tokens)
+    .bind(&flags)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE jobs SET status = 'done', token_hash = NULL, finished_at = now() WHERE id = $1",
+    )
+    .bind(job_row.id)
+    .execute(&mut *conn)
+    .await?;
+    event(
+        conn,
+        job_row.item_id,
+        "artifact",
+        Actor::agent(),
+        json!({
+            "artifact_id": artifact.id, "station": artifact.station.kind,
+            "verdict": artifact.verdict, "summary": artifact.summary,
+            "cost_usd_micros": artifact.cost.usd_micros, "flags": flags,
+        }),
+    )
+    .await?;
+    // What it asks staff to choose: blocking on needs_human, open on a pass.
+    decisions::record(conn, job_row.item_id, artifact).await?;
+
+    let org = db::org_by_id(conn, job_row.org_id).await?;
+    let item = db::item_by_id(conn, job_row.item_id, true).await?;
+    match artifact.station.kind {
+        StationKind::Triage => {
+            apply_triage(conn, &item, artifact).await?;
+            link_existing_work(conn, &item, artifact).await?;
+            // A duplicate it names, and the ones the board finds outside its space.
+            duplicates::after_triage(conn, &org, &item, artifact).await?;
+        }
+        StationKind::Plan => {
+            link_existing_work(conn, &item, artifact).await?;
+            related::cited(conn, &item, job, artifact).await?;
+        }
+        StationKind::Spec => related::cited(conn, &item, job, artifact).await?,
+        StationKind::Build => apply_build(conn, &org, &item, artifact).await?,
+        StationKind::Review => auto_fix::link_reviews(conn, item.id, artifact).await?,
+        _ => {}
+    }
+    // Before the next station is queued, so it runs with what this one asked of it.
+    thinking::record_next(conn, &org.workflow, &item, artifact).await?;
+    propose_lesson(conn, &org, &item, job, artifact).await?;
+    if artifact.verdict == Verdict::Pass {
+        continue_column(
+            conn,
+            &org,
+            item.id,
+            job.column,
+            usize::try_from(job.step).unwrap_or(usize::MAX),
+        )
+        .await?;
+        match artifact.station.kind {
+            StationKind::Verify => ship_on_verify(conn, &org, item.id).await?,
+            // Fixed on the loop's way back: Review again, though the pull request is already
+            // ready.
+            StationKind::Build => auto_fix::after_build(conn, &org, item.id).await?,
+            _ => {}
+        }
+    }
+    if artifact.station.kind == StationKind::Review && job.column == State::Review {
+        auto_fix::after_review(conn, &org, item.id, artifact).await?;
+    }
+    Ok(flags)
+}
+
+/// A run that carried feedback may teach its station a rule: its `## Lesson` is
+/// kept as a proposed lesson, for staff to accept or reject.
+async fn propose_lesson(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    job: &Job,
+    artifact: &Artifact,
+) -> AppResult<()> {
+    let kind = artifact.station.kind;
+    if job.feedback.is_none() || !stations::asks_for_lessons(kind) {
+        return Ok(());
+    }
+    let Some(text) = section_text(&artifact.body, "Lesson").filter(|t| !t.trim().is_empty()) else {
+        return Ok(());
+    };
+    let id = lessons::propose(
+        conn,
+        org.id,
+        kind,
+        &text,
+        item.id,
+        artifact.id,
+        job.feedback.as_deref(),
+    )
+    .await?;
+    system_event(
+        conn,
+        item.id,
+        "lesson_proposed",
+        json!({ "lesson_id": id, "station": kind, "text": text.trim() }),
+    )
+    .await
+}
+
+/// The conversation's outcome: a pass writes the contract, and the plan starts in
+/// the same column. Questions left open mean the reporter went quiet: the item waits in Plan
+/// for them, and their next message starts the chat again.
+async fn apply_triage(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    artifact: &Artifact,
+) -> AppResult<()> {
+    if artifact.verdict == Verdict::Pass {
+        let part = |title| section_text(&artifact.body, title).unwrap_or_default();
+        let contract = Contract {
+            directive: part("Directive"),
+            context: part("Context"),
+            verification: part("Verification"),
+        };
+        sqlx::query("UPDATE items SET contract = $2 WHERE id = $1")
+            .bind(item.id)
+            .bind(Json(contract))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The pull requests a triage or a plan found already doing the item's work are
+/// linked to it, whatever its verdict but a crash: staff see them, and the review reads them.
+async fn link_existing_work(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    artifact: &Artifact,
+) -> AppResult<()> {
+    if artifact.verdict == Verdict::Error {
+        return Ok(());
+    }
+    for l in &artifact.links {
+        if l.kind == LinkKind::PullRequest {
+            link(conn, item.id, l.kind, l.url.as_str(), l.title.as_deref()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// A passing build links the pull requests it opened. The item stays in Build until a
+/// pull request is ready for review; the parts stacked on it may start.
+async fn apply_build(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    artifact: &Artifact,
+) -> AppResult<()> {
+    if artifact.verdict != Verdict::Pass {
+        return Ok(());
+    }
+    for l in &artifact.links {
+        if l.kind == LinkKind::PullRequest {
+            link(conn, item.id, l.kind, l.url.as_str(), l.title.as_deref()).await?;
+        }
+    }
+    parts::built(conn, org, item.id).await
+}
+
+/// The id and verdict of the item's latest artifact from `station`.
+pub async fn latest_artifact(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    station: StationKind,
+) -> AppResult<Option<(Uuid, Verdict)>> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, verdict FROM artifacts WHERE item_id = $1 AND station = $2 \
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(item_id)
+    .bind(station.as_str())
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(id, verdict)| Ok((id, from_text(&verdict)?)))
+        .transpose()
+}
+
+/// *Send back*: staff run `station` again on the item where it stands, with their comment as
+/// the job's feedback. The station must run in the item's column. A run of it still queued
+/// or running is cancelled first, and so are the runs of the column's stations before it:
+/// running the plan by hand makes the chat moot.
+pub async fn rerun(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    station: StationKind,
+    feedback: Option<&str>,
+    actor: Actor,
+) -> AppResult<()> {
+    parts::refuse_station(conn, item, station).await?;
+    let column: State = item.column()?;
+    let (place, step) = station_here(org, column, station)?;
+    let feedback = feedback.map(str::trim).filter(|f| !f.is_empty());
+    sqlx::query(
+        "UPDATE jobs SET status = 'cancelled', token_hash = NULL, finished_at = now() \
+         WHERE item_id = $1 AND status IN ('queued', 'leased') \
+           AND (station = $2 OR (column_state = $3 AND step_index < $4))",
+    )
+    .bind(item.id)
+    .bind(station.as_str())
+    .bind(column.as_str())
+    .bind(i32::try_from(place).unwrap_or(i32::MAX))
+    .execute(&mut *conn)
+    .await?;
+    event(
+        conn,
+        item.id,
+        "sent_back",
+        actor,
+        json!({ "station": station, "feedback": feedback }),
+    )
+    .await?;
+    queue_job(conn, org, item.id, column, place, &step, feedback).await?;
+    Ok(())
+}
+
+/// Whether the chat waits for the reporter: the item is in its column, the chat's last run
+/// asked questions, and no run of it is open.
+pub async fn waits_for_reporter(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+) -> AppResult<bool> {
+    let column: State = item.column()?;
+    if org.workflow.step(column, StationKind::Triage).is_none() {
+        return Ok(false);
+    }
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE item_id = $1 AND station = 'triage' AND status IN ('queued', 'leased'))",
+    )
+    .bind(item.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if open {
+        return Ok(false);
+    }
+    let last: Option<(String, String)> = sqlx::query_as(
+        "SELECT verdict, payload ->> 'body' FROM artifacts WHERE item_id = $1 AND station = 'triage' \
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(item.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(last.is_some_and(|(verdict, body)| {
+        verdict == Verdict::NeedsHuman.as_str() && section_text(&body, "Questions").is_some()
+    }))
+}
+
+/// A person writes in the item's conversation. A reporter or tester answering while the chat
+/// waits for them starts it again, and so does staff on an item they filed themselves: they
+/// are its reporter. Other staff writing leave a note.
+pub async fn say(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    actor: Actor,
+    body: &str,
+    files: &[thrum_protocol::FileRef],
+) -> AppResult<Message> {
+    if item.is_epic() {
+        return Err(AppError::invalid(
+            format!(
+                "{} is an epic: it has no conversation; write in its members'",
+                item.key
+            ),
+            Vec::new(),
+        ));
+    }
+    let message = messages::post(conn, item.id, actor, None, body, files).await?;
+    let answers = actor.kind != ActorKind::Staff
+        || (actor.user_id.is_some() && actor.user_id == item.reporter_id);
+    if answers && waits_for_reporter(conn, org, item).await? {
+        let column: State = item.column()?;
+        let (place, step) = station_here(org, column, StationKind::Triage)?;
+        queue_job(conn, org, item.id, column, place, &step, None).await?;
+    }
+    Ok(message)
+}
+
+/// A lost lease: queue the job again, or give up after the last attempt.
+pub async fn lease_lost(conn: &mut PgConnection, job: &JobRow, max_attempts: i32) -> AppResult<()> {
+    if job.attempts < max_attempts {
+        sqlx::query(
+            "UPDATE jobs SET status = 'queued', runner_id = NULL, claimed_by = NULL, token_hash = NULL, lease_expires_at = NULL WHERE id = $1",
+        )
+        .bind(job.id)
+        .execute(&mut *conn)
+        .await?;
+        return system_event(
+            conn,
+            job.item_id,
+            "job_requeued",
+            json!({ "job_id": job.id, "station": job.station }),
+        )
+        .await;
+    }
+    sqlx::query(
+        "UPDATE jobs SET status = 'expired', token_hash = NULL, finished_at = now() WHERE id = $1",
+    )
+    .bind(job.id)
+    .execute(&mut *conn)
+    .await?;
+    system_event(
+        conn,
+        job.item_id,
+        "job_expired",
+        json!({ "job_id": job.id, "station": job.station }),
+    )
+    .await
+}
+
+// ---------------------------------------------------------------------------------------
+// Forge
+
+/// What a forge event asks of one item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgeAsk {
+    /// Move the item on to this column, through as many forge moves as it takes.
+    Reach(State),
+    /// The pull request went back to draft or was closed unmerged.
+    BackToWork,
+    /// New commits on an open pull request: a check that held runs again.
+    Rerun,
+}
+
+/// The shortest chain of moves the forge may make from `from` to `to`.
+fn forge_path(workflow: &Workflow, from: State, to: State) -> Option<Vec<State>> {
+    let mut previous: BTreeMap<State, State> = BTreeMap::new();
+    let mut queue = VecDeque::from([from]);
+    while let Some(state) = queue.pop_front() {
+        if state == to {
+            let mut path = vec![to];
+            let mut at = to;
+            while let Some(&p) = previous.get(&at) {
+                if p == from {
+                    break;
+                }
+                path.push(p);
+                at = p;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for m in workflow.moves_from(state) {
+            if m.moved_by.contains(&ActorKind::Forge)
+                && m.to != from
+                && !previous.contains_key(&m.to)
+            {
+                previous.insert(m.to, state);
+                queue.push_back(m.to);
+            }
+        }
+    }
+    None
+}
+
+/// Apply a forge event to one item. Returns why it was ignored, if it was.
+pub async fn forge_apply(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    ask: ForgeAsk,
+) -> AppResult<Option<String>> {
+    if item.is_epic() {
+        return Ok(Some("an epic runs no stations; its members do".to_owned()));
+    }
+    if parts::has_parts(conn, item.id).await? {
+        return Ok(Some("its parts carry the work; it follows them".to_owned()));
+    }
+    let state: State = item.column()?;
+    match ask {
+        ForgeAsk::BackToWork => {
+            if state == State::Review
+                && org
+                    .workflow
+                    .plan_move(State::Review, State::Build, ActorKind::Forge)
+                    .is_ok()
+            {
+                request_move(conn, org, item, State::Build, Actor::forge(), None).await?;
+                return Ok(None);
+            }
+            Ok(Some(format!("nothing to undo from {state}")))
+        }
+        ForgeAsk::Rerun => {
+            let Some((place, step)) = org.workflow.step(state, StationKind::Check) else {
+                return Ok(Some(format!("no check runs in {state}")));
+            };
+            let step = step.clone();
+            if !matches!(held(conn, org, item).await?, Some((StationKind::Check, _))) {
+                return Ok(Some("no check holds it".to_owned()));
+            }
+            queue_job(conn, org, item.id, state, place, &step, None).await?;
+            Ok(None)
+        }
+        ForgeAsk::Reach(target) => {
+            if state == target {
+                return Ok(Some(format!("already {target}")));
+            }
+            let Some(path) = forge_path(&org.workflow, state, target) else {
+                return Ok(Some(format!(
+                    "no forge move leads from {state} to {target}"
+                )));
+            };
+            for to in path {
+                let current = db::item_by_id(conn, item.id, true).await?;
+                request_move(conn, org, &current, to, Actor::forge(), None).await?;
+            }
+            Ok(None)
+        }
+    }
+}
+
+pub async fn link(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    kind: LinkKind,
+    url: &str,
+    title: Option<&str>,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO item_links (item_id, kind, url, title) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (item_id, kind, url) DO UPDATE SET title = EXCLUDED.title",
+    )
+    .bind(item_id)
+    .bind(text_of(kind))
+    .bind(url)
+    .bind(title)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The keys of `org` in `texts`, each once, in order.
+pub fn keys_in(org_key: &str, texts: &[&str]) -> Vec<ItemKey> {
+    let mut seen = BTreeSet::new();
+    texts
+        .iter()
+        .flat_map(|t| ItemKey::scan(t))
+        .filter(|k| k.org() == org_key)
+        .filter(|k| seen.insert(k.clone()))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// Spaces
+
+/// Staff set `item`'s space to `to` (`None`: internal), with an optional reason. The
+/// space must be the org's (else 422). Every broken rule is a 422 listing them all
+/// (`thrum_lifecycle::check_space`): a part is in its item's space; a member of an epic with
+/// another space moves only to that space or to internal; an epic moves only to a space all its
+/// members are in, or internal. Its parts move with it. The same space again records nothing;
+/// otherwise the item's timeline says `space { from, to, reason? }`, with the names.
+pub async fn set_space(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    to: Option<Uuid>,
+    reason: Option<&str>,
+    actor: Actor,
+) -> AppResult<()> {
+    let target = match to {
+        Some(id) => Some(db::space_in_org(conn, org.id, id).await?),
+        None => None,
+    };
+    if item.space_id == to {
+        return Ok(());
+    }
+    let parent = match item.parent_id {
+        Some(id) => Some(db::item_by_id(conn, id, false).await?.key),
+        None => None,
+    };
+    let epic = match item.epic_id {
+        Some(id) => Some(db::item_by_id(conn, id, false).await?),
+        None => None,
+    };
+    let members = if item.is_epic() {
+        epics::members_of(conn, item.id).await?
+    } else {
+        Vec::new()
+    };
+    let text = |s: Option<Uuid>| s.map(|s| s.to_string());
+    let (to_text, epic_space) = (text(to), epic.as_ref().and_then(|e| text(e.space_id)));
+    let member_spaces: Vec<Option<String>> = members.iter().map(|m| text(m.space_id)).collect();
+    let spaced: Vec<thrum_lifecycle::Spaced> = members
+        .iter()
+        .zip(&member_spaces)
+        .map(|(m, s)| thrum_lifecycle::Spaced {
+            key: &m.key,
+            space: s.as_deref(),
+        })
+        .collect();
+    let item_space = text(item.space_id);
+    let epic_side = epic.as_ref().map(|e| thrum_lifecycle::Spaced {
+        key: &e.key,
+        space: epic_space.as_deref(),
+    });
+    if let Err(errors) = thrum_lifecycle::check_space(
+        &thrum_lifecycle::Spaced {
+            key: &item.key,
+            space: item_space.as_deref(),
+        },
+        parent.as_deref(),
+        to_text.as_deref(),
+        epic_side.as_ref(),
+        &spaced,
+    ) {
+        return Err(AppError::invalid(
+            format!(
+                "{} cannot move to {}",
+                item.key,
+                target
+                    .as_ref()
+                    .map_or("internal".to_owned(), |s| format!("space {}", s.name))
+            ),
+            errors.iter().map(ToString::to_string).collect(),
+        ));
+    }
+    let from = match item.space_id {
+        Some(id) => Some(db::space(conn, id).await?.name),
+        None => None,
+    };
+    // Its parts are in its space: they move with it, as with a project.
+    sqlx::query(
+        "UPDATE items SET space_id = $2, updated_at = now() WHERE id = $1 OR parent_id = $1",
+    )
+    .bind(item.id)
+    .bind(to)
+    .execute(&mut *conn)
+    .await?;
+    let mut data = json!({ "from": from, "to": target.map(|s| s.name) });
+    if let Some(reason) = reason.map(str::trim).filter(|r| !r.is_empty()) {
+        data["reason"] = json!(reason);
+    }
+    event(conn, item.id, "space", actor, data).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forge_paths_in_the_standard_workflow() {
+        let w = Workflow::standard();
+        assert_eq!(
+            forge_path(&w, State::Build, State::Test),
+            Some(vec![State::Review, State::Test])
+        );
+        assert_eq!(
+            forge_path(&w, State::Ship, State::Close),
+            Some(vec![State::Close])
+        );
+        // Approving and testing are for people: the forge never gets there.
+        assert_eq!(forge_path(&w, State::Spec, State::Build), None);
+        assert_eq!(forge_path(&w, State::Test, State::Close), None);
+    }
+
+    #[test]
+    fn keys_in_keeps_the_orgs_own_once() {
+        let keys = keys_in("SB", &["fix/SB-3-x", "SB-3 and OPS-2 and SB-4"]);
+        let keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
+        assert_eq!(keys, ["SB-3", "SB-4"]);
+    }
+}

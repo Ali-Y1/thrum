@@ -1,0 +1,36 @@
+{
+  "schema": "artifact/v2",
+  "id": "0192f0a0-0000-7000-8000-000000000002",
+  "job": "0192f0a0-0000-7000-8000-000000000001",
+  "item": "EX-12",
+  "column": "plan",
+  "step": 0,
+  "station": {
+    "kind": "triage",
+    "name": "triage",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-opus-5-5",
+    "settings": {
+      "effort": "high"
+    }
+  },
+  "started_at": "2026-10-17T09:00:05Z",
+  "finished_at": "2026-10-17T09:02:41Z",
+  "verdict": "pass",
+  "summary": "Defined: the statement's header totals overflow their box at narrow widths. Layout only, low severity.",
+  "body": "## Directive\nThe three totals at the top of the statement sit inside their box at every page width the\napp supports. Out of scope: the statement's colours.\n\n## Context\nThe statement report page; the header block that prints the opening, movement and closing\ntotals.\n\n## Verification\nOpen a statement with six-figure totals at 1280 px and at 390 px wide: each total stays\ninside its box.\n\n## Severity\nLow: layout only, the amounts are right.\n",
+  "inputs": {
+    "item_digest": "06a2bba2bb4526d7c2e551b51c04d3440c345442faab013de9322ca0aebe2e11"
+  },
+  "cost": {
+    "tokens_in": 18400,
+    "tokens_out": 1200,
+    "usd_micros": 310000
+  }
+}

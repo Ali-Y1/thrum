@@ -1,0 +1,95 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-00000000000c",
+  "job": "0192f0a0-0000-7000-8000-00000000000a",
+  "item": "EX-12",
+  "column": "spec",
+  "step": 0,
+  "station": {
+    "kind": "spec",
+    "name": "spec",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-opus-5-5",
+    "settings": {
+      "effort": "high"
+    }
+  },
+  "started_at": "2026-10-20T09:00:05Z",
+  "finished_at": "2026-10-20T09:12:40Z",
+  "verdict": "pass",
+  "summary": "Three parts: the box width and the header layout stack in the app; the web header waits for the width to be published.",
+  "body": "## Why\nThe header totals overflow their box at narrow widths.\n\n## Requirements\n- Given six-figure totals, when the page is 390 px wide, then each total stays in its box.\n\n## Design\nThe box takes its width from the widest total; the web header uses that width.\n\n## Tasks\n- [ ] app: compute the box width from the totals\n- [ ] app: lay the header out with it\n- [ ] web: use the published width in the statement header\n\n## Verification\nOpen a statement with six-figure totals at 1280 px and at 390 px wide.\n",
+  "parts": [
+    {
+      "title": "Box width from the totals",
+      "repository": "example-app",
+      "tasks": "- [ ] app: compute the box width from the totals",
+      "thinking": {
+        "model": "sonnet",
+        "effort": "medium"
+      }
+    },
+    {
+      "title": "Header layout uses the width",
+      "repository": "example-app",
+      "tasks": "- [ ] app: lay the header out with it",
+      "after": [
+        {
+          "part": 1,
+          "wait": "stack"
+        }
+      ],
+      "thinking": {
+        "model": "opus",
+        "effort": "low"
+      }
+    },
+    {
+      "title": "Web statement header",
+      "repository": "example-web",
+      "tasks": "- [ ] web: use the published width in the statement header",
+      "after": [
+        {
+          "part": 1,
+          "wait": "merged"
+        }
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "id": "web-width-source",
+      "question": "Where does the web header read the box width from?",
+      "why": "Part 3 waits for part 1's merge only if it reads the published package.",
+      "options": [
+        {
+          "label": "The published package",
+          "effect": "Part 3 waits for part 1 to be merged.",
+          "recommended": true
+        },
+        {
+          "label": "Its own copy of the rule",
+          "effect": "Part 3 starts at once; the rule lives in two places."
+        }
+      ],
+      "other": true
+    }
+  ],
+  "inputs": {
+    "item_digest": "59053eba7bcbe5cac5625a379320e5f079035a4c6c9856040a343cf2695aff25",
+    "artifacts": [
+      "0192f0a0-0000-7000-8000-00000000000b"
+    ]
+  },
+  "cost": {
+    "tokens_in": 410000,
+    "tokens_out": 9800,
+    "usd_micros": 1240000
+  }
+}

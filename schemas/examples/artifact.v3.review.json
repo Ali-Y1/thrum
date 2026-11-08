@@ -1,0 +1,59 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-00000000001f",
+  "job": "0192f0a0-0000-7000-8000-00000000001e",
+  "item": "EX-12.1",
+  "column": "review",
+  "step": 1,
+  "station": {
+    "kind": "review",
+    "name": "review",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-sonnet-5-5",
+    "settings": {
+      "effort": "low"
+    }
+  },
+  "started_at": "2026-10-20T10:00:05Z",
+  "finished_at": "2026-10-20T10:12:40Z",
+  "verdict": "fail",
+  "summary": "One major finding: the width ignores negative totals.",
+  "body": "## Findings\n\n- [major] lib/statement/box.dart:18: a negative total is measured without its sign.\n- [nit] lib/statement/box.dart:4: the name says height.\n\n## Contracts\nThe header's public API is unchanged.\n",
+  "links": [
+    {
+      "kind": "other",
+      "url": "https://github.com/example/example-app/pull/41#pullrequestreview-7001",
+      "title": "GitHub review of example-app#41"
+    }
+  ],
+  "findings": [
+    {
+      "severity": "major",
+      "file": "lib/statement/box.dart",
+      "line": 18,
+      "problem": "A total of -1 200 is measured as 1 200 digits wide without its sign, so the minus sign overflows the box.",
+      "fix": "Measure the formatted string, sign included."
+    },
+    {
+      "severity": "nit",
+      "file": "lib/statement/box.dart",
+      "line": 4,
+      "problem": "`boxHeight` holds a width.",
+      "fix": "Rename it `boxWidth`."
+    }
+  ],
+  "inputs": {
+    "item_digest": "1bd36c88a165963a0d25b8312400191b394140e036b4f8041cbffa1de0c91c75"
+  },
+  "cost": {
+    "tokens_in": 1400000,
+    "tokens_out": 12000,
+    "usd_micros": 1820000
+  }
+}

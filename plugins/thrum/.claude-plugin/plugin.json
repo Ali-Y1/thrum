@@ -1,0 +1,7 @@
+{
+  "name": "thrum",
+  "version": "0.25.0",
+  "description": "Drive the thrum board from Claude Code: /board, /item, /build SB-1 (the build station, here, without a runner), /station SB-1 plan, /approve, /sendback, /decide, /epic, /new (file an item), /say, /followup (report a problem with a shipped item). Needs thrumctl on PATH and `thrumctl login` once.",
+  "author": { "name": "Ali Youssef" },
+  "license": "Apache-2.0"
+}

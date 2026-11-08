@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+anyhow = "1"
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "alloc"] }
+axum = "0.8"
+base64 = "0.22"
+thrum-lifecycle = { path = "crates/thrum-lifecycle" }
+thrum-protocol = { path = "crates/thrum-protocol" }
+thrum-runner = { path = "crates/thrum-runner" }
+thrum-server = { path = "crates/thrum-server" }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+# A routine's schedule: a cron expression in an IANA time zone.
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+croner = "3"
+clap = { version = "4", features = ["derive", "env", "string"] }
+data-encoding = "2"
+hex = "0.4"
+hmac = "0.13"
+# thrumctl keeps its token in the system keyring; D-Bus vendored, so building needs no -dev package.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored", "apple-native", "windows-native"] }
+rand = "0.10"
+qrcode = { version = "0.14", default-features = false }
+reqwest = { version = "0.13", features = ["json", "query"] }
+rpassword = "7"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-none", "postgres", "uuid", "chrono", "json", "migrate", "macros", "derive"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["fs", "cors", "trace", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wiremock = "0.6"
+sha1 = "0.11"
+schemars = { version = "1.2", features = ["chrono04", "uuid1", "url2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+unicode-normalization = "0.1"
+url = { version = "2", features = ["serde"] }
+webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Rust 1.88 made nested `if let` collapsible; the code keeps its nesting until a change of its own.
+collapsible_if = "allow"
+
+# Password hashing is the one thing tests do that is slow unoptimized.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

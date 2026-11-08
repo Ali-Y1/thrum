@@ -1,0 +1,49 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000015",
+  "job": "0192f0a0-0000-7000-8000-000000000014",
+  "item": "EX-12.2",
+  "column": "build",
+  "step": 0,
+  "station": {
+    "kind": "build",
+    "name": "build",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-sonnet-5-5",
+    "settings": {
+      "effort": "low"
+    }
+  },
+  "started_at": "2026-10-20T10:00:05Z",
+  "finished_at": "2026-10-20T10:31:10Z",
+  "verdict": "pass",
+  "summary": "The header lays its totals out in the computed box; draft pull request 42 targets part 1's branch.",
+  "body": "## Changes\nThe header reads the box width.\n\n## Tests\ncargo test: 48 passed\n",
+  "links": [
+    {
+      "kind": "pull_request",
+      "url": "https://github.com/example/example-app/pull/42"
+    }
+  ],
+  "next": {
+    "model": "haiku",
+    "effort": "low"
+  },
+  "inputs": {
+    "item_digest": "03e1b2a09481595b820af2916c9f3076085e6ef174a02a59aa501e4a265b36cb",
+    "artifacts": [
+      "0192f0a0-0000-7000-8000-00000000000c"
+    ]
+  },
+  "cost": {
+    "tokens_in": 2100000,
+    "tokens_out": 31000,
+    "usd_micros": 2950000
+  }
+}

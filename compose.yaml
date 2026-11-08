@@ -1,0 +1,35 @@
+# Try thrum on this machine: `docker compose up --build`, then http://localhost:8080. Plain HTTP
+# on localhost with a throwaway database password; deploy/compose is the setup for a real host.
+name: thrum-try
+
+services:
+  postgres:
+    image: docker.io/pgvector/pgvector:0.8.7-pg18-trixie
+    environment:
+      POSTGRES_DB: thrum
+      POSTGRES_USER: thrum
+      POSTGRES_PASSWORD: thrum_try
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thrum -d thrum"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  thrum:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      THRUM_DATABASE_URL: postgres://thrum:thrum_try@postgres:5432/thrum
+      THRUM_PUBLIC_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - files:/var/lib/thrum/files
+
+volumes:
+  pgdata:
+  files:

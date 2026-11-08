@@ -1,0 +1,88 @@
+{
+  "model": "typesafe/jev-1.13",
+  "threshold": 0.85,
+  "labels": [
+    {
+      "name": "type",
+      "instructions": "What kind of work is this item? Judge from what the reporter describes and what triage established, not from the words they chose.",
+      "options": [
+        { "label": "error", "criteria": "Something that exists behaves wrongly: wrong numbers or data, a crash, a refused action, a page that does not load, a regression." },
+        { "label": "feature", "criteria": "Something users cannot do today and ask to be able to do: a new screen, report, field, export or integration." },
+        { "label": "suggestion", "criteria": "Something that works but could be better: wording, layout, defaults, a shortcut, a nicer flow. Nothing is broken." },
+        { "label": "research", "criteria": "A question to answer before anything is built: an investigation, a comparison, a measurement, a proof of concept." }
+      ]
+    },
+    {
+      "name": "module",
+      "instructions": "Which part of the accounting product does this item concern? Choose the module the change or the fault lives in; none when it concerns no module of the product.",
+      "options": [
+        { "label": "mod-invoice", "criteria": "Invoices and their items: tickets, hotels, services, the customer receivable and the supplier payable of each item, serial numbers." },
+        { "label": "mod-refund", "criteria": "Refund notes and credit notes: refunding an invoice item to the customer and from the supplier." },
+        { "label": "mod-voucher", "criteria": "Vouchers: receipts, payments, credit and debit vouchers, expenses, journal entries, allocation and settlement." },
+        { "label": "mod-reports", "criteria": "Reports and dashboards: trial balance, ledgers, statements, profit and loss, balance sheet, cash flow, aging." },
+        { "label": "mod-accounts", "criteria": "The chart of accounts and sub-accounts: customers, suppliers, employees, account types and parents." },
+        { "label": "mod-api", "criteria": "The public API and integrations other systems call: service accounts, endpoints, webhooks." },
+        { "label": "mod-setup", "criteria": "Company and organization setup: settings, currencies and exchange rates, branches, users, roles and permissions, plans." },
+        { "label": "mod-security", "criteria": "Security and privacy: sign-in, sessions, MFA, access control, data protection, audit logs." },
+        { "label": "mod-import", "criteria": "Importing data: legacy migration from a client's old system, spreadsheet and CSV imports." },
+        { "label": "mod-bank", "criteria": "Banks and cash: bank accounts, bank reconciliation, cash boxes." },
+        { "label": "mod-export", "criteria": "Exports: Excel, PDF and CSV downloads of lists and reports." },
+        { "label": "none", "criteria": "No module of the product: tooling, process, infrastructure, or a general question." }
+      ]
+    }
+  ],
+  "priority": {
+    "instructions": "How soon should this item be worked on? The core modules are invoice, refund, voucher and reports; the others are side modules. Weigh what triage established with the reporter: whether money or data is wrong, and whether someone's work is blocked.",
+    "criteria": {
+      "urgent": "An error in invoices, refunds, vouchers or reports where money or data is wrong, or where a client's work is blocked.",
+      "high": "Any other error in a core module; an error in a side module that blocks someone's work; any security problem.",
+      "normal": "A feature, suggestion or research in a core module; an error in a side module that blocks nobody.",
+      "low": "A feature or suggestion in a side module; research outside the core modules."
+    }
+  },
+  "thinking": {
+    "instructions": "How hard is this item to plan, specify, build and review? Judge the size of the change, how many parts of the system it touches, and how much accounting reasoning (money, ledger postings, exchange rates) it needs.",
+    "complexity": [
+      {
+        "level": "trivial",
+        "criteria": "A wording, style or one-line change; no logic, no data.",
+        "stations": {
+          "plan": { "model": "haiku", "effort": "low" },
+          "spec": { "model": "haiku", "effort": "low" },
+          "build": { "model": "sonnet", "effort": "low" },
+          "review": { "model": "sonnet", "effort": "low" }
+        }
+      },
+      {
+        "level": "simple",
+        "criteria": "A small change in one module: one screen or endpoint, logic that is easy to follow, no money arithmetic.",
+        "stations": {
+          "plan": { "model": "sonnet", "effort": "medium" },
+          "spec": { "model": "sonnet", "effort": "medium" },
+          "build": { "model": "sonnet", "effort": "medium" },
+          "review": { "model": "sonnet", "effort": "medium" }
+        }
+      },
+      {
+        "level": "involved",
+        "criteria": "A change across a module or two, a migration, or logic with several cases; some money or ledger reasoning.",
+        "stations": {
+          "plan": { "model": "opus", "effort": "high" },
+          "spec": { "model": "opus", "effort": "high" },
+          "build": { "model": "sonnet", "effort": "high" },
+          "review": { "model": "opus", "effort": "high" }
+        }
+      },
+      {
+        "level": "complex",
+        "criteria": "A change across both repositories or many modules, ledger postings, exchange rates or settlement, or a design decision with lasting effects.",
+        "stations": {
+          "plan": { "model": "opus", "effort": "xhigh" },
+          "spec": { "model": "opus", "effort": "xhigh" },
+          "build": { "model": "opus", "effort": "high" },
+          "review": { "model": "opus", "effort": "xhigh" }
+        }
+      }
+    ]
+  }
+}

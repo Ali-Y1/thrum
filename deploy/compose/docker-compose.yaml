@@ -1,0 +1,113 @@
+# thrum on one host: the board, its Postgres and Caddy for TLS. See README.md here.
+#
+# Moving to a new thrum version: set THRUM_IMAGE_TAG in .env (a release such as `1.2.0`, or
+# `sha-<full sha>` of a green `image` run), then `docker compose up -d`.
+#
+# A host set up when this was cairn keeps its volumes and database with two lines in .env,
+# COMPOSE_PROJECT_NAME=cairn and THRUM_DB=cairn (README.md, "A host from before the rename").
+name: thrum
+
+services:
+  postgres:
+    # PostgreSQL 18 on Debian trixie with pgvector: the official image plus the
+    # extension, so the data directory is the same as `postgres:18-trixie`'s.
+    image: docker.io/pgvector/pgvector:0.8.7-pg18-trixie
+    restart: unless-stopped
+    environment:
+      # The role and the database share one name; they are made on the first start only.
+      POSTGRES_DB: ${THRUM_DB:-thrum}
+      POSTGRES_USER: ${THRUM_DB:-thrum}
+      POSTGRES_PASSWORD: ${THRUM_DBPASS:?set THRUM_DBPASS in .env}
+    # Postgres 18 keeps PGDATA at /var/lib/postgresql/18/docker, so the volume sits one
+    # level up.
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${THRUM_DB:-thrum} -d ${THRUM_DB:-thrum}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No ports: only the board reaches it, over the compose network.
+
+  thrum:
+    image: ${THRUM_IMAGE:?set THRUM_IMAGE in .env}:${THRUM_IMAGE_TAG:?set THRUM_IMAGE_TAG in .env}
+    command: ["serve"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # The password is hex, so it needs no URL escaping.
+      THRUM_DATABASE_URL: postgres://${THRUM_DB:-thrum}:${THRUM_DBPASS}@postgres:5432/${THRUM_DB:-thrum}
+      THRUM_PUBLIC_URL: https://${THRUM_DOMAIN:?set THRUM_DOMAIN in .env}
+      # The caller's address, for sign-in limits: the Caddyfile always sets this
+      # header, from THRUM_TRUSTED_PROXIES.
+      THRUM_CLIENT_IP_HEADER: X-Thrum-Client-IP
+      # `staff`: staff and admins must set up a second factor before using the board.
+      THRUM_REQUIRE_MFA: ${THRUM_REQUIRE_MFA:-}
+      # Session limits; empty keeps 24 hours and 60 minutes.
+      THRUM_SESSION_MAX_HOURS: ${THRUM_SESSION_MAX_HOURS:-}
+      THRUM_SESSION_IDLE_MINUTES: ${THRUM_SESSION_IDLE_MINUTES:-}
+      THRUM_DEVICE_MAX_DAYS: ${THRUM_DEVICE_MAX_DAYS:-}
+      THRUM_DEVICE_IDLE_DAYS: ${THRUM_DEVICE_IDLE_DAYS:-}
+      # New passwords are checked against Pwned Passwords; `off` stops it.
+      THRUM_PWNED_PASSWORDS_URL: ${THRUM_PWNED_PASSWORDS_URL:-}
+      # Optional: insights read PRs and commits with it; without it they show no delivery.
+      THRUM_GITHUB_TOKEN: ${THRUM_GITHUB_TOKEN:-}
+      # Optional: a token allowed to edit pull requests; the read token is used when empty.
+      THRUM_GITHUB_WRITE_TOKEN: ${THRUM_GITHUB_WRITE_TOKEN:-}
+      # Optional: the board's GitHub App (README "Creating the GitHub App"); an org
+      # that connected it reads GitHub with installation tokens instead of the tokens above.
+      # Each may instead be an org's board-own secret of the same name.
+      THRUM_GITHUB_APP_ID: ${THRUM_GITHUB_APP_ID:-}
+      THRUM_GITHUB_APP_SLUG: ${THRUM_GITHUB_APP_SLUG:-}
+      THRUM_GITHUB_APP_CLIENT_ID: ${THRUM_GITHUB_APP_CLIENT_ID:-}
+      THRUM_GITHUB_APP_CLIENT_SECRET: ${THRUM_GITHUB_APP_CLIENT_SECRET:-}
+      THRUM_GITHUB_APP_WEBHOOK_SECRET: ${THRUM_GITHUB_APP_WEBHOOK_SECRET:-}
+      THRUM_GITHUB_APP_PRIVATE_KEY: ${THRUM_GITHUB_APP_PRIVATE_KEY:-}
+      # Optional: the master key org secrets are sealed with; without it the
+      # secrets API answers 409. Losing it loses every secret's value.
+      THRUM_SECRETS_KEY: ${THRUM_SECRETS_KEY:-}
+      # Only while rotating it: the key it replaces (README, "Rotating the secrets key").
+      THRUM_SECRETS_KEY_PREVIOUS: ${THRUM_SECRETS_KEY_PREVIOUS:-}
+      # Optional: an embedding model, so related items are found by meaning too.
+      # Both or neither; THRUM_EMBEDDINGS_KEY may instead be an org secret of the same name.
+      THRUM_EMBEDDINGS_URL: ${THRUM_EMBEDDINGS_URL:-}
+      THRUM_EMBEDDINGS_MODEL: ${THRUM_EMBEDDINGS_MODEL:-}
+      THRUM_EMBEDDINGS_KEY: ${THRUM_EMBEDDINGS_KEY:-}
+      THRUM_EMBEDDINGS_MIN_SIMILARITY: ${THRUM_EMBEDDINGS_MIN_SIMILARITY:-}
+    # The whole home directory is the volume, not only files/: a fresh named volume takes
+    # the ownership of the image's /var/lib/thrum (uid 10001), so the board can write it.
+    volumes:
+      - data:/var/lib/thrum
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 512m
+    # No ports: Caddy is the only way in.
+
+  caddy:
+    image: docker.io/library/caddy:2.10.2
+    restart: unless-stopped
+    depends_on: [thrum]
+    environment:
+      THRUM_DOMAIN: ${THRUM_DOMAIN}
+      # Who may say who the caller is; see env.example.
+      THRUM_TRUSTED_PROXIES: ${THRUM_TRUSTED_PROXIES:-private_ranges}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  data:
+  caddy_data:
+  caddy_config:

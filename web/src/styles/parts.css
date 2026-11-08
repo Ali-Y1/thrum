@@ -1,0 +1,120 @@
+/* ---- Parts ---------------------------------------------------------------------- */
+
+.part-row.dense {
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.part-row.dense + .part-row.dense {
+  border-top: 1px solid var(--outline-variant);
+}
+.part-tag {
+  flex: none;
+  display: inline-flex;
+}
+.part-tag .tag-text {
+  white-space: nowrap;
+}
+.facts {
+  min-width: 0;
+}
+.part-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.part-row.dense .part-title {
+  flex: 1;
+}
+.card.part-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 10px 12px;
+  border-radius: 12px;
+}
+.card.part-row.highlighted,
+.graph-node.highlighted {
+  border: 2px solid var(--primary);
+}
+.part-row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.parts-graph-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.parts-graph-scroll {
+  overflow-x: auto;
+  padding: 4px 0;
+}
+.parts-graph {
+  position: relative;
+}
+.parts-graph-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.graph-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.graph-node:hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.graph-node-head,
+.graph-node-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.graph-node-head .mono {
+  flex: 1;
+}
+.graph-node-foot .ellipsis {
+  flex: 1;
+}
+.graph-node-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 18px;
+  max-height: 36px;
+}
+.graph-node-foot {
+  margin-top: auto;
+}
+.pulse {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--primary);
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+.pulse.still {
+  animation: none;
+}
+@keyframes pulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 1;
+  }
+}

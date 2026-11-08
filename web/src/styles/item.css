@@ -1,0 +1,570 @@
+/* ---- Item ------------------------------------------------------------------------ */
+
+/* An epic's page (epics.tsx). */
+.item-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.meta-row {
+  gap: 4px 14px;
+}
+.item-page {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.item-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+/* As `sideColumn` in item-detail.tsx. */
+@media (min-width: 1100px) {
+  .item-columns {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+.item-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.item-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.item-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+}
+.item-title {
+  font-size: 22px;
+  letter-spacing: -0.4px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* Every column of the life cycle, joined by a line. */
+.life-cycle {
+  list-style: none;
+  margin: 0;
+  display: flex;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.life-cycle li {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.life-cycle li:last-child {
+  flex: none;
+}
+.life-cycle li:not(:last-child)::after {
+  content: '';
+  flex: 1;
+  min-width: 12px;
+  height: 2px;
+  margin: 0 6px;
+  border-radius: 1px;
+  background: var(--border);
+}
+.life-cycle li.done::after {
+  background: var(--primary);
+}
+.life-cycle li.current {
+  color: var(--tone);
+  font-weight: 700;
+}
+.life-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+}
+.life-cycle li.done .life-mark {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+.life-cycle li.current .life-mark {
+  border-color: var(--tone);
+  box-shadow: inset 0 0 0 2px var(--surface-low), inset 0 0 0 8px var(--tone);
+}
+@media (max-width: 599px) {
+  .life-cycle li:not(.current) .life-name {
+    display: none;
+  }
+}
+
+.column-steps {
+  padding: 8px 16px;
+  background: var(--panel-head);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 11px 11px;
+}
+.step-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+}
+
+/* The Next step box: one row per thing to do. */
+.next-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+}
+.next-row + .next-row {
+  border-top: 1px solid var(--border);
+}
+.next-text {
+  min-width: 0;
+}
+.next-row.review {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.next-row.review h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* The side column's rows. */
+.facts-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.facts-list + .facts-list {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--outline-variant);
+}
+.fact {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.fact dt {
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+}
+.fact dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fact dd > .tag:first-child {
+  padding-left: 0;
+}
+.fact .icon-btn {
+  width: 26px;
+  height: 26px;
+  color: var(--on-surface-variant);
+}
+.facts-list.stacked .fact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 4px 0;
+}
+.row.tight {
+  gap: 4px;
+}
+.side-rows {
+  display: flex;
+  flex-direction: column;
+}
+.side-rows:empty {
+  display: none;
+}
+.side-rows > * {
+  padding: 10px 14px;
+}
+.side-rows > .link-row {
+  padding: 10px 14px;
+}
+.side-rows > * + * {
+  border-top: 1px solid var(--outline-variant);
+}
+/* The cards of a stand-alone page are rows here: the panel is their border. */
+.side-rows .card {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  gap: 8px;
+}
+.side-rows .stack.tight {
+  gap: 10px;
+}
+.side-note {
+  padding: 10px 14px;
+}
+.part-of {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.review-open {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.card.padded > p:last-child {
+  margin-top: 8px;
+}
+.contract-part {
+  margin-bottom: 10px;
+}
+.contract-part h4 {
+  margin: 0 0 2px;
+}
+table.facts {
+  border-collapse: collapse;
+}
+table.facts th {
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  color: var(--on-surface-variant);
+  padding: 0 16px 6px 0;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+table.facts td {
+  padding: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.link-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  text-decoration: none;
+  color: inherit;
+}
+.link-row svg {
+  color: var(--on-surface-variant);
+  flex: none;
+}
+.link-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Timeline */
+.timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.entry {
+  display: flex;
+  gap: 12px;
+}
+.entry-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--surface-high);
+  color: var(--on-surface-variant);
+}
+.entry-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.entry-note {
+  margin-top: 4px;
+}
+.entry-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 4px;
+}
+.artifact-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  margin-top: 6px;
+  cursor: pointer;
+}
+.artifact-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Conversation */
+.conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bubble {
+  max-width: min(560px, 90%);
+  padding: 8px 12px 10px;
+  border-radius: var(--radius);
+}
+.bubble.agent {
+  align-self: flex-start;
+  background: var(--surface-highest);
+}
+.bubble.person {
+  align-self: flex-end;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+.bubble-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--on-surface-variant);
+  margin-bottom: 4px;
+}
+.bubble.agent .bubble-head svg {
+  color: var(--primary);
+}
+.assistant-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.composer textarea {
+  flex: 1;
+  resize: vertical;
+  min-height: 40px;
+  max-height: 200px;
+}
+.pending {
+  margin-bottom: 4px;
+}
+.input-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--outline-variant);
+  font-size: 12.5px;
+}
+.chip-thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.message-files {
+  margin-top: 6px;
+}
+.thumbnail {
+  display: grid;
+  place-items: center;
+  width: 160px;
+  height: 110px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-high);
+  cursor: pointer;
+}
+.thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Markdown */
+.markdown {
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown blockquote,
+.markdown table {
+  margin: 0 0 8px;
+}
+.markdown h1 {
+  font-size: 20px;
+  margin: 12px 0 6px;
+}
+.markdown h2 {
+  font-size: 17px;
+  margin: 12px 0 6px;
+}
+.markdown h3,
+.markdown h4 {
+  font-size: 15.5px;
+  margin: 10px 0 4px;
+}
+.markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.markdown pre {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+}
+.markdown blockquote {
+  border-left: 3px solid color-mix(in srgb, currentColor 30%, transparent);
+  padding-left: 12px;
+}
+.markdown table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  padding: 4px 8px;
+}
+.markdown img {
+  max-width: 100%;
+}
+
+/* Artifact, station */
+.artifact,
+.station {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+pre.definition {
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  margin: 0;
+}
+.definition-editor {
+  min-height: 200px;
+}
+.expander {
+  margin-top: 4px;
+}
+.expander-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+.expander-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lesson {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.ability {
+  margin-top: 6px;
+  align-items: flex-start;
+}
+
+/* Settings */
+.project-card + .project-card {
+  border-top: 1px solid var(--border);
+}
+.project-card .repo-row {
+  padding-left: 52px;
+}
+.repo-none {
+  padding: 0 16px 4px;
+}
+.project-actions {
+  padding: 0 8px 8px;
+}

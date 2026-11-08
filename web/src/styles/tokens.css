@@ -1,0 +1,262 @@
+/* thrum: calm neutral surfaces, one accent colour, flat bordered cards. Light by default; dark from the system, or as the user chose it. */
+
+:root {
+  color-scheme: light;
+  --primary: #2c6a63;
+  --on-primary: #ffffff;
+  --primary-container: #cfeae5;
+  --on-primary-container: #0b2e2a;
+  --secondary: #4a6360;
+  --tertiary: #8b4a36;
+  --tertiary-container: #ffdbd0;
+  --error: #ba1a1a;
+  --warning: #a14f00;
+  --outline: #6f7978;
+  --outline-variant: #e1e5e5;
+  --border: #d3d9d8;
+  --panel-head: #eef1f0;
+  --on-surface: #191c1c;
+  --on-surface-variant: #3f4947;
+  --surface: #f5f6f6;
+  --surface-lowest: #ffffff;
+  --surface-low: #ffffff;
+  --surface-container: #edefef;
+  --surface-high: #e6e9e9;
+  --surface-highest: #dfe3e3;
+  --hover: rgb(25 28 28 / 0.04);
+  --ink: #111416;
+  --on-tone: #ffffff;
+  --muted: var(--on-surface-variant);
+
+  --state-plan: #0369a1;
+  --state-spec: #a21caf;
+  --state-build: #c2410c;
+  --state-review: #7c3aed;
+  --state-test: #0f766e;
+  --state-ship: #15803d;
+  --state-close: #4338ca;
+  --state-submitted: #64748b;
+  --state-needs_info: #b45309;
+  --state-validated: #0369a1;
+  --state-accepted: #2563eb;
+  --state-specified: #a21caf;
+  --state-in_progress: #c2410c;
+  --state-in_review: #7c3aed;
+  --state-on_stage: #0f766e;
+  --state-verified: #15803d;
+  --state-failed: #dc2626;
+  --state-released: #4338ca;
+  --verdict-pass: #15803d;
+  --verdict-fail: #dc2626;
+  --verdict-needs_human: #b45309;
+  --verdict-error: #be185d;
+
+  /* Chart series: two categorical slots validated for colour-vision deficiency on
+     the card surface, and a neutral for "other" (dataviz reference palette). */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-other: #6f7978;
+  /* Epic colours: six slots, chosen by the number of the epic's key. */
+  --epic-0: #2a78d6;
+  --epic-1: #eb6834;
+  --epic-2: #7c3aed;
+  --epic-3: #0d9488;
+  --epic-4: #db2777;
+  --epic-5: #65a30d;
+  /* Jira-style priority marks: red, orange, amber, blue. */
+  --priority-urgent: #d92d20;
+  --priority-high: #e8590c;
+  --priority-normal: #b7791f;
+  --priority-low: #1d6fd6;
+
+  --radius: 14px;
+  --radius-control: 12px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* Dark: chosen, or the system's when nothing was chosen. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --primary: #8ed3c9;
+    --on-primary: #003731;
+    --primary-container: #1f4b46;
+    --on-primary-container: #b9eee6;
+    --secondary: #b1ccc7;
+    --tertiary: #ffb59e;
+    --tertiary-container: #5e3528;
+    --error: #ffb4ab;
+  --warning: #fbbf24;
+    --warning: #fbbf24;
+    --outline: #899391;
+    --outline-variant: #2b3336;
+    --border: #38423f;
+    --panel-head: #1e2426;
+    --on-surface: #e0e3e2;
+    --on-surface-variant: #bfc9c6;
+    --surface: #101315;
+    --surface-lowest: #0b0d0e;
+    --surface-low: #171b1d;
+    --surface-container: #1c2124;
+    --surface-high: #23292c;
+    --surface-highest: #2b3235;
+    --hover: rgb(224 227 226 / 0.06);
+    --on-tone: #111416;
+    --state-plan: #38bdf8;
+    --state-spec: #e879f9;
+    --state-build: #fb923c;
+    --state-review: #a78bfa;
+    --state-test: #2dd4bf;
+    --state-ship: #4ade80;
+    --state-close: #818cf8;
+    --state-submitted: #94a3b8;
+    --state-needs_info: #fbbf24;
+    --state-validated: #38bdf8;
+    --state-accepted: #60a5fa;
+    --state-specified: #e879f9;
+    --state-in_progress: #fb923c;
+    --state-in_review: #a78bfa;
+    --state-on_stage: #2dd4bf;
+    --state-verified: #4ade80;
+    --state-failed: #f87171;
+    --state-released: #818cf8;
+    --verdict-pass: #4ade80;
+    --verdict-fail: #f87171;
+    --verdict-needs_human: #fbbf24;
+    --verdict-error: #f472b6;
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-other: #899391;
+    --priority-urgent: #ff7a6e;
+    --priority-high: #ff9f5a;
+    --priority-normal: #f5c451;
+    --priority-low: #6aa8ff;
+    --epic-0: #7cb4f5;
+    --epic-1: #f9a27c;
+    --epic-2: #b9a2fb;
+    --epic-3: #5eead4;
+    --epic-4: #f9a8d4;
+    --epic-5: #bef264;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --primary: #8ed3c9;
+  --on-primary: #003731;
+  --primary-container: #1f4b46;
+  --on-primary-container: #b9eee6;
+  --secondary: #b1ccc7;
+  --tertiary: #ffb59e;
+  --tertiary-container: #5e3528;
+  --error: #ffb4ab;
+  --outline: #899391;
+  --outline-variant: #2b3336;
+  --border: #38423f;
+  --panel-head: #1e2426;
+  --on-surface: #e0e3e2;
+  --on-surface-variant: #bfc9c6;
+  --surface: #101315;
+  --surface-lowest: #0b0d0e;
+  --surface-low: #171b1d;
+  --surface-container: #1c2124;
+  --surface-high: #23292c;
+  --surface-highest: #2b3235;
+  --hover: rgb(224 227 226 / 0.06);
+  --on-tone: #111416;
+  --state-plan: #38bdf8;
+  --state-spec: #e879f9;
+  --state-build: #fb923c;
+  --state-review: #a78bfa;
+  --state-test: #2dd4bf;
+  --state-ship: #4ade80;
+  --state-close: #818cf8;
+  --state-submitted: #94a3b8;
+  --state-needs_info: #fbbf24;
+  --state-validated: #38bdf8;
+  --state-accepted: #60a5fa;
+  --state-specified: #e879f9;
+  --state-in_progress: #fb923c;
+  --state-in_review: #a78bfa;
+  --state-on_stage: #2dd4bf;
+  --state-verified: #4ade80;
+  --state-failed: #f87171;
+  --state-released: #818cf8;
+  --verdict-pass: #4ade80;
+  --verdict-fail: #f87171;
+  --verdict-needs_human: #fbbf24;
+  --verdict-error: #f472b6;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-other: #899391;
+  --priority-urgent: #ff7a6e;
+  --priority-high: #ff9f5a;
+  --priority-normal: #f5c451;
+  --priority-low: #6aa8ff;
+  --epic-0: #7cb4f5;
+  --epic-1: #f9a27c;
+  --epic-2: #b9a2fb;
+  --epic-3: #5eead4;
+  --epic-4: #f9a8d4;
+  --epic-5: #bef264;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--surface);
+  color: var(--on-surface);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+}
+
+h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+h4 {
+  font-size: 14px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+a {
+  color: var(--primary);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
