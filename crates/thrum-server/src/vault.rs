@@ -68,7 +68,7 @@ impl SecretsKey {
         let sealed = self
             .cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::from(nonce),
                 Payload {
                     msg: value.as_bytes(),
                     aad: aad.as_bytes(),
@@ -80,13 +80,11 @@ impl SecretsKey {
 
     /// The value back, or `None` when it was sealed for another row or with another key.
     pub fn open(&self, aad: &str, nonce: &[u8], sealed: &[u8]) -> Option<String> {
-        if nonce.len() != 12 {
-            return None;
-        }
+        let nonce = Nonce::try_from(nonce).ok()?;
         let plain = self
             .cipher
             .decrypt(
-                Nonce::from_slice(nonce),
+                &nonce,
                 Payload {
                     msg: sealed,
                     aad: aad.as_bytes(),

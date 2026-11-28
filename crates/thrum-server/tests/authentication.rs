@@ -633,11 +633,10 @@ async fn every_answer_carries_the_security_headers(pool: PgPool) {
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_hash_at_old_settings_is_redone_at_sign_in(pool: PgPool) {
-    use argon2::password_hash::{PasswordHasher, SaltString};
+    use argon2::password_hash::PasswordHasher;
     let app = spawn(pool).await;
-    let salt = SaltString::encode_b64(&[1u8; 16]).unwrap();
     let old = argon2::Argon2::default()
-        .hash_password(b"short-old-pass", &salt)
+        .hash_password_with_salt(b"short-old-pass", &[1u8; 16])
         .unwrap()
         .to_string();
     app.sql(&format!(
