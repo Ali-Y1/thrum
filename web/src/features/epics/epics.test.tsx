@@ -24,6 +24,9 @@ async function pickEpic(user: { click: (element: Element) => Promise<void> }, va
 
 afterEach(() => cleanup());
 
+/** The `--tone` an epic tag's chip sets inline; `toHaveStyle` no longer matches custom properties. */
+const tone = (tag: HTMLElement) => tag.querySelector<HTMLElement>('.tag')?.style.getPropertyValue('--tone');
+
 const inEpic = { key: 'SB-25', title: 'Acme integration' };
 
 /**
@@ -248,8 +251,8 @@ describe('members in the columns', () => {
     expect(within(screen.getByTestId('column.plan')).getByTestId('card.SB-5')).toBeInTheDocument();
     const tag = screen.getByTestId('card.epicTag.SB-4');
     expect(tag).toHaveTextContent('SB-25 · Acme integration');
-    expect(tag.querySelector('.tag')).toHaveStyle({ '--tone': 'var(--epic-1)' });
-    expect(screen.getByTestId('card.epicTag.SB-61').querySelector('.tag')).toHaveStyle({ '--tone': 'var(--epic-0)' });
+    expect(tone(tag)).toBe('var(--epic-1)');
+    expect(tone(screen.getByTestId('card.epicTag.SB-61'))).toBe('var(--epic-0)');
     expect(screen.queryByTestId('card.epicTag.SB-1')).toBeNull();
     // A column counts the cards it shows; nothing is grouped, so no foot.
     expect(headCount('build')).toBe('2');
