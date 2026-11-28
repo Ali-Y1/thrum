@@ -10,12 +10,12 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 anyhow = "1"
-argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "alloc"] }
 axum = "0.8"
-base64 = "0.22"
+base64 = "0.23"
 thrum-lifecycle = { path = "crates/thrum-lifecycle" }
 thrum-protocol = { path = "crates/thrum-protocol" }
 thrum-runner = { path = "crates/thrum-runner" }
@@ -23,7 +23,7 @@ thrum-server = { path = "crates/thrum-server" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 # A routine's schedule: a cron expression in an IANA time zone.
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
-croner = "3"
+croner = "4"
 clap = { version = "4", features = ["derive", "env", "string"] }
 data-encoding = "2"
 hex = "0.4"
@@ -36,7 +36,7 @@ reqwest = { version = "0.13", features = ["json", "query"] }
 rpassword = "7"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-none", "postgres", "uuid", "chrono", "json", "migrate", "macros", "derive"] }
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.6", features = ["fs", "cors", "trace", "limit"] }
+tower-http = { version = "0.7", features = ["fs", "cors", "trace", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wiremock = "0.6"

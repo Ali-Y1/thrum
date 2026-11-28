@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::{Algorithm, Argon2, Params, Version};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
@@ -41,9 +41,8 @@ pub fn token_hash(token: &str) -> String {
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
     let mut salt = [0u8; 16];
     rand::fill(&mut salt);
-    let salt = SaltString::encode_b64(&salt).map_err(|e| anyhow::anyhow!("salt: {e}"))?;
     let hash = argon2()
-        .hash_password(normalized(password).as_bytes(), &salt)
+        .hash_password_with_salt(normalized(password).as_bytes(), &salt)
         .map_err(|e| anyhow::anyhow!("hash: {e}"))?;
     Ok(hash.to_string())
 }
@@ -168,14 +167,23 @@ mod tests {
     #[test]
     fn a_hash_at_old_settings_still_verifies_and_asks_to_be_redone() {
         let old = Argon2::default();
-        let salt = SaltString::encode_b64(&[7u8; 16]).unwrap();
         let hash = old
-            .hash_password(b"old password", &salt)
+            .hash_password_with_salt(b"old password", &[7u8; 16])
             .unwrap()
             .to_string();
         assert!(verify_password("old password", &hash));
         assert!(needs_rehash(&hash));
         assert!(!needs_rehash(&hash_password("old password").unwrap()));
+    }
+
+    #[test]
+    fn a_hash_made_before_argon2_0_6_still_verifies() {
+        // hash_password("caf\u{e9} au lait") with argon2 0.5.3 and a salt of sixteen 42s.
+        let stored = "$argon2id$v=19$m=65536,t=3,p=1$KioqKioqKioqKioqKioqKg$\
+                      1uW4Wuu4mMMFKrQqYxpg/cOHrHxQiDhc5iXM71gjSqA";
+        assert!(verify_password("caf\u{e9} au lait", stored));
+        assert!(!verify_password("cafe au lait", stored));
+        assert!(!needs_rehash(stored));
     }
 
     #[test]
@@ -186,9 +194,8 @@ mod tests {
 
     #[test]
     fn a_password_hashed_before_normalization_still_verifies() {
-        let salt = SaltString::encode_b64(&[9u8; 16]).unwrap();
         let hash = argon2()
-            .hash_password("cafe\u{301}".as_bytes(), &salt)
+            .hash_password_with_salt("cafe\u{301}".as_bytes(), &[9u8; 16])
             .unwrap()
             .to_string();
         assert!(verify_password("cafe\u{301}", &hash));
