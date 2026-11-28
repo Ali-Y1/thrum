@@ -35,6 +35,17 @@ fn step_now() -> i64 {
     chrono::Utc::now().timestamp() / 30
 }
 
+/// The step before this one, for a code that leaves the current step to later sign-ins. A step
+/// about to end is waited out first: should it end before the board checks, the code would be
+/// two steps old and refused.
+async fn the_step_before() -> i64 {
+    let left = 30 - chrono::Utc::now().timestamp() % 30;
+    if left <= 3 {
+        tokio::time::sleep(std::time::Duration::from_secs(left as u64)).await;
+    }
+    step_now() - 1
+}
+
 fn seed_bytes(secret: &str) -> Vec<u8> {
     data_encoding::BASE32_NOPAD
         .decode(secret.as_bytes())
@@ -53,7 +64,7 @@ async fn enrol_totp(app: &TestApp, token: &mut String) -> (Vec<u8>, Vec<String>)
         .post(
             "/me/mfa/totp/confirm",
             token,
-            json!({ "code": totp_code(&seed, step_now() - 1) }),
+            json!({ "code": totp_code(&seed, the_step_before().await) }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{done}");

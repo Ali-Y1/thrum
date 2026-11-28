@@ -126,7 +126,9 @@ async fn sorted_once(app: &TestApp, token: &str, key: &str) -> Value {
     for _ in 0..100 {
         let item = app.item(key, token).await;
         if !sorts(&item).is_empty() {
-            return item;
+            // Read again: an item read is several queries outside one transaction, so the read
+            // that first saw the sort's artifact may have read its labels before the sort committed.
+            return app.item(key, token).await;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
