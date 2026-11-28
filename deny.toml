@@ -25,6 +25,10 @@ ignore = [
   # reaches us only through webauthn-rs, which verifies with public keys, and the GitHub App signs
   # with aws-lc-rs. Revisit when the crate has a fix.
   { id = "RUSTSEC-2023-0071", reason = "no private-key use of the rsa crate; no patch exists" },
+  # Unmaintained, not vulnerable: no flaw is known. sqlx, the API's timestamps and the routines'
+  # time zones all use chrono, so moving to jiff is its own change. Revisit when one lands.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no known flaw; a move to jiff is its own change" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained; no known flaw; moves with chrono" },
 ]
 
 [bans]
