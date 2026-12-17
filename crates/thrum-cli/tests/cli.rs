@@ -882,7 +882,7 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
         .unwrap_err()
         .to_string();
     assert!(
-        refused.starts_with("added AC-3; refused:\nSB-4: "),
+        refused.starts_with("added AC-3; refused:\nAC-4: "),
         "{refused}"
     );
     assert!(

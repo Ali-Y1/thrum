@@ -5,12 +5,12 @@ A runner takes station jobs from the board and answers each with exactly one art
 ## On an attached device
 
 1. Staff create a runner: `POST /api/v1/orgs/<KEY>/runners`
-   `{ "name": "ali-laptop", "kind": "device", "labels": ["build", "stage-access"] }`.
+   `{ "name": "kim-laptop", "kind": "device", "labels": ["build", "stage-access"] }`.
    The answer carries the token once.
 2. On the device:
 
    ```
-   THRUM_SERVER=https://thrum.example THRUM_RUNNER_TOKEN=<token> THRUM_RUNNER_NAME=ali-laptop \
+   THRUM_SERVER=https://thrum.example THRUM_RUNNER_TOKEN=<token> THRUM_RUNNER_NAME=kim-laptop \
      thrum-runner --checkout
    ```
 
@@ -25,7 +25,7 @@ A runner takes station jobs from the board and answers each with exactly one art
    ```
    systemd-run --user --unit=thrum-runner --property=Restart=always \
      --property=WorkingDirectory=$HOME/.cache/thrum-runner \
-     -E THRUM_SERVER=… -E THRUM_RUNNER_TOKEN=… -E THRUM_RUNNER_NAME=ali-laptop \
+     -E THRUM_SERVER=… -E THRUM_RUNNER_TOKEN=… -E THRUM_RUNNER_NAME=kim-laptop \
      -E THRUM_GITHUB_TOKEN=… thrum-runner --checkout
    ```
 

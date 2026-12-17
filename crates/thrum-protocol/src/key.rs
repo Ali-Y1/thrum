@@ -92,7 +92,7 @@ impl ItemKey {
 
     /// Every key in `text`, in order of appearance: a branch name (`fix/AC-12-totals`), a
     /// commit trailer (`Refs: AC-12`), a pull request title. Case is exact — `ac-12` is not
-    /// a key — and a key must stand alone: `xSB-12` and `AC-12a` hold none. Strings such as
+    /// a key — and a key must stand alone: `xAC-12` and `AC-12a` hold none. Strings such as
     /// `UTF-8` do match; the board keeps only keys of orgs it knows.
     ///
     /// A dot and digits after the number make a part key: `thrum/AC-12.1` holds `AC-12.1`,
@@ -350,7 +350,7 @@ mod tests {
             "AC-11.01",
             "AC-11.1a",
             "thrum/ac-11.1",
-            "xSB-11.1",
+            "xAC-11.1",
         ] {
             assert!(ItemKey::scan(none).is_empty(), "{none:?}");
         }
@@ -367,15 +367,15 @@ mod tests {
             ItemKey::scan("[api 2/3] fix(ticket): AC-3, AC-41"),
             [key("AC-3"), key("AC-41")]
         );
-        assert_eq!(ItemKey::scan("feat_SB-5"), [key("AC-5")]);
+        assert_eq!(ItemKey::scan("feat_AC-5"), [key("AC-5")]);
     }
 
     #[test]
     fn scan_skips_what_is_not_a_key() {
         for none in [
             "fix/ac-12-totals",
-            "xSB-12",
-            "9SB-12",
+            "xAC-12",
+            "9AC-12",
             "AC-12a",
             "AC-012",
             "S-1",

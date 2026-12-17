@@ -199,7 +199,7 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
         [
             (
                 "AC-1".to_owned(),
-                vec!["web-app".to_owned(), "gym-watch".to_owned()]
+                vec!["gym-watch".to_owned(), "web-app".to_owned()]
             ),
             ("AC-2".to_owned(), vec!["books-api".to_owned()]),
         ]

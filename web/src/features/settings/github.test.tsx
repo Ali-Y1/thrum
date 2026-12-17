@@ -21,7 +21,7 @@ describe('settings, GitHub', () => {
           installationJson(),
           installationJson({
             installation_id: 42,
-            account_login: 'ali-y',
+            account_login: 'kim',
             account_type: 'User',
             repository_selection: 'all',
             repositories: [],
@@ -125,13 +125,13 @@ describe('settings, GitHub', () => {
     const board = boardWith(githubJson()).on('POST /orgs/AC/history/sync', {
       repositories: 1,
       failed: [{ repository: 'acme/acme-web', error: 'GitHub answered 404' }],
-      without_credentials: ['ali-y/notes'],
+      without_credentials: ['kim/notes'],
     });
     const { user } = await renderApp(board, '/settings/github');
     await user.click(await screen.findByTestId('github.readNow'));
     expect(await screen.findByTestId('github.synced.count')).toHaveTextContent('1 repository read.');
     expect(screen.getByTestId('github.synced.failed')).toHaveTextContent('acme/acme-web: GitHub answered 404');
-    expect(screen.getByTestId('github.synced.withoutCredentials')).toHaveTextContent('ali-y/notes');
+    expect(screen.getByTestId('github.synced.withoutCredentials')).toHaveTextContent('kim/notes');
     expect(board.sent('POST /orgs/AC/history/sync')).toHaveLength(1);
     await waitFor(() => expect(board.sent('GET /orgs/AC/github')).toHaveLength(2));
   });

@@ -112,10 +112,10 @@ async fn pull_requests_and_commits_come_from_github(pool: PgPool) {
         .and(header("authorization", "Bearer gh-read-token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             { "number": 6, "html_url": "https://github.com/example/api/pull/6", "title": "wip",
-              "user": { "login": "ali" }, "state": "open", "draft": true,
+              "user": { "login": "kim" }, "state": "open", "draft": true,
               "created_at": at(1), "updated_at": at(1), "merged_at": null, "closed_at": null },
             { "number": 5, "html_url": merged, "title": "feat(calc-core): profit",
-              "user": { "login": "ali" }, "state": "closed", "draft": false,
+              "user": { "login": "kim" }, "state": "closed", "draft": false,
               "created_at": at(3), "updated_at": at(2), "merged_at": at(2), "closed_at": at(2) },
             { "number": 1, "html_url": "https://github.com/example/api/pull/1", "title": "old",
               "user": null, "state": "closed", "draft": false,
@@ -134,7 +134,7 @@ async fn pull_requests_and_commits_come_from_github(pool: PgPool) {
             .await;
     }
     let commit = |sha: &str, message: &str, days: i64| {
-        json!({ "sha": sha, "author": { "login": "ali" },
+        json!({ "sha": sha, "author": { "login": "kim" },
                 "commit": { "message": message, "committer": { "date": at(days) } } })
     };
     Mock::given(method("GET"))

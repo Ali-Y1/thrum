@@ -1020,7 +1020,7 @@ mod tests {
         assert!(names_key("Plan on top of AC-1, as before.", "AC-1"));
         assert!(names_key("(AC-1)", "AC-1"));
         assert!(!names_key("See AC-12.", "AC-1"));
-        assert!(!names_key("XSB-1", "AC-1"));
+        assert!(!names_key("XAC-1", "AC-1"));
         // A part's key is another item.
         assert!(!names_key("AC-1.2 stacks on it", "AC-1"));
         assert!(names_key("Ends with AC-1.", "AC-1"));

@@ -342,7 +342,7 @@ describe('the chat page', () => {
         poll(() =>
           pageJson([
             messageJson('1', 'person', 'File the refund bug for me'),
-            messageJson('2', 'assistant', 'Here is what I would file. It looks like **AC-12** and AC-12.3, not `AC-5` or XSB-1.', {
+            messageJson('2', 'assistant', 'Here is what I would file. It looks like **AC-12** and AC-12.3, not `AC-5` or XAC-1.', {
               model: 'claude-haiku-5-5',
               effort: 'low',
               cost_usd_micros: 12_345,
@@ -377,7 +377,7 @@ describe('the chat page', () => {
       ]),
     );
     expect(within(answer).queryByRole('link', { name: 'AC-5' })).toBeNull();
-    expect(within(answer).queryByRole('link', { name: 'XSB-1' })).toBeNull();
+    expect(within(answer).queryByRole('link', { name: 'XAC-1' })).toBeNull();
 
     // The cards sit inside their message.
     expect(within(answer).getByTestId('chat.proposal.p-1')).toBeInTheDocument();
