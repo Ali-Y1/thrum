@@ -164,13 +164,11 @@ async fn github_jobs_are_dispatched(pool: PgPool) {
     })
     .await;
     let p = org(&app).await;
-    // A dispatch filed before the rename names CAIRN_TEST_GH_TOKEN; the host has renamed it
-    // THRUM_TEST_GH_TOKEN, which the board reads in its place.
     let (status, _) = app
         .put(
             "/orgs/SB/dispatch",
             &p.staff,
-            json!({ "repo": "example/app", "workflow": "thrum-station.yml", "ref": "main", "token_env": "CAIRN_TEST_GH_TOKEN" }),
+            json!({ "repo": "example/app", "workflow": "thrum-station.yml", "ref": "main", "token_env": "THRUM_TEST_GH_TOKEN" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -315,15 +313,4 @@ async fn a_product_hands_over_a_report(pool: PgPool) {
     old["space"] = space;
     let (status, both) = send(old, p.handoff_secret.clone()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{both}");
-
-    // A product made before the rename signs with the deprecated header, read for one
-    // release.
-    let (bytes, sig) = signed(
-        &p.handoff_secret,
-        &report("r-5", "older@client.example", "c-9"),
-    );
-    let (status, fifth) = app
-        .post_raw("/handoff/SB/reports", &[("x-cairn-signature", sig)], bytes)
-        .await;
-    assert_eq!(status, StatusCode::OK, "{fifth}");
 }

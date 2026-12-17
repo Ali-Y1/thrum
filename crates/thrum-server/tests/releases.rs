@@ -34,7 +34,7 @@ async fn merged(app: &TestApp, p: &Org, url: &str, sha: Option<&str>) {
             "action": "closed",
             "pull_request": {
                 "html_url": url, "title": "fix(profit): show it in XOF", "draft": false,
-                "merged": true, "merge_commit_sha": sha, "head": { "ref": "cairn/sb-1" },
+                "merged": true, "merge_commit_sha": sha, "head": { "ref": "thrum/sb-1" },
             },
         }),
     )
@@ -139,7 +139,7 @@ async fn board_with_github(pool: PgPool) -> (TestApp, MockServer) {
     let app = common::spawn_with(pool, move |c| {
         c.github_api = uri;
         c.vars
-            .insert("CAIRN_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
     })
     .await;
     (app, github)
@@ -444,7 +444,7 @@ async fn the_history_sync_reads_releases_and_closes_what_they_hold(pool: PgPool)
         .and(path("/repos/example/api/pulls"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
             "number": 5, "html_url": API_PR, "title": "fix(profit): x",
-            "user": { "login": "cairn" }, "state": "closed", "draft": false,
+            "user": { "login": "thrum-bot" }, "state": "closed", "draft": false,
             "created_at": now, "updated_at": now, "merged_at": now, "closed_at": now,
             "head": { "sha": "h5" }, "merge_commit_sha": "a5a5",
         }])))

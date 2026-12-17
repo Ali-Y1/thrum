@@ -251,12 +251,10 @@ async fn a_scripted_triage_runs_end_to_end(pool: PgPool) {
 
     let key = b.file("Totals outside the box").await;
     let prompt_copy = b.dir.join("prompt.txt");
-    // The agent reads its variables under both names: CAIRN_* is what a station file written
-    // before the rename names.
     let agent = b.script(
         "triage.sh",
         &format!(
-            "cat > {prompt}\necho \"station=$THRUM_STATION item=$CAIRN_ITEM_KEY\" > \"$THRUM_OUT_DIR/notes.txt\"\ntest -s \"$CAIRN_JOB_FILE\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON",
+            "cat > {prompt}\necho \"station=$THRUM_STATION item=$THRUM_ITEM_KEY\" > \"$THRUM_OUT_DIR/notes.txt\"\ntest -s \"$THRUM_JOB_FILE\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON",
             prompt = prompt_copy.display()
         ),
     );
@@ -337,7 +335,7 @@ async fn a_station_runs_with_its_secrets_and_reports_none_of_them(pool: PgPool) 
     let agent = b.script(
         "triage.sh",
         &format!(
-            "cat > {prompt}\nprintf '%s|%s' \"$STAGE_TOKEN\" \"${{BUILD_ONLY:-none}}\" > {seen}\necho \"token=$STAGE_TOKEN\" > \"$CAIRN_OUT_DIR/notes.txt\"\ncat <<JSON\n{answer}\nJSON",
+            "cat > {prompt}\nprintf '%s|%s' \"$STAGE_TOKEN\" \"${{BUILD_ONLY:-none}}\" > {seen}\necho \"token=$STAGE_TOKEN\" > \"$THRUM_OUT_DIR/notes.txt\"\ncat <<JSON\n{answer}\nJSON",
             prompt = prompt_copy.display(),
             seen = seen.display(),
         ),
@@ -441,7 +439,7 @@ async fn encoded_secrets_are_redacted_and_a_binary_file_holding_one_is_refused(p
     let agent = b.script(
         "binary.sh",
         &format!(
-            "cat > /dev/null\nprintf '\\377\\376%s\\000' \"$STAGE_TOKEN\" > \"$CAIRN_OUT_DIR/dump.bin\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON"
+            "cat > /dev/null\nprintf '\\377\\376%s\\000' \"$STAGE_TOKEN\" > \"$THRUM_OUT_DIR/dump.bin\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON"
         ),
     );
     let outcome = run_once(&b.runner(&["sh", &agent], false), None)
@@ -2031,58 +2029,42 @@ async fn a_members_plan_reads_its_epic_under_epic(pool: PgPool) {
     );
 }
 
-/// A runner set up before the rename: `CAIRN_SERVER` and `CAIRN_RUNNER_TOKEN` still
-/// reach the board, with a warning, and a `THRUM_*` variable wins over its twin.
+/// The binary reaches its board through `THRUM_SERVER` and `THRUM_RUNNER_TOKEN` alone, and
+/// says which is missing when one is.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
-async fn the_binary_reads_its_cairn_variables_with_a_warning(pool: PgPool) {
+async fn the_binary_reads_its_board_from_the_environment(pool: PgPool) {
     let b = board(pool).await;
     let run = |vars: Vec<(&'static str, String)>| {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrum-runner"));
         cmd.args(["--once", "--wait-seconds", "0", "--work-dir"])
             .arg(b.dir.join("binary-work"));
-        for name in [
-            "THRUM_SERVER",
-            "THRUM_RUNNER_TOKEN",
-            "CAIRN_SERVER",
-            "CAIRN_RUNNER_TOKEN",
-        ] {
+        for name in ["THRUM_SERVER", "THRUM_RUNNER_TOKEN"] {
             cmd.env_remove(name);
         }
         cmd.envs(vars);
         cmd.output()
     };
 
-    // No job waits: the runner asked the board and exits 3.
-    let old = run(vec![
-        ("CAIRN_SERVER", b.url.clone()),
-        ("CAIRN_RUNNER_TOKEN", b.runner_token.clone()),
-    ])
-    .await
-    .unwrap();
-    let stderr = String::from_utf8_lossy(&old.stderr);
-    assert_eq!(old.status.code(), Some(3), "{stderr}");
-    assert!(
-        stderr.contains("THRUM_SERVER is not set; reading CAIRN_SERVER instead."),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("THRUM_RUNNER_TOKEN is not set; reading CAIRN_RUNNER_TOKEN instead."),
-        "{stderr}"
-    );
+    let missing = run(vec![("THRUM_RUNNER_TOKEN", b.runner_token.clone())])
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert_eq!(missing.status.code(), Some(2), "a usage error: {stderr}");
+    assert!(stderr.contains("--server"), "{stderr}");
     assert!(!stderr.contains(&b.runner_token), "never the token itself");
 
-    let both = run(vec![
+    // No job waits: the runner asked the board and exits 3.
+    let set = run(vec![
         ("THRUM_SERVER", b.url.clone()),
-        ("CAIRN_SERVER", "http://127.0.0.1:9".to_owned()),
         ("THRUM_RUNNER_TOKEN", b.runner_token.clone()),
     ])
     .await
     .unwrap();
-    let stderr = String::from_utf8_lossy(&both.stderr);
-    assert_eq!(both.status.code(), Some(3), "{stderr}");
-    assert!(
-        stderr.contains("CAIRN_SERVER is set but ignored: THRUM_SERVER is set too and wins."),
-        "{stderr}"
+    assert_eq!(
+        set.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&set.stderr)
     );
 }
 
@@ -2849,14 +2831,7 @@ async fn the_binary_takes_chat_turns_only_when_configured(pool: PgPool) {
         cmd.args(["--once", "--wait-seconds", "0", "--work-dir"])
             .arg(b.dir.join("binary-work"))
             .args(["--", "sh", &agent]);
-        for name in [
-            "THRUM_RUNNER_CHAT",
-            "CAIRN_RUNNER_CHAT",
-            "CAIRN_SERVER",
-            "CAIRN_RUNNER_TOKEN",
-        ] {
-            cmd.env_remove(name);
-        }
+        cmd.env_remove("THRUM_RUNNER_CHAT");
         cmd.env("THRUM_SERVER", &b.url)
             .env("THRUM_RUNNER_TOKEN", &b.runner_token)
             .env("THRUM_GITHUB_TOKEN", "ghp-the-runners-own-1234");

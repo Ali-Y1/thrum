@@ -189,7 +189,7 @@ by staff without one is *internal*.
 | POST | `/orgs/{key}/related/tune` | staff | `{}` | 202 `{ "tuning_id" }`: a run judges, scores and proposes in the background and ends as a `related_tuned` org event. 409 while one runs, or with embeddings off |
 | PATCH | `/orgs/{key}/related/tunings/{id}` | staff | `{ "status": "accepted" \| "rejected" }` | `RelatedTuning`. Accepting makes its floor and identifier rule the org's setting. 409 for a run that is not `proposed`, and for one proposed against another setting than the current one (it becomes `stale`). 422 for another status |
 | PATCH | `/orgs/{key}/sort/proposals/{id}` | staff | `{ "status": "accepted" \| "rejected", "note"?, "file"?: SortFile }` | `SortProposal`. Accepting saves the draft, or `file` (staff's edit, validated like any sort file: 422 lists every problem), as the org's next sort file version, created by the caller; `edited` says the file differed from the draft. 409 for a proposal that is not `proposed`, and for a `stale` one (the sort file changed since it was drafted). `file` with `rejected` is 422 |
-| PUT | `/orgs/{key}/dispatch` | staff | `{ "repo": "owner/name", "workflow": "thrum-station.yml", "ref": "main", "token_env": "THRUM_GITHUB_TOKEN" }` or `null` | the same: queued jobs labelled `github` start that workflow with input `job_id`; the token is the org secret named `token_env`, else that variable on the board's host (a `CAIRN_*` name reads its `THRUM_*` twin when it is unset, and the other way round) |
+| PUT | `/orgs/{key}/dispatch` | staff | `{ "repo": "owner/name", "workflow": "thrum-station.yml", "ref": "main", "token_env": "THRUM_GITHUB_TOKEN" }` or `null` | the same: queued jobs labelled `github` start that workflow with input `job_id`; the token is the org secret named `token_env`, else that variable on the board's host |
 | GET | `/orgs/{key}/secrets` | staff | — | `[Secret]`, by name: never a value. 409 without `THRUM_SECRETS_KEY` on the board's host |
 | PUT | `/orgs/{key}/secrets/{name}` | staff | query `project` (a slug: that project's secret, else the org's); `{ "value"?, "stations": [station kind], "sessions"?: bool, "connections"?: bool }` | `Secret`. With `value`: set it, or rotate it when it exists; without: change who receives it and keep the value (422 for a new one). `connections`: a connection may name it as `${NAME}`; left out, an existing secret keeps its mark and a new one has none. 422 lists every problem: the name (an environment variable, capitals, digits and `_`, at most 64; not `PATH`, `HOME`, `LD_*` …), neither stations nor `connections` for a station secret, stations, sessions or connections for a board's own one (`THRUM_…`), an empty value, one over 16 KiB or holding NUL. 409 without the key |
 | DELETE | `/orgs/{key}/secrets/{name}` | staff | query `project` | 204; 404 when there is none. 409 without the key |
@@ -215,7 +215,7 @@ Runner        { "id", "name", "kind", "labels": [string], "paused": bool,
                 "last_seen_at": time | null }
 Secret        { "name", "project": slug | null (every project), "stations": [station kind],
                 "sessions": bool, "connections": bool (a connection may name it),
-                "board_own": bool (a CAIRN_… name, never delivered),
+                "board_own": bool (a THRUM_… name, never delivered),
                 "key_matches": bool (sealed with the board's current key),
                 "opens": bool (current or previous key; false: held back until set again),
                 "set_by": string | null, "set_at": time, "created_at": time }
@@ -361,7 +361,7 @@ ItemSummary { "key": "SB-12", "title", "kind": "bug" | "feature" | "task" | "epi
               "parts": [PartRow],       // staff only: the item's card shows its parts as rows
               "blocked_by": [{ "key", "title", "state", "until": Until, "reached": bool }],
               "blocked": bool,          // some link still holds its build
-              "branch": string,         // its build's branch: "thrum/sb-12", "thrum/sb-12.1"; "cairn/…" when filed by an earlier version
+              "branch": string,         // its build's branch: "thrum/sb-12", "thrum/sb-12.1"
               "decisions_open": int,    // its decisions not answered yet; 0 for reporters and testers
               "epic": { "key", "title" } | null,   // the epic it belongs to; null for a reporter or tester who cannot see it
               "progress": Progress | null,         // an epic's, derived from the members the caller sees; null for other items
@@ -721,7 +721,7 @@ cap `daily_usd_micros_per_user`. A member's null is the file's value; 0 is no li
 |---|---|---|---|
 | POST | `/forge/github/{org_key}` | `X-Hub-Signature-256: sha256=<hmac of the body with the webhook secret>` | a GitHub webhook (`push`, `pull_request`, `release`, `ping`) |
 | POST | `/forge/github-app` | `X-Hub-Signature-256` with the GitHub App's webhook secret (`THRUM_GITHUB_APP_WEBHOOK_SECRET`) | the app's webhook, for every installation: routed to the org that connected the event's `installation.id` and handled as that org's own webhook; `installation` (`deleted`, `suspend`, `unsuspend`) and `installation_repositories` (`added`, `removed`) keep the board's record of the installation. An installation no org connected answers 200 with `ignored`. Orgs without the app keep their own webhook |
-| POST | `/handoff/{org_key}/reports` | `X-Thrum-Signature: sha256=<hmac of the body with the handoff secret>` (**deprecated:** `X-Cairn-Signature` is still read, for one release) | see below |
+| POST | `/handoff/{org_key}/reports` | `X-Thrum-Signature: sha256=<hmac of the body with the handoff secret>` | see below |
 
 A product's *Report a problem* button posts
 
@@ -750,7 +750,7 @@ releases of the last 90 days) is matched by its commits, never by keys in its no
 
 - **What it contains.** The commits GitHub's compare gives between the previous published
   release's tag of the repository and this one (`GET /repos/{owner}/{name}/compare/{prev}...{tag}`),
-  or every commit of the tag for a first release, with `CAIRN_GITHUB_TOKEN`.
+  or every commit of the tag for a first release, with `THRUM_GITHUB_TOKEN`.
 - **What it matches.** The pull requests that items and parts link whose merge commit is among
   them. The board keeps a pull request's merge commit from the `pull_request` `closed` event
   (`merge_commit_sha`) or the sync's read; when it does not know one for an item that is not
@@ -1213,7 +1213,7 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
 - **Parts are rows.** A part's key is its item's key and its number, `SB-11.1`; it never takes
   a number from the org's counter, so the next item is still `SB-12`. Lists show items only;
   the parent's `parts` are its rows. A part keeps its own state, pull request, build, check and
-  review, and `GET /items/SB-11.1` reads it. Its branch is `thrum/sb-11.1` (a part filed by an earlier version keeps the one it was built on, `cairn/sb-14`, and one filed by an earlier version `cairn/sb-11.1`); the job says it (`item.branch`).
+  review, and `GET /items/SB-11.1` reads it. Its branch is `thrum/sb-11.1`; the job says it (`item.branch`).
 - **Stacks.** A `stack` wait between two parts in one repository holds the upper part's build
   until the lower part's build passed; its job's repository `base` is then the lower part's
   branch, until that part is merged. In another repository a stack holds nothing. A part stacks

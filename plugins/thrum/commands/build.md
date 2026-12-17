@@ -25,7 +25,7 @@ watching. Use the `thrum` skill for thrumctl and for how a station is answered.
    "This part" names it and its tasks. Read the others, change nothing there. Read each one's CLAUDE.md and follow it: how branches are
    made, the commit convention, the gates, the pull request body.
 3. In each repository you change, work on the branch the brief's "The branch" names
-   (`thrum/sb-1`, a part's `thrum/sb-11.1`; `cairn/…` for one filed by an earlier version), without
+   (`thrum/sb-1`, a part's `thrum/sb-11.1`), without
    upstream tracking, in a worktree when the repository's rules ask for one. It says what to build on:
    - the up-to-date default branch, for an item or a part at the bottom of its stack;
    - **a stacked part's base**, the branch of the part below it: make a new branch from

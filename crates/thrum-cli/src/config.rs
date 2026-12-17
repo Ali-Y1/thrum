@@ -18,12 +18,12 @@ pub struct Config {
     pub from_env: bool,
 }
 
-/// The variables a sign-in may come from instead of the file, read under their `CAIRN_*`
-/// names too: what the runner gives a chat turn's agent.
+/// The variables a sign-in may come from instead of the file: what the runner gives a chat
+/// turn's agent.
 pub(super) const URL_ENV: &str = "THRUM_URL";
 pub(super) const TOKEN_ENV: &str = "THRUM_TOKEN";
 
-/// The variable naming the file, read under its `CAIRN_*` name too.
+/// The variable naming the file.
 pub(super) const CONFIG_ENV: &str = "THRUM_CONFIG";
 
 /// `off` keeps the token in the file even where a keyring answers.
@@ -94,8 +94,7 @@ impl Config {
             .unwrap_or_else(|| home.join(".config/thrum/cli.json"))
     }
 
-    /// The sign-in. Without one and without `$THRUM_CONFIG`, the one `cairnctl` kept in
-    /// `~/.config/cairn/cli.json` before the rename is copied to the new place.
+    /// The sign-in, from `$THRUM_CONFIG` or `~/.config/thrum/cli.json`.
     ///
     /// `THRUM_TOKEN` (with `THRUM_URL`) wins over both: thrumctl then acts with that token, as a
     /// chat turn's agent does with its chat's.
@@ -137,19 +136,7 @@ impl Config {
         home: &Path,
         store: Option<&dyn TokenStore>,
     ) -> anyhow::Result<Config> {
-        let path = Config::path_from(chosen.clone(), home);
-        let legacy = home.join(".config/cairn/cli.json");
-        if chosen.is_none() && !path.exists() && legacy.exists() {
-            let config: Config = serde_json::from_str(&std::fs::read_to_string(&legacy)?)?;
-            config.save_to(&path)?;
-            eprintln!(
-                "note: copied the sign-in from {} to {} (cairn is now thrum); remove \
-                 the old file once nothing runs cairnctl",
-                legacy.display(),
-                path.display()
-            );
-            return Ok(config);
-        }
+        let path = Config::path_from(chosen, home);
         let text = std::fs::read_to_string(&path).with_context(|| {
             format!(
                 "not signed in ({} is missing): run `thrumctl login`",

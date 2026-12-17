@@ -66,7 +66,7 @@ fn expected(password: &str, email: &str, name: &str) -> bool {
         return true;
     }
     let local = email.split('@').next().unwrap_or_default();
-    [email, local, name, "thrum", "cairn"]
+    [email, local, name, "thrum"]
         .iter()
         .map(|word| word.trim().to_lowercase())
         .filter(|word| !word.is_empty())

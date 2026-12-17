@@ -1,7 +1,6 @@
 # Running stations
 
-A runner takes station jobs from the board and answers each with exactly one artifact. One binary, `thrum-runner`, everywhere. Each variable below is read under its
-`CAIRN_*` name too until every deployment has moved, with a warning.
+A runner takes station jobs from the board and answers each with exactly one artifact. One binary, `thrum-runner`, everywhere.
 
 ## On an attached device
 
@@ -132,7 +131,7 @@ checkout): `work-dir/chat-<chat id>`. Its options come from the turn, never from
 
 The agent starts with almost none of the runner's environment: `PATH`, `HOME`, the user, shell,
 locale and terminal, `TMPDIR`, `TZ`, the `XDG_*` directories, proxies and CA certificates, and
-Claude Code's own `ANTHROPIC_*` and `CLAUDE_*` settings. No `THRUM_*`, `CAIRN_*` or `GITHUB_*`
+Claude Code's own `ANTHROPIC_*` and `CLAUDE_*` settings. No `THRUM_*` or `GITHUB_*`
 variable of the runner and no org secret reaches it. It gets `THRUM_URL` (the turn's
 `board_url`, else the runner's `THRUM_SERVER`), `THRUM_TOKEN` (the turn's chat token) and
 `THRUM_CHAT_TURN`, so `thrumctl` acts as the chat's owner, read only, in the chat's org. Install
@@ -220,7 +219,7 @@ leaving the other members' work to them.
 The build station runs on a runner labelled `build` and `push`, started with `--checkout`.
 
 Before the agent, every checkout is put on the job's branch (`item.branch`: `thrum/<key>`, a
-part's `thrum/sb-11.1`; an item filed by an earlier version keeps `cairn/<key>`). An existing branch
+part's `thrum/sb-11.1`). An existing branch
 on the remote is continued. The approved spec is written to `specs/<KEY>/spec.md`, and the
 agent gets `THRUM_BRANCH`.
 
@@ -396,8 +395,7 @@ thrum-runner --format plain -- ./my-agent --flag
 
 The agent reads the prompt on standard input. Its environment holds `THRUM_JOB_FILE` (the
 job/v2 or job/v3 document), `THRUM_OUT_DIR` (every file written there is attached), `THRUM_WORKDIR`
-(the checkouts, with `--checkout`), `THRUM_ITEM_KEY` and `THRUM_STATION`, each also under its
-`CAIRN_*` name for a station file written before the rename, and the org secrets
+(the checkouts, with `--checkout`), `THRUM_ITEM_KEY` and `THRUM_STATION`, and the org secrets
 the board gave this job (those naming its station kind, e.g. `STAGE_TOKEN` for
 verify). Their values are taken out of the artifact, its text files and the agent's messages
 (`[secret STAGE_TOKEN]`), as they are and base64-, hex-, URL- or JSON-encoded; a binary file

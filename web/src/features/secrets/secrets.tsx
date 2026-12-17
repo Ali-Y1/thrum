@@ -359,7 +359,7 @@ function SecretDialog({
   const [sessions, setSessions] = useState(existing?.sessions ?? false);
   const [connections, setConnections] = useState(existing?.connections ?? false);
   const [errors, setErrors] = useState<{ name?: string; value?: string; stations?: string }>({});
-  const boardOwn = name.startsWith('THRUM_') || name.startsWith('CAIRN_');
+  const boardOwn = name.startsWith('THRUM_');
   const submit = () => {
     const found: typeof errors = {};
     if (!secretNamePattern.test(name)) found.name = 'Capitals, digits and _, starting with a capital: STAGE_TOKEN.';

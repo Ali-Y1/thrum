@@ -583,7 +583,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
     let app = common::spawn_with(pool, move |c| {
         c.github_api = uri;
         c.vars
-            .insert("CAIRN_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
     })
     .await;
     let p = org(&app).await;

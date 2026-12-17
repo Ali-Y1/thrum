@@ -124,7 +124,8 @@ impl<'a> Keys<'a> {
     }
 }
 
-/// What a sealed value is bound to: its org, its project (or none) and its name.
+/// What a sealed value is bound to: its org, its project (or none) and its name. The label
+/// keeps the tool's first name: every stored value is bound to it, so it never changes.
 pub fn aad(org_id: Uuid, project_id: Option<Uuid>, name: &str) -> String {
     let project = project_id.map_or_else(|| "-".to_owned(), |p| p.to_string());
     format!("cairn-secret/v1\n{org_id}\n{project}\n{name}")
@@ -132,7 +133,7 @@ pub fn aad(org_id: Uuid, project_id: Option<Uuid>, name: &str) -> String {
 
 /// Names the board reads itself (a GitHub token): never delivered to a station.
 pub fn is_board_own(name: &str) -> bool {
-    name.starts_with("THRUM_") || name.starts_with("CAIRN_")
+    name.starts_with(thrum_protocol::env::PREFIX)
 }
 
 /// Variables a run's process needs as the runner set them; a secret may not replace one.
@@ -169,7 +170,7 @@ pub fn problems(
     }
     if is_board_own(name) && (!stations.is_empty() || sessions || connections) {
         out.push(format!(
-            "{name} is the board's own (THRUM_… or CAIRN_…): it is never delivered to a station, a session or a connection"
+            "{name} is the board's own (THRUM_…): it is never delivered to a station, a session or a connection"
         ));
     }
     if !is_board_own(name) && stations.is_empty() && !connections {
@@ -404,10 +405,7 @@ pub async fn open_names(
 /// that name when the key opens it, else the host's environment variable.
 pub async fn board_value(state: &AppState, org_id: Uuid, name: &str) -> Option<String> {
     let keys = Keys::of(&state.config);
-    // A secret filed under the name's twin (`CAIRN_GITHUB_TOKEN`) counts too.
-    let names = std::iter::once(name.to_owned()).chain(thrum_protocol::env::twin(name));
-    for name in names.filter(|_| keys.current.is_some()) {
-        let name = name.as_str();
+    if keys.current.is_some() {
         let row: Result<Option<SealedValue>, _> = sqlx::query_as(
             "SELECT ciphertext, nonce, key_id FROM secrets \
              WHERE org_id = $1 AND project_id IS NULL AND name = $2",
@@ -560,7 +558,7 @@ mod tests {
         use StationKind::{Build, Verify};
         assert!(problems("STAGE_TOKEN", &[Verify], false, false, Some("v")).is_empty());
         assert!(problems("GRAFANA_TOKEN", &[], false, true, Some("v")).is_empty());
-        assert!(problems("CAIRN_GITHUB_TOKEN", &[], false, false, Some("v")).is_empty());
+        assert!(problems("THRUM_GITHUB_TOKEN", &[], false, false, Some("v")).is_empty());
         assert_eq!(
             problems("stage", &[], false, false, Some("")),
             vec![
@@ -571,16 +569,16 @@ mod tests {
             ]
         );
         assert_eq!(
-            problems("CAIRN_GITHUB_TOKEN", &[Build], true, false, None),
+            problems("THRUM_GITHUB_TOKEN", &[Build], true, false, None),
             vec![
-                "CAIRN_GITHUB_TOKEN is the board's own (THRUM_… or CAIRN_…): it is never delivered to a \
+                "THRUM_GITHUB_TOKEN is the board's own (THRUM_…): it is never delivered to a \
                  station, a session or a connection"
             ]
         );
         assert_eq!(
             problems("THRUM_X", &[], false, true, None),
             vec![
-                "THRUM_X is the board's own (THRUM_… or CAIRN_…): it is never delivered to a \
+                "THRUM_X is the board's own (THRUM_…): it is never delivered to a \
                  station, a session or a connection"
             ]
         );

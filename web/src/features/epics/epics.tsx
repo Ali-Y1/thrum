@@ -212,7 +212,7 @@ export function EpicSwatch({ epicKey, testId }: { epicKey: string; testId?: stri
 /**
  * The epics above the board's columns: a lane of cards as tall as its tallest card,
  * scrolled sideways when they do not fit; a single epic takes the width. It folds to
- * one strip of headers, and the device remembers the choice (`cairn.epics-folded`).
+ * one strip of headers, and the device remembers the choice (`thrum.epics-folded`).
  * [onInColumns]: each card offers "In columns", and the head "All in columns"
  * and "Group all", one write for every epic shown. [onBack]: the board shows one epic;
  * the head leads back to all of them.

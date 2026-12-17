@@ -7,8 +7,7 @@
 //! - [`schema_files`]: the JSON Schemas generated from these types and from the
 //!   [`Workflow`], checked in under `schemas/` so the web app and any other reader use
 //!   the same contract.
-//! - [`env`]: the `THRUM_*` environment the binaries read, and the `CAIRN_*` names they read
-//!   until every deployment has moved.
+//! - [`env`]: the `THRUM_*` environment the binaries read.
 //!
 //! v2 replaced v1 before the tool shipped. v3 sits beside it: part keys
 //! (`SB-12.1`), stacked parts, a repository's `base`, and the model and effort each station

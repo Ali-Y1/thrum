@@ -1,7 +1,7 @@
 import { waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError, ThrumApi } from '../api/client';
-import { kOrg, kServer, kTheme, kToken, orgOf, parseServer, Session } from './session';
+import { kOrg, kServer, kTheme, orgOf, parseServer, Session } from './session';
 import { FakeBoard, Reply, type Recorded } from '../test/fake-board';
 import { meJson, orgJson, runnerJson, userJson } from '../test/fixtures';
 
@@ -19,7 +19,7 @@ describe('Session', () => {
     const session = new Session(localStorage);
     expect(session.epicsFolded).toBeNull();
     session.setEpicsFolded(true);
-    expect(localStorage.getItem('cairn.epics-folded')).toBe('true');
+    expect(localStorage.getItem('thrum.epics-folded')).toBe('true');
     expect(new Session(localStorage).epicsFolded).toBe(true);
     const broken = {
       getItem: () => {
@@ -46,8 +46,7 @@ describe('Session', () => {
     expect(session.isStaff).toBe(true);
     expect(board.sent('GET /orgs')[0].headers['Authorization']).toBe('Bearer t-1');
     expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'ali@example.com', password: 'pw' });
-    expect(localStorage.getItem('cairn.server')).toBe('https://board.test');
-    expect(localStorage.getItem(kToken)).toBeNull();
+    expect(localStorage.getItem(kServer)).toBe('https://board.test');
     expect(JSON.stringify({ ...localStorage })).not.toContain('t-1');
   });
 
@@ -67,15 +66,13 @@ describe('Session', () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain('stray');
   });
 
-  it('deletes a token an older build saved, and keeps the choices that are not secrets', () => {
-    localStorage.setItem(kToken, 't-old');
+  it('keeps the choices that are not secrets', () => {
     localStorage.setItem(kServer, 'http://board.test');
-    localStorage.setItem(kOrg, 'AD');
+    localStorage.setItem(kOrg, 'DM');
     localStorage.setItem(kTheme, 'dark');
     const session = new Session(localStorage);
-    expect(localStorage.getItem(kToken)).toBeNull();
     expect(localStorage.getItem(kServer)).toBe('http://board.test');
-    expect(localStorage.getItem(kOrg)).toBe('AD');
+    expect(localStorage.getItem(kOrg)).toBe('DM');
     expect(session.themeMode).toBe('dark');
   });
 

@@ -1,12 +1,11 @@
 ---
 name: thrum
-description: How to drive the thrum board (called cairn until 2026-10-23) from this session with thrumctl, and how to answer a station's job here instead of a runner (one artifact per job, the sections each station writes, never merging). Use for any thrum or cairn item key (SB-1, CA-3) or when the person asks about the board.
+description: How to drive the thrum board from this session with thrumctl, and how to answer a station's job here instead of a runner (one artifact per job, the sections each station writes, never merging). Use for any thrum item key (SB-1, CA-3) or when the person asks about the board.
 ---
 
 # thrum from Claude Code
 
-thrum is the person's task board. It was called cairn until 2026-10-23: `cairnctl` and `/cairn:…` are now `thrumctl` and
-`/thrum:…`. Items move through seven columns: **Plan** (the chat validates the report, then the
+thrum is the person's task board. Items move through seven columns: **Plan** (the chat validates the report, then the
 plan; staff approve it) → **Spec** (staff approve it) → **Build** (branch and draft pull
 request) → **Review** (check, then review, once the pull request is ready) → **Test** (merged,
 on stage; a tester passes or fails it) → **Ship** (release notes; the release closes it) →
@@ -93,7 +92,7 @@ never put a value in a command, a file or a message.
    folder holds `secrets.env` (readable by the person alone). Load it only for the commands
    that need it, `set -a; . <dir>/secrets.env; set +a; <command>` in one shell call, and
    never `cat` it, print a value, or put one in a file, commit, message or your answer.
-   `cairnctl submit` takes their values out of the answer anyway (as they are, base64, hex,
+   `thrumctl submit` takes their values out of the answer anyway (as they are, base64, hex,
    URL-encoded, JSON-escaped) and deletes `secrets.env` once the answer is accepted. A
    runner's agent gets the same secrets as environment variables; a binary file holding one
    is refused.
@@ -117,7 +116,7 @@ never put a value in a command, a file or a message.
 An item whose work needs several pull requests is split into **parts**. A part is a row of
 its item, keyed by the item's key and its number: **SB-11.1**, SB-11.2 (never a card of its
 own; `thrumctl board` shows the rows under the item). Each part has one repository, its
-tasks, one branch (`thrum/sb-11.1`; `cairn/sb-11.1` when filed by an earlier version) and one pull
+tasks, one branch (`thrum/sb-11.1`) and one pull
 request, and its own build, check and review; `thrumctl show SB-11.1` reads one. The parent follows its parts: it goes to Test once
 every part is merged, and a tester passes or fails it there. Build a part, never the parent;
 on a part, change only its repository, and do only its own tasks: the spec is the whole

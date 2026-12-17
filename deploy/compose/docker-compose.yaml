@@ -2,9 +2,6 @@
 #
 # Moving to a new thrum version: set THRUM_IMAGE_TAG in .env (a release such as `1.2.0`, or
 # `sha-<full sha>` of a green `image` run), then `docker compose up -d`.
-#
-# A host set up when this was cairn keeps its volumes and database with two lines in .env,
-# COMPOSE_PROJECT_NAME=cairn and THRUM_DB=cairn (README.md, "A host from before the rename").
 name: thrum
 
 services:

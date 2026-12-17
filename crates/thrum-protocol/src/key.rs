@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn scan_reads_part_keys() {
         assert_eq!(ItemKey::scan("thrum/SB-11.1"), [key("SB-11.1")]);
-        assert_eq!(ItemKey::scan("cairn/SB-11.1-totals"), [key("SB-11.1")]);
+        assert_eq!(ItemKey::scan("feature/SB-11.1-totals"), [key("SB-11.1")]);
         assert_eq!(
             ItemKey::scan("[api 1/2] fix(import): x (SB-11.1)"),
             [key("SB-11.1")]

@@ -448,35 +448,23 @@ async fn all_puts_every_epic_of_the_org_in_one_request() {
 use super::*;
 
 #[test]
-fn a_sign_in_from_before_the_rename_is_copied_to_the_new_place() {
+fn a_chosen_file_is_the_only_place_looked_at() {
     let home = std::env::temp_dir().join(format!("thrumctl-home-{}", Uuid::new_v4()));
-    let legacy = home.join(".config/cairn/cli.json");
-    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    let default = Config::path_from(None, &home);
+    assert_eq!(default, home.join(".config/thrum/cli.json"));
+    std::fs::create_dir_all(default.parent().unwrap()).unwrap();
     std::fs::write(
-        &legacy,
+        &default,
         r#"{"server": "https://board.example", "token": "t", "email": "a@b.example"}"#,
     )
     .unwrap();
 
-    // A chosen file is the only place looked at.
     let chosen = home.join("elsewhere.json").display().to_string();
     let err = Config::load_from(Some(chosen), &home, None).unwrap_err();
     assert!(err.to_string().contains("run `thrumctl login`"), "{err}");
-
-    let config = Config::load_from(None, &home, None).unwrap();
-    assert_eq!(config.server, "https://board.example");
-    let copied = home.join(".config/thrum/cli.json");
-    assert_eq!(Config::path_from(None, &home), copied);
-    assert!(copied.exists() && legacy.exists(), "copied, not moved");
-    // The new file wins from now on.
-    std::fs::write(
-        &copied,
-        r#"{"server": "https://new.example", "token": "t", "email": "a@b.example"}"#,
-    )
-    .unwrap();
     assert_eq!(
         Config::load_from(None, &home, None).unwrap().server,
-        "https://new.example"
+        "https://board.example"
     );
     std::fs::remove_dir_all(&home).unwrap();
 }

@@ -79,8 +79,7 @@ agents at reports from outside.
 | `web/` | the React app ([web/README.md](web/README.md)) |
 | `schemas/` | JSON Schemas generated from the protocol types |
 
-The name: a thrum is the steady hum of machinery at work. Until 2026-10-23 the project was called cairn,
-which is why a few compatibility names remain.
+The name: a thrum is the steady hum of machinery at work.
 
 ## Contributing
 

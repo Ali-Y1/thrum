@@ -194,10 +194,10 @@ describe('the epic card and the lane', () => {
     const head = within(screen.getByTestId('board.epics.strip')).getByTestId('card.epic.SB-47.head');
     expect(head).toHaveTextContent('Client integration');
     expect(head).toHaveTextContent('2 need you');
-    expect(localStorage.getItem('cairn.epics-folded')).toBe('true');
+    expect(localStorage.getItem('thrum.epics-folded')).toBe('true');
     await user.click(screen.getByTestId('board.epics.toggle'));
     expect(await screen.findByTestId('card.epic.SB-47')).toBeInTheDocument();
-    expect(localStorage.getItem('cairn.epics-folded')).toBe('false');
+    expect(localStorage.getItem('thrum.epics-folded')).toBe('false');
   });
 });
 

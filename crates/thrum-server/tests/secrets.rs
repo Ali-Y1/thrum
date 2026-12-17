@@ -208,7 +208,7 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
             "SESSION_ONLY",
             json!({ "value": "for-sessions", "stations": ["triage"], "sessions": true }),
         ),
-        ("CAIRN_GITHUB_TOKEN", json!({ "value": "board-token" })),
+        ("THRUM_GITHUB_TOKEN", json!({ "value": "board-token" })),
     ] {
         let (status, body) = put(&app, &p.staff, path, body).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
@@ -226,7 +226,7 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["name"] == "CAIRN_GITHUB_TOKEN")
+        .find(|s| s["name"] == "THRUM_GITHUB_TOKEN")
         .unwrap();
     assert_eq!(board_own["board_own"], true);
 
@@ -406,7 +406,7 @@ async fn names_scopes_and_values_are_checked_together(pool: PgPool) {
     let (status, body) = put(
         &app,
         &p.staff,
-        "CAIRN_GITHUB_TOKEN",
+        "THRUM_GITHUB_TOKEN",
         json!({ "value": "t", "stations": ["build"] }),
     )
     .await;
@@ -483,7 +483,7 @@ async fn the_board_reads_its_github_token_from_a_secret_before_its_host(pool: Pg
     let app = spawn_with(pool, |c| {
         keyed(c);
         c.vars
-            .insert("CAIRN_GITHUB_TOKEN".to_owned(), "host-token".to_owned());
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "host-token".to_owned());
         c.vars
             .insert("THRUM_SECRETS_KEY".to_owned(), KEY.to_owned());
     })
@@ -495,7 +495,7 @@ async fn the_board_reads_its_github_token_from_a_secret_before_its_host(pool: Pg
         .unwrap();
     let read = |name: &'static str| thrum_server::vault::board_value(&app.state, org_id, name);
     assert_eq!(
-        read("CAIRN_GITHUB_TOKEN").await.as_deref(),
+        read("THRUM_GITHUB_TOKEN").await.as_deref(),
         Some("host-token")
     );
     // No setting may name the master key.
@@ -503,12 +503,12 @@ async fn the_board_reads_its_github_token_from_a_secret_before_its_host(pool: Pg
     put(
         &app,
         &p.staff,
-        "CAIRN_GITHUB_TOKEN",
+        "THRUM_GITHUB_TOKEN",
         json!({ "value": "org-token" }),
     )
     .await;
     assert_eq!(
-        read("CAIRN_GITHUB_TOKEN").await.as_deref(),
+        read("THRUM_GITHUB_TOKEN").await.as_deref(),
         Some("org-token")
     );
     file(&app, &p, &p.reporter, "Totals outside the box").await;
@@ -658,7 +658,7 @@ async fn the_handoff_secret_is_shown_once_or_rotated(pool: PgPool) {
     let (status, _) = app
         .post_raw(
             "/handoff/SB/reports",
-            &[("x-cairn-signature", old_sig)],
+            &[("x-thrum-signature", old_sig)],
             bytes.clone(),
         )
         .await;

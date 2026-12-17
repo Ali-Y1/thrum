@@ -1581,9 +1581,6 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
         // Not a blocking wait: the board answers on this test's runtime.
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrumctl"));
         cmd.args(args)
-            .env_remove("CAIRN_URL")
-            .env_remove("CAIRN_TOKEN")
-            .env_remove("CAIRN_CONFIG")
             .env("HOME", &home)
             .env("THRUM_CONFIG", home.join("none.json"))
             .env("THRUM_URL", &url)
