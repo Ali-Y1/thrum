@@ -6,12 +6,9 @@ sees only their own space's items. At every move between columns an agent may ru
 on an attached device or on a GitHub runner, and leaves one artifact in a standard shape, so
 the whole life cycle reads the same for every item and every project.
 
-thrum was named cairn until 2026-10-23.
-
 **Status: a plan, partly decided.** Section 14 lists what is decided, section 15 what is open and
-section 17 what is built. Details still marked *to tune* are first drafts. Dated entries are history:
-the plan's early sections describe a Flutter app, which is now a separate private project, and this
-repository ships the React app.
+section 17 what is built. Details still marked *to tune* are first drafts. Dated entries are history,
+and name the apps and settings of their day.
 
 ---
 
@@ -38,14 +35,14 @@ repository ships the React app.
 
 ## 3. Direction
 
-**thrum is its own product: a Rust service and a Flutter app. It is the only place a task
+**thrum is its own product: a Rust service and a web app. It is the only place a task
 lives, for every project.** Everything else is an event source, an executor or a
 reporter's entry point, never a second store.
 
 | Thing | Role | Holds tasks |
 |---|---|---|
 | Board service (Rust) | projects, organizations, items, transitions, stations, artifacts, runs | **yes, only here** |
-| Board app (Flutter: web, Android, desktop) | every human view: reporter, tester, staff | no |
+| Board app (React, in the browser) | every human view: reporter, tester, staff | no |
 | Runner (Rust binary) | runs a station's job on an attached device or inside a GitHub Actions job | no |
 | Each product (acme-web, Ledgerly, …) | the *Report a problem* button, which captures context and hands the report over | no |
 | GitHub | forge: pull requests, checks, releases. Its events move an item's status | no |
@@ -55,7 +52,7 @@ What is **not** built: pull requests, CI, releases. The board records runs and l
 
 Why its own product: one life cycle, one set of stations and one artifact shape for every
 project; the reporter still files from inside the product they use, with its context
-captured; the data stays on our own servers under our own retention rules. What it costs:
+captured; the data stays on the operator's servers under the operator's retention rules. What it costs:
 identity, roles and organization scoping are built again instead of borrowed from
 acme, and each product needs a signed handoff (section 11).
 
@@ -264,10 +261,9 @@ notifications) and run several jobs at a time, so a conversation does not hold u
 
 ## 12. Privacy and safety
 
-- A report, its screenshots and its artifacts are personal data of the client's customers.
-  The board is now a separate system that processes them: it needs its own entry in the
-  record of processing, and retention and erasure (GDPR tasks 08, 11, 14) must reach it, not
-  only acme.
+- A report, its screenshots and its artifacts can be personal data of the product's users.
+  The board is a separate system that processes them: an operator lists it in their record of
+  processing, and their retention and erasure must reach it, not only the product.
 - The handoff carries what the report needs and nothing else; never form contents or
   amounts unless section 6 decides otherwise.
 - An agent receives one item, not an organization. What it may read beyond the item is a
@@ -278,24 +274,11 @@ notifications) and run several jobs at a time, so a conversation does not hold u
 - The webhook endpoint verifies GitHub's signature; job credentials are scoped as in
   section 10.
 
-## 13. Order and rough size
+## 13. Order
 
-Guesses, one developer with agents, nothing else in parallel. They are guesses until the
-scope is tuned, and the standalone product adds identity work the 2026-10-07 sizes did not
-have.
-
-| Step | What | Size |
-|---|---|---|
-| 1 | The standards: `job/v1`, `artifact/v1`, the transition configuration, the station kinds | **built 2026-10-17** (section 17) |
-| 2 | Board service: projects, organizations, users, items, comments, state machine, artifacts, webhook in | about 3 weeks |
-| 3 | Runner and the triage station, on a device and in GitHub Actions | about 1 week |
-| 4 | Board app: my issues, item and timeline, verify, staff list and board | about 2 weeks |
-| 5 | acme Report button and the handoff | days |
-| 6 | The other stations (plan, check, review, verify, release, close); cost cap | about 1.5 weeks |
-| 7 | One-time import from Jira; skills (`/standup`, `/deliver`) read the board | under a week |
-| later | Implement station | not sized; deliberately not built: section 10 says "not part of the first build, to discuss before anything is designed" |
-
-It competes with the tenant-management epics for the same weeks; they cannot run together.
+The first build went in the order of the standards, the board service, the runner with triage,
+the app, the handoff, the other stations and the import. Section 17 lists each step as it was
+built.
 
 ## 14. Decided
 
@@ -366,28 +349,20 @@ It competes with the tenant-management epics for the same weeks; they cannot run
 
 ## 15. Open, to tune
 
-1. Before or after the tenant-management epics.
-2. Import the open Jira items, or start clean and leave Jira as the archive.
-3. Who the testers are, and how a client's tester reaches stage. Stage has to hold their
-   books for a verification to mean anything: a stage database restored from production is
-   a prerequisite, not yet built.
-4. Whether the triage station may read stage data, and which.
-5. Whether an unverified item blocks a release.
-6. What the report button captures, and what it must not.
-7. ~~The implement station as a whole~~: the build station (2026-10-18).
-8. Whether features and epics move here at the same time as bugs.
-9. Where a board is hosted: each operator's choice (`deploy/compose`).
-10. Reporter identity: the board's own accounts, or the product's sign-in trusted (OIDC).
-11. Which transitions are `gate` and which `advisory` by default.
-12. Where artifact files are stored and for how long.
-13. What an attached device may hold (repository checkouts, secrets, stage access) and who
-    may attach one.
-14. ~~Whether the board service shares crates with acme~~: the stack only (2026-10-17).
-15. A person's move to closed now needs a reason; whether other moves (failed, a gate
-    override already does) should too.
-16. How GitHub's events reach a board that runs on a laptop: a public webhook URL (a
-    tunnel) or the board polling GitHub. Until then nothing after a build moves by itself,
-    and staff drop a part's wait by hand.
+1. Whether the triage station may read stage data, and which.
+2. Whether an unverified item blocks a release.
+3. What the report button captures, and what it must not.
+4. Whether features and epics move here at the same time as bugs.
+5. Reporter identity: the board's own accounts, or the product's sign-in trusted (OIDC).
+6. Which transitions are `gate` and which `advisory` by default.
+7. Where artifact files are stored and for how long.
+8. What an attached device may hold (repository checkouts, secrets, stage access) and who
+   may attach one.
+9. A person's move to closed now needs a reason; whether other moves (failed, a gate
+   override already does) should too.
+10. How GitHub's events reach a board that runs on a laptop: a public webhook URL (a
+   tunnel) or the board polling GitHub. Until then nothing after a build moves by itself,
+   and staff drop a part's wait by hand.
 
 ## 16. Sources
 
