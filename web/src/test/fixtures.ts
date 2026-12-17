@@ -33,7 +33,7 @@ export const spaceJson = (id = 'space-1', name = 'Acme Travel'): Json => ({
 export const meJson = (mustEnrol = false): Json => ({
   user: userJson(),
   memberships: [
-    { org: 'SB', role: 'staff', space: null },
+    { org: 'AC', role: 'staff', space: null },
     { org: 'AD', role: 'reporter', space: spaceJson() },
   ],
   must_enrol_mfa: mustEnrol,
@@ -93,7 +93,7 @@ export const authEventJson = (kind = 'signed_in'): Json => ({
   at: '2026-10-31T08:00:00Z',
 });
 
-export const orgJson = (key = 'SB', name = 'acme', role = 'staff'): Json => ({
+export const orgJson = (key = 'AC', name = 'acme', role = 'staff'): Json => ({
   key,
   name,
   role,
@@ -230,7 +230,7 @@ export function itemJson(o: {
   decisions?: Json[];
   epic?: Json | null;
 } = {}): Json {
-  const key = o.key ?? 'SB-1';
+  const key = o.key ?? 'AC-1';
   const state = o.state ?? 'plan';
   return {
     ...summaryJson({ key, state, waiting: o.waiting, needs_you: o.needs_you, jobs: o.jobs, parts: o.parts, epic: o.epic }),
@@ -292,7 +292,7 @@ export function decisionJson(o: {
 /** A decision of `GET /orgs/{key}/decisions`, with its item. */
 export const orgDecisionJson = (o: Parameters<typeof decisionJson>[0] & { item?: string } = {}): Json => ({
   ...decisionJson(o),
-  item: { key: o.item ?? 'SB-1', title: 'Statement totals overflow', state: 'plan' },
+  item: { key: o.item ?? 'AC-1', title: 'Statement totals overflow', state: 'plan' },
 });
 
 /** One row of a split item's `parts`. */
@@ -398,7 +398,7 @@ export const progressJson = (o: Partial<Record<'total' | 'closed_done' | 'closed
 
 /** An epic in the board's list: kind `epic`, internal, its own state, its members in the columns unless told. */
 export const epicSummaryJson = (
-  key = 'SB-25',
+  key = 'AC-25',
   o: { title?: string; state?: string; progress?: Json; project?: Json; space?: Json | null; in_columns?: boolean } = {},
 ): Json => ({
   ...summaryJson({
@@ -467,7 +467,7 @@ export function epicJson(o: {
   timeline?: Json[];
   space?: Json | null;
 } = {}): Json {
-  const key = o.key ?? 'SB-25';
+  const key = o.key ?? 'AC-25';
   return {
     ...epicSummaryJson(key, { state: o.state, progress: o.progress, space: o.space }),
     column_stations: [],

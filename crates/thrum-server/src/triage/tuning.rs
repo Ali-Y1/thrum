@@ -1009,13 +1009,13 @@ pub async fn decide(
 mod tests {
     use super::*;
 
-    fn sb() -> SortFile {
+    fn ac() -> SortFile {
         serde_json::from_str(include_str!("../../../../docs/examples/sort-example.json")).unwrap()
     }
 
     #[test]
     fn a_draft_may_change_wording_and_thresholds_only() {
-        let current = sb();
+        let current = ac();
         let mut ok = current.clone();
         ok.threshold = 0.9;
         ok.labels[0].threshold = Some(0.8);
@@ -1062,7 +1062,7 @@ mod tests {
 
     fn replayed(source: &str, truth: &str, current: &str, draft: &str) -> Replayed {
         Replayed {
-            item: "SB-1".to_owned(),
+            item: "AC-1".to_owned(),
             question: "label:type".to_owned(),
             source: source.to_owned(),
             truth: truth.to_owned(),
@@ -1123,7 +1123,7 @@ mod tests {
 
     fn example(source: &str, question: &str, n: i64) -> ExampleRow {
         ExampleRow {
-            item: format!("SB-{n}"),
+            item: format!("AC-{n}"),
             question: question.to_owned(),
             source: source.to_owned(),
             state: Json(json!({})),
@@ -1156,6 +1156,6 @@ mod tests {
         assert_eq!(priority, 20);
         // Newest first within a question.
         let first = set.iter().find(|e| e.question == "label:type").unwrap();
-        assert_eq!(first.item, "SB-10");
+        assert_eq!(first.item, "AC-10");
     }
 }

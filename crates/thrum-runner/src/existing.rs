@@ -55,7 +55,7 @@ pub fn mentions(text: &str, key: &str) -> bool {
         let end = start + key.len();
         let before = text[..start].chars().next_back();
         let after = text[end..].chars().next();
-        // A dot continues a key (`SB-1` is not `SB-1.2`'s), unless it ends a sentence.
+        // A dot continues a key (`AC-1` is not `AC-1.2`'s), unless it ends a sentence.
         let continues =
             |c: char| word(c) || (c == '.' && text[end + 1..].chars().next().is_some_and(word));
         if !before.is_some_and(word) && !after.is_some_and(continues) {
@@ -461,11 +461,11 @@ mod tests {
             ("(OPS-685)", "OPS-685", true),
             ("OPS-6850", "OPS-685", false),
             ("XOPS-685", "OPS-685", false),
-            ("thrum/sb-30", "SB-30", true),
-            ("thrum/sb-3", "SB-30", false),
-            ("thrum/sb-30.1", "SB-30", false),
-            ("SB-30.1 and SB-30", "SB-30", true),
-            ("see SB-30. Then", "SB-30", true),
+            ("thrum/ac-30", "AC-30", true),
+            ("thrum/ac-3", "AC-30", false),
+            ("thrum/ac-30.1", "AC-30", false),
+            ("AC-30.1 and AC-30", "AC-30", true),
+            ("see AC-30. Then", "AC-30", true),
             ("ünïcode OPS-685 ü", "OPS-685", true),
             ("", "OPS-685", false),
         ] {
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn pull_requests_with_a_key_come_first_and_branches_not_twice() {
-        let keys = vec!["SB-30".to_owned(), "OPS-685".to_owned()];
+        let keys = vec!["AC-30".to_owned(), "OPS-685".to_owned()];
         let mut found = Found {
             repository: "web".to_owned(),
             ..Found::default()
@@ -491,7 +491,7 @@ mod tests {
                     "fix/account-form",
                 ),
                 pull(238, "fix: totals", "", "fix/OPS-6850"),
-                pull(237, "chore", "", "thrum/sb-30"),
+                pull(237, "chore", "", "thrum/ac-30"),
                 pull(236, "the form, first try", "", "try/form"),
             ],
             &keys,
@@ -502,13 +502,13 @@ mod tests {
             .iter()
             .map(|f| (f.pull.number, f.key.as_deref().unwrap_or("linked")))
             .collect();
-        assert_eq!(numbers, [(239, "OPS-685"), (237, "SB-30"), (236, "linked")]);
+        assert_eq!(numbers, [(239, "OPS-685"), (237, "AC-30"), (236, "linked")]);
         let others: Vec<u64> = found.others.iter().map(|o| o.number).collect();
         assert_eq!(others, [241, 238]);
 
         sort_branches(
             &mut found,
-            "aaa\trefs/heads/main\nbbb\trefs/heads/thrum/sb-30\nccc\trefs/heads/wip/OPS-685-try\nddd\trefs/heads/fix/OPS-6850\n",
+            "aaa\trefs/heads/main\nbbb\trefs/heads/thrum/ac-30\nccc\trefs/heads/wip/OPS-685-try\nddd\trefs/heads/fix/OPS-6850\n",
             &keys,
         );
         let branches: Vec<&str> = found.branches.iter().map(|b| b.name.as_str()).collect();
@@ -522,14 +522,14 @@ mod tests {
             text.starts_with("## Work that may already exist\n"),
             "{text}"
         );
-        assert!(text.contains("`SB-30`, `OPS-685`"), "{text}");
+        assert!(text.contains("`AC-30`, `OPS-685`"), "{text}");
         assert!(text.contains(
             "- Pull request #239 https://github.com/example/web/pull/239: Account form from party \
              (branch `fix/account-form`, opened 2026-10-14; carries `OPS-685`); its head is checked \
              out at /w/web@pr-239, to read\n  - Changes `src/form.tsx`, and more\n"
         ), "{text}");
         assert!(
-            text.contains("carries `SB-30`); its head could not be checked out (no such ref)\n"),
+            text.contains("carries `AC-30`); its head could not be checked out (no such ref)\n"),
             "{text}"
         );
         assert!(
@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn nothing_found_and_nothing_searched_are_said() {
-        let keys = vec!["SB-1".to_owned()];
+        let keys = vec!["AC-1".to_owned()];
         assert_eq!(section(&keys, &[]), "");
         let found = Found {
             repository: "api".to_owned(),

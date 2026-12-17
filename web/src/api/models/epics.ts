@@ -139,7 +139,7 @@ export const epicInColumns = (epic: ItemSummary): boolean => epic.inColumns ?? t
 /** The epic colours' slots: both apps draw the same six, light and dark. */
 export const epicSlots = 6;
 
-/** An epic's colour slot: the number after the org prefix (`SB-25` → 25), modulo six. */
+/** An epic's colour slot: the number after the org prefix (`AC-25` → 25), modulo six. */
 export function epicSlot(key: string): number {
   const n = /^[^-]+-(\d+)/.exec(key);
   return n ? Number(n[1]) % epicSlots : 0;
@@ -228,7 +228,7 @@ export interface MemberView {
   /** It waits for the reader. */
   needsYou: boolean;
   blocked: boolean;
-  /** The waits that still hold it: `SB-4 until merged`. */
+  /** The waits that still hold it: `AC-4 until merged`. */
   holding: { key: string; until: string }[];
   job: OpenJob | null;
   working: boolean;

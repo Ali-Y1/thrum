@@ -435,7 +435,7 @@ async fn a_run_reports_findings_staff_file_add_and_see_again(pool: PgPool) {
 
     // Routine runs count in the month's spend.
     let mut conn = app.state.db.acquire().await.unwrap();
-    let org: uuid::Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    let org: uuid::Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&mut *conn)
         .await
         .unwrap();

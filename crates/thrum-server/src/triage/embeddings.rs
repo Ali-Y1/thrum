@@ -40,7 +40,7 @@ pub const URL_NAME: &str = "THRUM_EMBEDDINGS_URL";
 pub const MODEL_NAME: &str = "THRUM_EMBEDDINGS_MODEL";
 pub const MIN_SIMILARITY_NAME: &str = "THRUM_EMBEDDINGS_MIN_SIMILARITY";
 /// The cosine similarity below which a neighbour is not related. It depends on the model: on
-/// 40 SB items marked by hand with `text-embedding-3-small`, related pairs scored 0.69 at the
+/// 40 AC items marked by hand with `text-embedding-3-small`, related pairs scored 0.69 at the
 /// median and unrelated candidates 0.60, and 0.70 balanced right and found best.
 pub const DEFAULT_MIN_SIMILARITY: f64 = 0.70;
 /// How often the board looks for items to embed.

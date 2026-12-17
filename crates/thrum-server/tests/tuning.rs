@@ -108,7 +108,7 @@ async fn spawn_tuned(pool: PgPool) -> (TestApp, Stand) {
     (app, stand)
 }
 
-fn sb_file() -> Value {
+fn ac_file() -> Value {
     serde_json::from_str(include_str!("../../../docs/examples/sort-example.json")).unwrap()
 }
 
@@ -162,7 +162,7 @@ async fn close_done(app: &TestApp, token: &str, key: &str) {
 async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     let (app, stand) = spawn_tuned(pool).await;
     let p = org(&app).await;
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
     // Unsure of the module: a decision.
     stand.jev(|key, q, state| match key {
         "label-module" => json!({ "type": "choice", "choice": "mod-billing", "confidence": 0.6,
@@ -170,7 +170,7 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
         _ => plain(key, q, state),
     });
     file(&app, &p, &p.staff, "Invoice totals are wrong").await;
-    let item = sorted(&app, &p.staff, "SB-1", 1).await;
+    let item = sorted(&app, &p.staff, "AC-1", 1).await;
 
     // The sort's artifact keeps what Jev was given and answered.
     let art = item["timeline"]
@@ -198,25 +198,25 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     );
     assert_eq!(sent["answers"]["complexity"]["answer"], "simple");
     assert!(
-        examples(&app, "SB-1").await.is_empty(),
+        examples(&app, "AC-1").await.is_empty(),
         "nothing corrected yet"
     );
 
     // Staff correct the type: an example. The group stays pinned.
     app.post(
-        "/items/SB-1/labels",
+        "/items/AC-1/labels",
         &p.staff,
         json!({ "add": ["feature"], "remove": ["error"] }),
     )
     .await;
     // A label outside every group corrects nothing.
-    app.post("/items/SB-1/labels", &p.staff, json!({ "add": ["gdpr"] }))
+    app.post("/items/AC-1/labels", &p.staff, json!({ "add": ["gdpr"] }))
         .await;
     // Staff answer the module decision: an example. Asking for a lesson is refused, and says why.
     let d = item["decisions"][0]["id"].as_str().unwrap().to_owned();
     let (status, refused) = app
         .post(
-            &format!("/items/SB-1/decisions/{d}/answer"),
+            &format!("/items/AC-1/decisions/{d}/answer"),
             &p.staff,
             json!({ "choice": 1, "lesson": true }),
         )
@@ -231,7 +231,7 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     );
     let (status, _) = app
         .post(
-            &format!("/items/SB-1/decisions/{d}/answer"),
+            &format!("/items/AC-1/decisions/{d}/answer"),
             &p.staff,
             json!({ "choice": 1 }),
         )
@@ -240,14 +240,14 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     // Staff choose the plan's thinking of the trivial tier: the truth is that level.
     let (status, t) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.staff,
             json!({ "station": "plan", "model": "haiku", "effort": "low" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{t}");
     assert_eq!(
-        examples(&app, "SB-1").await,
+        examples(&app, "AC-1").await,
         vec![
             (
                 "complexity".to_owned(),
@@ -271,13 +271,13 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     );
     // A choice of no tier keeps the raw model and effort; the latest example wins.
     app.put(
-        "/items/SB-1/thinking",
+        "/items/AC-1/thinking",
         &p.staff,
         json!({ "station": "build", "model": "gpt-x" }),
     )
     .await;
     assert_eq!(
-        examples(&app, "SB-1").await[0].3,
+        examples(&app, "AC-1").await[0].3,
         json!({ "station": "build", "model": "gpt-x", "effort": null })
     );
 
@@ -297,16 +297,16 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     thrum_server::triage::sort::run_pending(&app.state)
         .await
         .unwrap();
-    assert_eq!(app.item("SB-1", &p.staff).await["priority"], "urgent");
+    assert_eq!(app.item("AC-1", &p.staff).await["priority"], "urgent");
     let (status, _) = app
         .put(
-            "/items/SB-1/priority",
+            "/items/AC-1/priority",
             &p.staff,
             json!({ "priority": "low" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let priority = examples(&app, "SB-1")
+    let priority = examples(&app, "AC-1")
         .await
         .into_iter()
         .find(|e| e.0 == "priority")
@@ -328,22 +328,22 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
         seen.lock().unwrap().push(key.to_owned());
         plain(key, q, state)
     });
-    let (status, _) = app.post("/items/SB-1/sort", &p.staff, json!({})).await;
+    let (status, _) = app.post("/items/AC-1/sort", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::OK);
     let asked = asked.lock().unwrap().clone();
     assert!(!asked.contains(&"label-type".to_owned()), "{asked:?}");
     assert!(!asked.contains(&"priority".to_owned()), "{asked:?}");
     assert!(!asked.contains(&"label-module".to_owned()), "{asked:?}");
-    assert_eq!(app.item("SB-1", &p.staff).await["priority"], "low");
+    assert_eq!(app.item("AC-1", &p.staff).await["priority"], "low");
 
     // An item closed as done holding the sort's marks confirms them; a confirmation never
     // replaces a correction.
     stand.jev(plain);
     file(&app, &p, &p.staff, "Statement header").await;
-    sorted(&app, &p.staff, "SB-2", 1).await;
-    close_done(&app, &p.staff, "SB-2").await;
+    sorted(&app, &p.staff, "AC-2", 1).await;
+    close_done(&app, &p.staff, "AC-2").await;
     assert_eq!(
-        examples(&app, "SB-2").await,
+        examples(&app, "AC-2").await,
         vec![
             (
                 "complexity".to_owned(),
@@ -365,8 +365,8 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
             ),
         ]
     );
-    close_done(&app, &p.staff, "SB-1").await;
-    let after: Vec<String> = examples(&app, "SB-1")
+    close_done(&app, &p.staff, "AC-1").await;
+    let after: Vec<String> = examples(&app, "AC-1")
         .await
         .into_iter()
         .map(|e| e.1)
@@ -407,9 +407,9 @@ async fn seed(app: &TestApp, p: &common::Org, first: usize, n: usize, source: &s
     .await;
 }
 
-/// The SB file with the type group's instructions marked [`TUNED`] and `edit` applied.
+/// The AC file with the type group's instructions marked [`TUNED`] and `edit` applied.
 fn tuned_file(edit: impl FnOnce(&mut Value)) -> Value {
-    let mut f = sb_file();
+    let mut f = ac_file();
     f["labels"][0]["instructions"] = json!(format!("{TUNED}: what kind of work is it?"));
     edit(&mut f);
     f
@@ -441,7 +441,7 @@ async fn due(app: &TestApp) -> Vec<Uuid> {
 }
 
 async fn org_id(app: &TestApp) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap()
@@ -451,7 +451,7 @@ async fn org_id(app: &TestApp) -> Uuid {
 async fn a_better_draft_is_proposed_and_staff_accept_it_edited(pool: PgPool) {
     let (app, stand) = spawn_tuned(pool).await;
     let p = org(&app).await;
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
     let id = org_id(&app).await;
     seed(&app, &p, 1, 9, "corrected", "feature").await;
     seed(&app, &p, 1, 5, "confirmed", "error").await;
@@ -519,14 +519,14 @@ async fn a_better_draft_is_proposed_and_staff_accept_it_edited(pool: PgPool) {
     assert_eq!(due(&app).await, [id]);
 
     // Staff read it: the scores, the base to compare with, and the sort needs them.
-    let (status, list) = app.get("/orgs/SB/sort/proposals", &p.staff).await;
+    let (status, list) = app.get("/orgs/AC/sort/proposals", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let proposal = &list[0];
     assert_eq!(proposal["status"], "proposed");
     assert_eq!(proposal["base_version"], 1);
     assert_eq!(
         proposal["base"]["labels"][0]["instructions"],
-        sb_file()["labels"][0]["instructions"]
+        ac_file()["labels"][0]["instructions"]
     );
     assert_eq!(proposal["draft"]["labels"][0]["threshold"], 0.8);
     assert_eq!(
@@ -542,15 +542,15 @@ async fn a_better_draft_is_proposed_and_staff_accept_it_edited(pool: PgPool) {
     );
     assert_eq!(proposal["regressions"], json!([]));
     assert_eq!(proposal["reasons"][0]["change"], "type instructions");
-    let (_, sort) = app.get("/orgs/SB/sort", &p.staff).await;
+    let (_, sort) = app.get("/orgs/AC/sort", &p.staff).await;
     assert_eq!(sort["open_proposals"], 1);
-    let (status, _) = app.get("/orgs/SB/sort/proposals", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/sort/proposals", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Staff accept it edited: a bad edit is refused with its problems, a good one saved as
     // version 2 by them.
     let pid = proposal["id"].as_str().unwrap();
-    let path = format!("/orgs/SB/sort/proposals/{pid}");
+    let path = format!("/orgs/AC/sort/proposals/{pid}");
     let (status, bad) = app
         .call(
             reqwest::Method::PATCH,
@@ -590,7 +590,7 @@ async fn a_better_draft_is_proposed_and_staff_accept_it_edited(pool: PgPool) {
             &json!("sam@board.example")
         )
     );
-    let (_, sort) = app.get("/orgs/SB/sort", &p.staff).await;
+    let (_, sort) = app.get("/orgs/AC/sort", &p.staff).await;
     assert_eq!(sort["version"], 2);
     assert_eq!(sort["file"]["threshold"], 0.9);
     assert_eq!(sort["created_by"], "sam@board.example");
@@ -613,7 +613,7 @@ async fn a_draft_that_is_not_better_or_refused_is_not_proposed_and_a_stale_one_i
 ) {
     let (app, stand) = spawn_tuned(pool).await;
     let p = org(&app).await;
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
     let id = org_id(&app).await;
     seed(&app, &p, 1, 2, "corrected", "feature").await;
     seed(&app, &p, 1, 6, "confirmed", "error").await;
@@ -625,7 +625,7 @@ async fn a_draft_that_is_not_better_or_refused_is_not_proposed_and_a_stale_one_i
     assert_eq!(tuned.outcome, "no_better", "{tuned:?}");
     assert_eq!((tuned.corrected_fixes, tuned.confirmed_regressions), (2, 6));
     assert_eq!(tuned.regressions, 6);
-    let (_, list) = app.get("/orgs/SB/sort/proposals", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/sort/proposals", &p.staff).await;
     assert_eq!(list, json!([]));
 
     // A draft refused twice: the run fails, naming every problem.
@@ -647,21 +647,21 @@ async fn a_draft_that_is_not_better_or_refused_is_not_proposed_and_a_stale_one_i
     let tuned = tuning::run(&app.state, id, By::Board).await.unwrap();
     assert_eq!(tuned.outcome, "proposed", "{tuned:?}");
     let pid = tuned.proposal_id.unwrap();
-    let mut changed = sb_file();
+    let mut changed = ac_file();
     changed["threshold"] = json!(0.8);
-    app.put("/orgs/SB/sort", &p.staff, changed).await;
+    app.put("/orgs/AC/sort", &p.staff, changed).await;
     let (status, stale) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/sort/proposals/{pid}"),
+            &format!("/orgs/AC/sort/proposals/{pid}"),
             &p.staff,
             Some(json!({ "status": "accepted" })),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{stale}");
-    let (_, list) = app.get("/orgs/SB/sort/proposals", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/sort/proposals", &p.staff).await;
     assert_eq!(list[0]["status"], "stale");
-    let (_, sort) = app.get("/orgs/SB/sort", &p.staff).await;
+    let (_, sort) = app.get("/orgs/AC/sort", &p.staff).await;
     assert_eq!(sort["version"], 2);
 
     // Three runs, three org events, each with its cost.
@@ -678,7 +678,7 @@ async fn a_draft_that_is_not_better_or_refused_is_not_proposed_and_a_stale_one_i
     // By hand: 202, and the run ends as an event. A file that says "tuning": false is never
     // tuned.
     stand.draft(draft_text(tuned_file(|_| {})));
-    let (status, started) = app.post("/orgs/SB/sort/tune", &p.staff, json!({})).await;
+    let (status, started) = app.post("/orgs/AC/sort/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
     for _ in 0..100 {
         let n: i64 =
@@ -698,12 +698,12 @@ async fn a_draft_that_is_not_better_or_refused_is_not_proposed_and_a_stale_one_i
     .await
     .unwrap();
     assert_eq!(by, "staff");
-    let (status, _) = app.post("/orgs/SB/sort/tune", &p.reporter, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/sort/tune", &p.reporter, json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let mut off = sb_file();
+    let mut off = ac_file();
     off["tuning"] = json!(false);
-    app.put("/orgs/SB/sort", &p.staff, off).await;
-    let (status, refused) = app.post("/orgs/SB/sort/tune", &p.staff, json!({})).await;
+    app.put("/orgs/AC/sort", &p.staff, off).await;
+    let (status, refused) = app.post("/orgs/AC/sort/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     seed(&app, &p, 3, 10, "corrected", "feature").await;
     app.sql("UPDATE org_events SET created_at = now() - interval '25 hours'")

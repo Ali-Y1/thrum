@@ -219,7 +219,7 @@ leaving the other members' work to them.
 The build station runs on a runner labelled `build` and `push`, started with `--checkout`.
 
 Before the agent, every checkout is put on the job's branch (`item.branch`: `thrum/<key>`, a
-part's `thrum/sb-11.1`). An existing branch
+part's `thrum/ac-11.1`). An existing branch
 on the remote is continued. The approved spec is written to `specs/<KEY>/spec.md`, and the
 agent gets `THRUM_BRANCH`.
 
@@ -302,7 +302,7 @@ After a review that stands, the runner posts it on GitHub, once per pull request
 ```
 POST {THRUM_GITHUB_API}/repos/{owner}/{name}/pulls/{n}/reviews
 { "event": "COMMENT",
-  "body": "**thrum review** of SB-1 · fail …",            // verdict, summary, findings without a line
+  "body": "**thrum review** of AC-1 · fail …",            // verdict, summary, findings without a line
   "comments": [{ "path": "src/a.rs", "line": 12, "side": "RIGHT",
                  "body": "**major**: what is wrong\n\n**Fix:** the change" }] }
 ```

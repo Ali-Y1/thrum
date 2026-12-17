@@ -62,7 +62,7 @@ async fn a_connection_names_every_problem_and_keeps_tokens_out_of_its_body(pool:
             "header Authorization holds a credential: set it as an org secret marked for \
              connections and write ${NAME}",
             "secret ORG_ID is not set for connections (Secrets: mark it \"Connections may name \
-             it\", or thrumctl secret set SB ORG_ID --connections)",
+             it\", or thrumctl secret set AC ORG_ID --connections)",
         ])
     );
     secret(&app, &p, "GRAFANA_TOKEN", "glsa_secret_value").await;

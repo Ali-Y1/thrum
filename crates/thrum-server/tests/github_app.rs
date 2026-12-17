@@ -137,7 +137,7 @@ async fn installed(app: &TestApp) {
         "INSERT INTO github_installations (installation_id, org_id, account_login, account_type, \
             repository_selection, repositories) \
          SELECT {INSTALLATION}, id, 'example', 'Organization', 'selected', \
-                ARRAY['example/api', 'example/web'] FROM orgs WHERE key = 'SB'"
+                ARRAY['example/api', 'example/web'] FROM orgs WHERE key = 'AC'"
     ))
     .await;
 }
@@ -232,7 +232,7 @@ async fn missing_or_broken_app_settings_are_named(pool: PgPool) {
     })
     .await;
     let p = org(&app).await;
-    let (status, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (status, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{g}");
     assert_eq!(g["app"]["configured"], false);
     assert_eq!(
@@ -251,10 +251,10 @@ async fn missing_or_broken_app_settings_are_named(pool: PgPool) {
     );
     assert!(g["warning"].as_str().unwrap().contains("neither"));
     let (status, e) = app
-        .post("/orgs/SB/github/connect", &p.staff, json!({}))
+        .post("/orgs/AC/github/connect", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{e}");
-    let (status, _) = app.get("/orgs/SB/github", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/github", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
@@ -313,7 +313,7 @@ async fn staff_connect_an_installation_their_github_login_reaches(pool: PgPool) 
     github.mints("ghs_install", 60, 1).await;
 
     let (status, link) = app
-        .post("/orgs/SB/github/connect", &p.staff, json!({}))
+        .post("/orgs/AC/github/connect", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{link}");
     let url = link["url"].as_str().unwrap();
@@ -326,7 +326,7 @@ async fn staff_connect_an_installation_their_github_login_reaches(pool: PgPool) 
     );
     let state = query_of(url, "state").unwrap();
     let (status, _) = app
-        .post("/orgs/SB/github/connect", &p.reporter, json!({}))
+        .post("/orgs/AC/github/connect", &p.reporter, json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -364,10 +364,10 @@ async fn staff_connect_an_installation_their_github_login_reaches(pool: PgPool) 
     assert!(back.status().is_redirection(), "{}", back.status());
     assert_eq!(
         back.headers()["location"].to_str().unwrap(),
-        format!("{PUBLIC}/#/settings/github?org=SB&github=connected")
+        format!("{PUBLIC}/#/settings/github?org=AC&github=connected")
     );
 
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     let i = &g["installations"][0];
     assert_eq!(i["installation_id"], INSTALLATION);
     assert_eq!(i["account_login"], "example");
@@ -383,7 +383,7 @@ async fn staff_connect_an_installation_their_github_login_reaches(pool: PgPool) 
     );
     assert_eq!(g["warning"], Value::Null);
     let (_, events) = app
-        .get("/orgs/SB/events?kind=github_connected", &p.staff)
+        .get("/orgs/AC/events?kind=github_connected", &p.staff)
         .await;
     assert_eq!(events.as_array().unwrap().len(), 1, "{events}");
 
@@ -391,7 +391,7 @@ async fn staff_connect_an_installation_their_github_login_reaches(pool: PgPool) 
     let (status, gone) = app
         .call(
             reqwest::Method::DELETE,
-            &format!("/orgs/SB/github/installations/{INSTALLATION}"),
+            &format!("/orgs/AC/github/installations/{INSTALLATION}"),
             &p.staff,
             None,
         )
@@ -404,7 +404,7 @@ async fn staff_connect_an_installation_their_github_login_reaches(pool: PgPool) 
             .unwrap()
             .contains("uninstall it on GitHub")
     );
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(g["installations"], json!([]));
 }
 
@@ -415,7 +415,7 @@ async fn a_forged_or_foreign_installation_is_not_connected(pool: PgPool) {
     let p = org(&app).await;
     github_connects(&github, false).await;
     let (_, link) = app
-        .post("/orgs/SB/github/connect", &p.staff, json!({}))
+        .post("/orgs/AC/github/connect", &p.staff, json!({}))
         .await;
     let state = query_of(link["url"].as_str().unwrap(), "state").unwrap();
 
@@ -454,7 +454,7 @@ async fn a_forged_or_foreign_installation_is_not_connected(pool: PgPool) {
             .unwrap()
             .contains("cannot reach installation 77")
     );
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(g["installations"], json!([]));
 }
 
@@ -475,7 +475,7 @@ async fn each_repository_is_read_with_the_installation_and_one_github_refuses_st
         .await;
     empty_history(&github.server, "example/web", "ghs_install").await;
 
-    let (status, synced) = app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
+    let (status, synced) = app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{synced}");
     assert_eq!(synced["repositories"], 1);
     assert_eq!(synced["failed"][0]["repository"], "example/api");
@@ -486,7 +486,7 @@ async fn each_repository_is_read_with_the_installation_and_one_github_refuses_st
             .contains("404"),
         "{synced}"
     );
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     let repos = g["repositories"].as_array().unwrap();
     let api = repos.iter().find(|r| r["name"] == "api").unwrap();
     let web = repos.iter().find(|r| r["name"] == "web").unwrap();
@@ -508,10 +508,10 @@ async fn without_an_installation_the_board_token_reads(pool: PgPool) {
     let p = org(&app).await;
     repositories(&app, &p, &["api"]).await;
     empty_history(&github.server, "example/api", "gh-token").await;
-    let (status, synced) = app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
+    let (status, synced) = app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{synced}");
     assert_eq!(synced["repositories"], 1);
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(g["token"], true);
     assert_eq!(g["repositories"][0]["via"], "token");
     assert_eq!(g["warning"], Value::Null);
@@ -523,14 +523,14 @@ async fn a_board_with_neither_the_app_installed_nor_a_token_says_so(pool: PgPool
     let bare = board(pool, &github, false).await;
     let p = org(&bare).await;
     repositories(&bare, &p, &["api"]).await;
-    let (_, g) = bare.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = bare.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(g["app"]["configured"], true);
     assert_eq!(g["installations"], json!([]));
     assert_eq!(g["token"], false);
     assert_eq!(g["repositories"][0]["via"], Value::Null);
     assert!(g["warning"].as_str().unwrap().contains("neither"));
     let (status, e) = bare
-        .post("/orgs/SB/history/sync", &p.staff, json!({}))
+        .post("/orgs/AC/history/sync", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{e}");
     assert!(e["message"].as_str().unwrap().contains("connect GitHub"));
@@ -560,8 +560,8 @@ async fn the_app_webhook_is_routed_to_the_org_by_its_installation(pool: PgPool) 
         "action": "opened",
         "installation": { "id": INSTALLATION },
         "pull_request": {
-            "html_url": "https://github.com/example/api/pull/9", "title": "SB-1: totals",
-            "draft": true, "merged": false, "head": { "ref": "thrum/sb-1" },
+            "html_url": "https://github.com/example/api/pull/9", "title": "AC-1: totals",
+            "draft": true, "merged": false, "head": { "ref": "thrum/ac-1" },
         },
     });
 
@@ -579,8 +579,8 @@ async fn the_app_webhook_is_routed_to_the_org_by_its_installation(pool: PgPool) 
     };
     let (status, body) = app_webhook(&app, WEBHOOK, "pull_request", ready).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["items"][0]["key"], "SB-1", "{body}");
-    let item = app.item("SB-1", &p.staff).await;
+    assert_eq!(body["items"][0]["key"], "AC-1", "{body}");
+    let item = app.item("AC-1", &p.staff).await;
     assert!(
         item["links"]
             .as_array()
@@ -611,7 +611,7 @@ async fn the_app_webhook_is_routed_to_the_org_by_its_installation(pool: PgPool) 
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(
         g["installations"][0]["repositories"],
         json!(["example/api", "example/docs"])
@@ -623,7 +623,7 @@ async fn the_app_webhook_is_routed_to_the_org_by_its_installation(pool: PgPool) 
         json!({ "action": "suspend", "installation": { "id": INSTALLATION } }),
     )
     .await;
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert!(g["installations"][0]["suspended_at"].is_string());
     let (status, _) = app_webhook(
         &app,
@@ -633,13 +633,13 @@ async fn the_app_webhook_is_routed_to_the_org_by_its_installation(pool: PgPool) 
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, g) = app.get("/orgs/SB/github", &p.staff).await;
+    let (_, g) = app.get("/orgs/AC/github", &p.staff).await;
     assert_eq!(g["installations"], json!([]));
     // The org's own webhook still works.
     let (bytes, signature) = signed(&p.webhook_secret, &json!({ "zen": "hi" }));
     let (status, _) = app
         .post_raw(
-            "/forge/github/SB",
+            "/forge/github/AC",
             &[
                 ("x-github-event", "ping".to_owned()),
                 ("x-hub-signature-256", signature),
@@ -669,7 +669,7 @@ async fn a_review_lease_carries_a_pull_request_token_scoped_to_its_repositories(
     installed(&app).await;
     let (status, pusher) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &p.staff,
             json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] }),
         )
@@ -678,7 +678,7 @@ async fn a_review_lease_carries_a_pull_request_token_scoped_to_its_repositories(
     let pusher = pusher["token"].as_str().unwrap().to_owned();
 
     accepted(&app, &p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     // A build lease carries no token: builds keep the runner's own git credentials.
     let (status, build) = app.post("/runner/lease", &pusher, json!({})).await;
@@ -698,7 +698,7 @@ async fn a_review_lease_carries_a_pull_request_token_scoped_to_its_repositories(
     let (status, body) = submit(&app, &leased, &built).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "review" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "review" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     let check = lease(&app, &pusher).await.expect("the check");

@@ -124,7 +124,7 @@ struct Row {
 /// With `meaning` (the similarity floor) and a vector for the item, only the nearest vectors
 /// of its own model and size at or above the floor: none above it means nothing like it.
 /// Otherwise (embeddings off, or the item not embedded yet) by words. The words are not mixed
-/// in beside a vector: on SB's items they found the same module for 24 % of the related items
+/// in beside a vector: on AC's items they found the same module for 24 % of the related items
 /// against 45 to 51 % by meaning, and fusing them pulled meaning down to 40 %.
 pub async fn find(
     conn: &mut PgConnection,
@@ -280,7 +280,7 @@ pub fn identifiers(text: &str, own: &str) -> Vec<String> {
     found
 }
 
-/// `SB-12`: a capital, one to nine capitals or digits, a dash, a number from 1.
+/// `AC-12`: a capital, one to nine capitals or digits, a dash, a number from 1.
 fn is_key(token: &str) -> bool {
     let Some((prefix, number)) = token.split_once('-') else {
         return false;
@@ -969,13 +969,13 @@ pub async fn cited(
     Ok(())
 }
 
-/// Whether `text` names `key` as a word: `SB-1` in "see SB-1." but not in "SB-12".
+/// Whether `text` names `key` as a word: `AC-1` in "see AC-1." but not in "AC-12".
 fn names_key(text: &str, key: &str) -> bool {
     text.match_indices(key).any(|(at, _)| {
         let before = text[..at].chars().next_back();
         let mut after = text[at + key.len()..].chars();
         let next = after.next();
-        // `SB-1.2` is a part, another item.
+        // `AC-1.2` is a part, another item.
         let part = next == Some('.') && after.next().is_some_and(|c| c.is_ascii_digit());
         !before.is_some_and(|c| c.is_alphanumeric() || c == '-')
             && !next.is_some_and(char::is_alphanumeric)
@@ -1003,27 +1003,27 @@ mod tests {
     fn identifiers_are_keys_codes_and_pull_requests() {
         assert_eq!(
             identifiers(
-                "SB-7: like OPS-645 (see FIN-12, api#351). Ticket TI123456, \
-                 invoice JV2026000001, 2026, B2B, ops-645 and OPS-645 again; sb-7 is me.",
-                "SB-7"
+                "AC-7: like OPS-645 (see FIN-12, api#351). Ticket TI123456, \
+                 invoice JV2026000001, 2026, B2B, ops-645 and OPS-645 again; ac-7 is me.",
+                "AC-7"
             ),
             ["OPS-645", "FIN-12", "API#351", "TI123456", "JV2026000001"]
         );
         // Not keys: a lone capital, a number from 0, words with dashes, short codes.
-        assert!(identifiers("A-1 SB-0 re-use e-mail X1 v1.2.3", "SB-1").is_empty());
+        assert!(identifiers("A-1 AC-0 re-use e-mail X1 v1.2.3", "AC-1").is_empty());
         let many: String = (1..=20).map(|n| format!("OPS-{n} ")).collect();
-        assert_eq!(identifiers(&many, "SB-1").len(), MAX_IDENTIFIERS);
+        assert_eq!(identifiers(&many, "AC-1").len(), MAX_IDENTIFIERS);
     }
 
     #[test]
     fn a_key_is_named_as_a_word() {
-        assert!(names_key("Plan on top of SB-1, as before.", "SB-1"));
-        assert!(names_key("(SB-1)", "SB-1"));
-        assert!(!names_key("See SB-12.", "SB-1"));
-        assert!(!names_key("XSB-1", "SB-1"));
+        assert!(names_key("Plan on top of AC-1, as before.", "AC-1"));
+        assert!(names_key("(AC-1)", "AC-1"));
+        assert!(!names_key("See AC-12.", "AC-1"));
+        assert!(!names_key("XSB-1", "AC-1"));
         // A part's key is another item.
-        assert!(!names_key("SB-1.2 stacks on it", "SB-1"));
-        assert!(names_key("Ends with SB-1.", "SB-1"));
+        assert!(!names_key("AC-1.2 stacks on it", "AC-1"));
+        assert!(names_key("Ends with AC-1.", "AC-1"));
     }
 
     #[test]

@@ -18,9 +18,9 @@ describe('describeEntry', () => {
       'Tom moved it from Test to Build',
       'Reason: Still overflows',
     ]);
-    expect(say('moved', { from: 'ship', to: 'close', outcome: 'done', follows: 'SB-3' }, 'system', null)).toEqual([
+    expect(say('moved', { from: 'ship', to: 'close', outcome: 'done', follows: 'AC-3' }, 'system', null)).toEqual([
       'thrum moved it from Ship to Close',
-      'Closed as done · It follows SB-3',
+      'Closed as done · It follows AC-3',
     ]);
     // History from an earlier version keeps its old state names.
     expect(say('moved', { from: 'in_progress', to: 'in_review' }, 'forge', null)[0]).toBe(
@@ -60,19 +60,19 @@ describe('describeEntry', () => {
     expect(
       say('split', {
         parts: [
-          { key: 'SB-1.1', repository: 'api' },
-          { key: 'SB-1.2', repository: 'web' },
+          { key: 'AC-1.1', repository: 'api' },
+          { key: 'AC-1.2', repository: 'web' },
         ],
       }, 'agent', null),
-    ).toEqual(['An agent split it into 2 parts', 'SB-1.1 api · SB-1.2 web']);
-    expect(say('blocked', { by: 'SB-1.1', until: 'stack' })[0]).toBe(
-      'Ali made its build wait for SB-1.1 until its build passes (a stack)',
+    ).toEqual(['An agent split it into 2 parts', 'AC-1.1 api · AC-1.2 web']);
+    expect(say('blocked', { by: 'AC-1.1', until: 'stack' })[0]).toBe(
+      'Ali made its build wait for AC-1.1 until its build passes (a stack)',
     );
-    expect(say('unblocked', { by: 'SB-1.1', reason: 'api#5 is merged' })).toEqual([
-      'Ali dropped its wait for SB-1.1',
+    expect(say('unblocked', { by: 'AC-1.1', reason: 'api#5 is merged' })).toEqual([
+      'Ali dropped its wait for AC-1.1',
       'Reason: api#5 is merged',
     ]);
-    expect(say('retarget_failed', { url: 'u', by: 'SB-1.1', error: '422 Validation Failed' }, 'system', null)[1]).toBe(
+    expect(say('retarget_failed', { url: 'u', by: 'AC-1.1', error: '422 Validation Failed' }, 'system', null)[1]).toBe(
       'GitHub said: 422 Validation Failed · Retarget it by hand.',
     );
   });
@@ -132,41 +132,41 @@ describe('describeEntry', () => {
   });
 
   it('says a follow-up was filed', () => {
-    expect(say('follow_up', { origin: 'SB-12', follow_up: 'SB-40', released_version: 'v1.5.0' })).toEqual([
-      'Ali reported a problem with SB-12 after v1.5.0: SB-40',
+    expect(say('follow_up', { origin: 'AC-12', follow_up: 'AC-40', released_version: 'v1.5.0' })).toEqual([
+      'Ali reported a problem with AC-12 after v1.5.0: AC-40',
       null,
     ]);
-    expect(say('follow_up', { origin: 'SB-12', follow_up: 'SB-40', released_version: null })[0]).toBe(
-      'Ali reported a problem with SB-12 since it shipped: SB-40',
+    expect(say('follow_up', { origin: 'AC-12', follow_up: 'AC-40', released_version: null })[0]).toBe(
+      'Ali reported a problem with AC-12 since it shipped: AC-40',
     );
   });
 
   it('says what a duplicate ruling did', () => {
-    expect(say('duplicate', { item: 'SB-9', original: 'SB-4', by: 'triage' }, 'system', null)).toEqual([
-      'SB-9 was closed as a duplicate of SB-4',
+    expect(say('duplicate', { item: 'AC-9', original: 'AC-4', by: 'triage' }, 'system', null)).toEqual([
+      'AC-9 was closed as a duplicate of AC-4',
       'Ruled by the triage',
     ]);
-    expect(say('duplicate', { item: 'SB-9', original: 'SB-4', by: 'staff' })).toEqual([
-      'SB-9 was closed as a duplicate of SB-4',
+    expect(say('duplicate', { item: 'AC-9', original: 'AC-4', by: 'staff' })).toEqual([
+      'AC-9 was closed as a duplicate of AC-4',
       'Ruled by Ali',
     ]);
-    expect(say('duplicate_suspected', { item: 'SB-9', original: 'SB-4' }, 'agent', 'triage')).toEqual([
-      'The triage suspects SB-9 duplicates SB-4',
+    expect(say('duplicate_suspected', { item: 'AC-9', original: 'AC-4' }, 'agent', 'triage')).toEqual([
+      'The triage suspects AC-9 duplicates AC-4',
       'Staff decide.',
     ]);
     expect(
-      say('follow_up', { origin: 'SB-4', follow_up: 'SB-9', released_version: 'v1.5.0', possible_regression: true }, 'agent', 'triage'),
-    ).toEqual(['SB-9 may be a regression of SB-4', 'Reported after v1.5.0']);
-    expect(say('moved', { from: 'plan', to: 'close', outcome: 'wont_do', duplicate_of: 'SB-4' }, 'system', null)).toEqual([
+      say('follow_up', { origin: 'AC-4', follow_up: 'AC-9', released_version: 'v1.5.0', possible_regression: true }, 'agent', 'triage'),
+    ).toEqual(['AC-9 may be a regression of AC-4', 'Reported after v1.5.0']);
+    expect(say('moved', { from: 'plan', to: 'close', outcome: 'wont_do', duplicate_of: 'AC-4' }, 'system', null)).toEqual([
       'thrum moved it from Plan to Close',
-      "Closed as won't do · A duplicate of SB-4",
+      "Closed as won't do · A duplicate of AC-4",
     ]);
   });
 
   it('says what happened to an epic', () => {
-    expect(say('epic_added', { epic: 'SB-25', member: 'SB-4' })).toEqual(['Ali added SB-4 to the epic SB-25', null]);
-    expect(say('epic_removed', { epic: 'SB-25', member: 'SB-4', reason: 'Out of scope' })).toEqual([
-      'Ali took SB-4 out of the epic SB-25',
+    expect(say('epic_added', { epic: 'AC-25', member: 'AC-4' })).toEqual(['Ali added AC-4 to the epic AC-25', null]);
+    expect(say('epic_removed', { epic: 'AC-25', member: 'AC-4', reason: 'Out of scope' })).toEqual([
+      'Ali took AC-4 out of the epic AC-25',
       'Reason: Out of scope',
     ]);
     expect(say('epic_closed', { reason: 'Acme went elsewhere' })).toEqual([

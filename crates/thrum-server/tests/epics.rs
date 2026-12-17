@@ -118,7 +118,7 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
     let p = org(&app).await;
     file(&app, &p, &p.reporter, "Totals outside the box").await;
     let key = epic(&app, &p, "ERP integration").await;
-    assert_eq!(key, "SB-2", "an epic takes the org's next number");
+    assert_eq!(key, "AC-2", "an epic takes the org's next number");
 
     let e = app.item(&key, &p.staff).await;
     assert_eq!(e["kind"], "epic");
@@ -144,7 +144,7 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
     assert_eq!(kinds(&e), ["filed"]);
     assert_eq!(e["timeline"][0]["data"], json!({ "state": "open" }));
     let queued: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM jobs j JOIN items i ON i.id = j.item_id WHERE i.key = 'SB-2'",
+        "SELECT count(*) FROM jobs j JOIN items i ON i.id = j.item_id WHERE i.key = 'AC-2'",
     )
     .fetch_one(&app.state.db)
     .await
@@ -176,7 +176,7 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, body) = app
         .post(
-            "/items/SB-1/blockers",
+            "/items/AC-1/blockers",
             &p.staff,
             json!({ "blocker": key, "until": "merged" }),
         )
@@ -193,8 +193,8 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
 
     // A runner never leases an epic's job, even one that got there by hand.
     sqlx::query(
-        "UPDATE jobs SET item_id = (SELECT id FROM items WHERE key = 'SB-2') \
-         WHERE item_id = (SELECT id FROM items WHERE key = 'SB-1')",
+        "UPDATE jobs SET item_id = (SELECT id FROM items WHERE key = 'AC-2') \
+         WHERE item_id = (SELECT id FROM items WHERE key = 'AC-1')",
     )
     .execute(&app.state.db)
     .await
@@ -203,7 +203,7 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
     assert!(lease(&app, &p.builder).await.is_none());
 
     // Insights leave it out: one open item, in Plan; one filed this week.
-    let (status, insights) = app.get("/orgs/SB/insights", &p.staff).await;
+    let (status, insights) = app.get("/orgs/AC/insights", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{insights}");
     let open: i64 = insights["open"]
         .as_array()
@@ -223,7 +223,7 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
     // Staff only: a title, a body, a project and a space.
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.reporter,
             json!({ "title": "Mine", "body": "", "kind": "epic" }),
         )
@@ -231,7 +231,7 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Acme's", "body": "", "kind": "epic", "space_id": p.acme,
                     "context": { "page": "/" } }),
@@ -245,13 +245,13 @@ async fn filing_an_epic_starts_no_station_and_no_runner_leases_one(pool: PgPool)
 async fn every_broken_membership_rule_is_refused_at_once(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    // SB-1 in Build, split into SB-1.1 and SB-1.2.
+    // AC-1 in Build, split into AC-1.1 and AC-1.2.
     accepted(&app, &p).await;
     add_project(&app, &p, "web").await;
     for name in ["api", "web"] {
         let (status, body) = app
             .post(
-                "/orgs/SB/projects/main/repositories",
+                "/orgs/AC/projects/main/repositories",
                 &p.staff,
                 json!({ "name": name, "url": format!("https://github.com/example/{name}") }),
             )
@@ -259,12 +259,12 @@ async fn every_broken_membership_rule_is_refused_at_once(pool: PgPool) {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.staff,
             json!({ "parts": [
                 { "title": "API", "repository": "api", "tasks": "- [ ] api" },
@@ -273,44 +273,44 @@ async fn every_broken_membership_rule_is_refused_at_once(pool: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let first = epic_in(&app, &p, "ERP integration", Some("main")).await; // SB-2
-    let second = epic_in(&app, &p, "Phones", Some("main")).await; // SB-3
-    let item = file_main(&app, &p, "Paginate the lists").await; // SB-4
+    let first = epic_in(&app, &p, "ERP integration", Some("main")).await; // AC-2
+    let second = epic_in(&app, &p, "Phones", Some("main")).await; // AC-3
+    let item = file_main(&app, &p, "Paginate the lists").await; // AC-4
     let (status, web_item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Web header", "body": "b", "kind": "task", "project": "web" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{web_item}");
-    let web_epic = epic_in(&app, &p, "Web polish", Some("web")).await; // SB-6
+    let web_epic = epic_in(&app, &p, "Web polish", Some("web")).await; // AC-6
 
     // An epic in an epic, aimed at a bug of another project: three rules at once.
-    let (status, body) = join(&app, &p.staff, &first, "SB-5").await;
+    let (status, body) = join(&app, &p.staff, &first, "AC-5").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["message"], "SB-2 cannot join SB-5");
+    assert_eq!(body["message"], "AC-2 cannot join AC-5");
     assert_eq!(
         details(&body),
         [
-            "SB-5 is not an epic",
-            "SB-2 is an epic: an epic does not belong to another",
-            "SB-2 is in another project than SB-5: an epic's members are its project's",
+            "AC-5 is not an epic",
+            "AC-2 is an epic: an epic does not belong to another",
+            "AC-2 is in another project than AC-5: an epic's members are its project's",
         ]
     );
     // A part: its item joins instead.
-    let (status, body) = join(&app, &p.staff, "SB-1.1", &first).await;
+    let (status, body) = join(&app, &p.staff, "AC-1.1", &first).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
-        ["SB-1.1 is a part of SB-1: SB-1 joins the epic instead"]
+        ["AC-1.1 is a part of AC-1: AC-1 joins the epic instead"]
     );
     // Another project's epic.
     let (status, body) = join(&app, &p.staff, &item, &web_epic).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
-        ["SB-4 is in another project than SB-6: an epic's members are its project's"]
+        ["AC-4 is in another project than AC-6: an epic's members are its project's"]
     );
     // A second epic: at most one, unless staff give a reason to move it.
     joined(&app, &p, &item, &first).await;
@@ -324,9 +324,9 @@ async fn every_broken_membership_rule_is_refused_at_once(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
-        ["SB-4 already belongs to SB-2: give a reason to move it, or take it out of SB-2 first"]
+        ["AC-4 already belongs to AC-2: give a reason to move it, or take it out of AC-2 first"]
     );
-    // Another org's epic: an admin sees both orgs, and the rule says so; staff of SB alone
+    // Another org's epic: an admin sees both orgs, and the rule says so; staff of AC alone
     // never learn the other org's item exists.
     let (status, body) = app
         .post("/orgs", &app.admin, json!({ "key": "XX", "name": "Other" }))
@@ -340,15 +340,15 @@ async fn every_broken_membership_rule_is_refused_at_once(pool: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = join(&app, &app.admin, "SB-1", "XX-1").await;
+    let (status, body) = join(&app, &app.admin, "AC-1", "XX-1").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(details(&body), ["SB-1 is in another org than XX-1"]);
-    let (status, body) = join(&app, &p.staff, "SB-1", "XX-1").await;
+    assert_eq!(details(&body), ["AC-1 is in another org than XX-1"]);
+    let (status, body) = join(&app, &p.staff, "AC-1", "XX-1").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["message"], "no item XX-1 in this org");
     assert_eq!(body["details"], json!([]));
     // Reporters and testers do not link.
-    let (status, _) = join(&app, &p.reporter, "SB-1", &first).await;
+    let (status, _) = join(&app, &p.reporter, "AC-1", &first).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
@@ -356,19 +356,19 @@ async fn every_broken_membership_rule_is_refused_at_once(pool: PgPool) {
 async fn moving_between_epics_takes_a_reason_and_one_transaction(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.staff, "Paginate").await; // SB-1
-    let old = epic(&app, &p, "Old").await; // SB-2
-    let new = epic(&app, &p, "New").await; // SB-3
-    joined(&app, &p, "SB-1", &old).await;
+    file(&app, &p, &p.staff, "Paginate").await; // AC-1
+    let old = epic(&app, &p, "Old").await; // AC-2
+    let new = epic(&app, &p, "New").await; // AC-3
+    joined(&app, &p, "AC-1", &old).await;
     let (status, moved) = app
         .put(
-            "/items/SB-1/epic",
+            "/items/AC-1/epic",
             &p.staff,
             json!({ "epic": new, "reason": "It is the new goal's" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{moved}");
-    assert_eq!(moved["epic"], json!({ "key": "SB-3", "title": "New" }));
+    assert_eq!(moved["epic"], json!({ "key": "AC-3", "title": "New" }));
     let member: Vec<String> = kinds(&moved)
         .into_iter()
         .filter(|k| k.starts_with("epic_"))
@@ -376,15 +376,15 @@ async fn moving_between_epics_takes_a_reason_and_one_transaction(pool: PgPool) {
     assert_eq!(member, ["epic_added", "epic_removed", "epic_added"]);
     assert_eq!(
         entries(&moved, "epic_removed"),
-        [json!({ "epic": "SB-2", "member": "SB-1", "reason": "It is the new goal's" })]
+        [json!({ "epic": "AC-2", "member": "AC-1", "reason": "It is the new goal's" })]
     );
     assert_eq!(
         entries(&app.item(&old, &p.staff).await, "epic_removed"),
-        [json!({ "epic": "SB-2", "member": "SB-1", "reason": "It is the new goal's" })]
+        [json!({ "epic": "AC-2", "member": "AC-1", "reason": "It is the new goal's" })]
     );
     assert_eq!(
         entries(&app.item(&new, &p.staff).await, "epic_added"),
-        [json!({ "epic": "SB-3", "member": "SB-1" })]
+        [json!({ "epic": "AC-3", "member": "AC-1" })]
     );
     assert_eq!(app.item(&old, &p.staff).await["members"], json!([]));
 
@@ -392,7 +392,7 @@ async fn moving_between_epics_takes_a_reason_and_one_transaction(pool: PgPool) {
     close(&app, &p, &old, "Dropped").await;
     let (status, body) = app
         .put(
-            "/items/SB-1/epic",
+            "/items/AC-1/epic",
             &p.staff,
             json!({ "epic": old, "reason": "Back" }),
         )
@@ -400,11 +400,11 @@ async fn moving_between_epics_takes_a_reason_and_one_transaction(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
-        ["SB-2 is closed as won't do: reopen it first"]
+        ["AC-2 is closed as won't do: reopen it first"]
     );
     assert_eq!(
-        app.item("SB-1", &p.staff).await["epic"]["key"],
-        json!("SB-3")
+        app.item("AC-1", &p.staff).await["epic"]["key"],
+        json!("AC-3")
     );
 }
 
@@ -412,16 +412,16 @@ async fn moving_between_epics_takes_a_reason_and_one_transaction(pool: PgPool) {
 async fn progress_counts_members_per_state_and_lists_them_in_board_order(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    // SB-1 accepted, waiting in Spec for approval.
+    // AC-1 accepted, waiting in Spec for approval.
     accepted(&app, &p).await;
-    // SB-2 in Plan, its chat queued: working.
+    // AC-2 in Plan, its chat queued: working.
     file(&app, &p, &p.reporter, "Working one").await;
-    // SB-3 in Plan, its triage needed a person without asking the reporter: held.
+    // AC-3 in Plan, its triage needed a person without asking the reporter: held.
     file(&app, &p, &p.reporter, "Held one").await;
     let working = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(working.job.item.key.to_string(), "SB-2");
+    assert_eq!(working.job.item.key.to_string(), "AC-2");
     let held = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(held.job.item.key.to_string(), "SB-3");
+    assert_eq!(held.job.item.key.to_string(), "AC-3");
     let (status, body) = submit(
         &app,
         &held,
@@ -429,18 +429,18 @@ async fn progress_counts_members_per_state_and_lists_them_in_board_order(pool: P
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // SB-4 closed as won't do; SB-5 shipped (set by hand: shipping takes a release).
+    // AC-4 closed as won't do; AC-5 shipped (set by hand: shipping takes a release).
     file(&app, &p, &p.staff, "Dropped one").await;
-    close(&app, &p, "SB-4", "Duplicate").await;
+    close(&app, &p, "AC-4", "Duplicate").await;
     file(&app, &p, &p.staff, "Shipped one").await;
     app.sql(
-        "UPDATE jobs SET status = 'cancelled' WHERE item_id = (SELECT id FROM items WHERE key = 'SB-5')",
+        "UPDATE jobs SET status = 'cancelled' WHERE item_id = (SELECT id FROM items WHERE key = 'AC-5')",
     )
     .await;
-    app.sql("UPDATE items SET state = 'close', outcome = 'done' WHERE key = 'SB-5'")
+    app.sql("UPDATE items SET state = 'close', outcome = 'done' WHERE key = 'AC-5'")
         .await;
-    let e = epic(&app, &p, "ERP integration").await; // SB-6
-    for k in ["SB-1", "SB-2", "SB-3", "SB-4", "SB-5"] {
+    let e = epic(&app, &p, "ERP integration").await; // AC-6
+    for k in ["AC-1", "AC-2", "AC-3", "AC-4", "AC-5"] {
         joined(&app, &p, k, &e).await;
     }
     let item = app.item(&e, &p.staff).await;
@@ -454,7 +454,7 @@ async fn progress_counts_members_per_state_and_lists_them_in_board_order(pool: P
     // Board order: by column, then newest first.
     assert_eq!(
         keys(&item["members"]),
-        ["SB-3", "SB-2", "SB-1", "SB-5", "SB-4"]
+        ["AC-3", "AC-2", "AC-1", "AC-5", "AC-4"]
     );
     let held_row = &item["members"][0];
     assert_eq!(held_row["state"], "plan");
@@ -481,15 +481,15 @@ async fn progress_counts_members_per_state_and_lists_them_in_board_order(pool: P
     assert_eq!(item["members"][4]["outcome"], "wont_do");
     // The member's own card names its epic; the list shows the epic's progress.
     assert_eq!(
-        app.item("SB-1", &p.staff).await["epic"],
-        json!({ "key": "SB-6", "title": "ERP integration" })
+        app.item("AC-1", &p.staff).await["epic"],
+        json!({ "key": "AC-6", "title": "ERP integration" })
     );
-    let (_, list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
     let card = list
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["key"] == "SB-6")
+        .find(|i| i["key"] == "AC-6")
         .unwrap();
     assert_eq!(card["progress"]["total"], 5);
     assert_eq!(card["epic"], Value::Null);
@@ -497,12 +497,12 @@ async fn progress_counts_members_per_state_and_lists_them_in_board_order(pool: P
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["key"] == "SB-1")
+        .find(|i| i["key"] == "AC-1")
         .unwrap();
     assert_eq!(plain["progress"], Value::Null);
 
     // Every member closed: done, derived. Staff may still close it as won't do.
-    for k in ["SB-1", "SB-2", "SB-3"] {
+    for k in ["AC-1", "AC-2", "AC-3"] {
         close(&app, &p, k, "Out of scope").await;
     }
     let item = app.item(&e, &p.staff).await;
@@ -518,9 +518,9 @@ async fn progress_counts_members_per_state_and_lists_them_in_board_order(pool: P
 async fn an_epic_closes_as_wont_do_by_hand_and_reopens_by_hand_or_by_itself(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.staff, "First").await; // SB-1
-    let e = epic(&app, &p, "ERP integration").await; // SB-2
-    joined(&app, &p, "SB-1", &e).await;
+    file(&app, &p, &p.staff, "First").await; // AC-1
+    let e = epic(&app, &p, "ERP integration").await; // AC-2
+    joined(&app, &p, "AC-1", &e).await;
 
     // Closing takes a reason; reopening an open epic is refused; nothing else is a move.
     let (status, body) = app
@@ -559,8 +559,8 @@ async fn an_epic_closes_as_wont_do_by_hand_and_reopens_by_hand_or_by_itself(pool
         closed["moves"],
         json!([{ "to": "open", "requires": [], "ready": true, "reason": false }])
     );
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "plan");
-    let wont: Option<String> = sqlx::query_scalar("SELECT outcome FROM items WHERE key = 'SB-2'")
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "plan");
+    let wont: Option<String> = sqlx::query_scalar("SELECT outcome FROM items WHERE key = 'AC-2'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();
@@ -575,12 +575,12 @@ async fn an_epic_closes_as_wont_do_by_hand_and_reopens_by_hand_or_by_itself(pool
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(details(&body), ["the epic is closed as won't do already"]);
     // Adding to it is refused: reopen it first.
-    file(&app, &p, &p.staff, "Second").await; // SB-3
-    let (status, body) = join(&app, &p.staff, "SB-3", &e).await;
+    file(&app, &p, &p.staff, "Second").await; // AC-3
+    let (status, body) = join(&app, &p.staff, "AC-3", &e).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
-        ["SB-2 is closed as won't do: reopen it first"]
+        ["AC-2 is closed as won't do: reopen it first"]
     );
 
     // Reopened by hand, with or without a reason.
@@ -599,10 +599,10 @@ async fn an_epic_closes_as_wont_do_by_hand_and_reopens_by_hand_or_by_itself(pool
     );
 
     // Done once its member is closed; adding an open member reopens it by itself.
-    close(&app, &p, "SB-1", "Duplicate").await;
+    close(&app, &p, "AC-1", "Duplicate").await;
     assert_eq!(app.item(&e, &p.staff).await["state"], "done");
-    let after = joined(&app, &p, "SB-3", &e).await;
-    assert_eq!(after["key"], "SB-3", "the member's detail answers");
+    let after = joined(&app, &p, "AC-3", &e).await;
+    assert_eq!(after["key"], "AC-3", "the member's detail answers");
     let item = app.item(&e, &p.staff).await;
     assert_eq!(item["state"], "open");
     let last = item["timeline"].as_array().unwrap().last().unwrap().clone();
@@ -611,11 +611,11 @@ async fn an_epic_closes_as_wont_do_by_hand_and_reopens_by_hand_or_by_itself(pool
     assert_eq!(last["actor"]["kind"], "system");
 
     // A member that reopens reopens a done epic by itself. Nothing leaves Close in a workflow, so the member is put back by hand and the board told it moved.
-    close(&app, &p, "SB-3", "Duplicate").await;
+    close(&app, &p, "AC-3", "Duplicate").await;
     assert_eq!(app.item(&e, &p.staff).await["state"], "done");
-    app.sql("UPDATE items SET state = 'build', outcome = NULL WHERE key = 'SB-3'")
+    app.sql("UPDATE items SET state = 'build', outcome = NULL WHERE key = 'AC-3'")
         .await;
-    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM items WHERE key = 'SB-3'")
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM items WHERE key = 'AC-3'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();
@@ -636,12 +636,12 @@ async fn an_epic_closes_as_wont_do_by_hand_and_reopens_by_hand_or_by_itself(pool
 async fn reporters_and_testers_never_see_an_epic(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Totals outside the box").await; // SB-1, Acme's
-    let e = epic(&app, &p, "ERP integration").await; // SB-2
-    joined(&app, &p, "SB-1", &e).await;
+    file(&app, &p, &p.reporter, "Totals outside the box").await; // AC-1, Acme's
+    let e = epic(&app, &p, "ERP integration").await; // AC-2
+    joined(&app, &p, "AC-1", &e).await;
 
     for token in [&p.reporter, &p.tester] {
-        let item = app.item("SB-1", token).await;
+        let item = app.item("AC-1", token).await;
         assert_eq!(item["epic"], Value::Null);
         assert!(
             !kinds(&item).iter().any(|k| k.starts_with("epic_")),
@@ -650,12 +650,12 @@ async fn reporters_and_testers_never_see_an_epic(pool: PgPool) {
         let (status, body) = app.get(&format!("/items/{e}"), token).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
         assert_eq!(body["error"], "not_found");
-        assert_eq!(body["message"], "item SB-2 not found");
-        let (status, list) = app.get("/orgs/SB/items", token).await;
+        assert_eq!(body["message"], "item AC-2 not found");
+        let (status, list) = app.get("/orgs/AC/items", token).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(keys(&list), ["SB-1"]);
+        assert_eq!(keys(&list), ["AC-1"]);
         assert_eq!(list[0]["epic"], Value::Null);
-        let (status, _) = app.get(&format!("/orgs/SB/items?epic={e}"), token).await;
+        let (status, _) = app.get(&format!("/orgs/AC/items?epic={e}"), token).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _) = app
             .post(
@@ -667,10 +667,10 @@ async fn reporters_and_testers_never_see_an_epic(pool: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
     // Staff see it all.
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(
         item["epic"],
-        json!({ "key": "SB-2", "title": "ERP integration" })
+        json!({ "key": "AC-2", "title": "ERP integration" })
     );
     assert!(kinds(&item).contains(&"epic_added".to_owned()));
 }
@@ -680,17 +680,17 @@ async fn membership_is_on_both_timelines_and_follows_project_moves(pool: PgPool)
     let app = spawn(pool).await;
     let p = org(&app).await;
     add_project(&app, &p, "web").await;
-    file_main(&app, &p, "First").await; // SB-1
-    file_main(&app, &p, "Second").await; // SB-2
-    let e = epic_in(&app, &p, "ERP integration", Some("main")).await; // SB-3
-    let member = joined(&app, &p, "SB-1", &e).await;
-    joined(&app, &p, "SB-2", &e).await;
-    let added = json!({ "epic": "SB-3", "member": "SB-1" });
+    file_main(&app, &p, "First").await; // AC-1
+    file_main(&app, &p, "Second").await; // AC-2
+    let e = epic_in(&app, &p, "ERP integration", Some("main")).await; // AC-3
+    let member = joined(&app, &p, "AC-1", &e).await;
+    joined(&app, &p, "AC-2", &e).await;
+    let added = json!({ "epic": "AC-3", "member": "AC-1" });
     assert_eq!(entries(&member, "epic_added"), std::slice::from_ref(&added));
     let on_epic = app.item(&e, &p.staff).await;
     assert_eq!(
         entries(&on_epic, "epic_added"),
-        [added, json!({ "epic": "SB-3", "member": "SB-2" })]
+        [added, json!({ "epic": "AC-3", "member": "AC-2" })]
     );
     let entry = on_epic["timeline"]
         .as_array()
@@ -715,12 +715,12 @@ async fn membership_is_on_both_timelines_and_follows_project_moves(pool: PgPool)
             .await
         }
     };
-    let (status, body) = leave("SB-1", json!({ "reason": " " })).await;
+    let (status, body) = leave("AC-1", json!({ "reason": " " })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let (status, left) = leave("SB-1", json!({ "reason": "Not this client's" })).await;
+    let (status, left) = leave("AC-1", json!({ "reason": "Not this client's" })).await;
     assert_eq!(status, StatusCode::OK, "{left}");
     assert_eq!(left["epic"], Value::Null);
-    let removed = json!({ "epic": "SB-3", "member": "SB-1", "reason": "Not this client's" });
+    let removed = json!({ "epic": "AC-3", "member": "AC-1", "reason": "Not this client's" });
     assert_eq!(
         entries(&left, "epic_removed"),
         std::slice::from_ref(&removed)
@@ -729,9 +729,9 @@ async fn membership_is_on_both_timelines_and_follows_project_moves(pool: PgPool)
         entries(&app.item(&e, &p.staff).await, "epic_removed"),
         [removed]
     );
-    let (status, body) = leave("SB-1", json!({ "reason": "again" })).await;
+    let (status, body) = leave("AC-1", json!({ "reason": "again" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["message"], "SB-1 belongs to no epic");
+    assert_eq!(body["message"], "AC-1 belongs to no epic");
 
     // An epic with members stays in its project; a member that moves leaves it.
     let (status, body) = app
@@ -745,20 +745,20 @@ async fn membership_is_on_both_timelines_and_follows_project_moves(pool: PgPool)
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     // Its chat is still queued; an item moves projects once nothing runs on it.
     app.sql(
-        "UPDATE jobs SET status = 'cancelled' WHERE item_id = (SELECT id FROM items WHERE key = 'SB-2')",
+        "UPDATE jobs SET status = 'cancelled' WHERE item_id = (SELECT id FROM items WHERE key = 'AC-2')",
     )
     .await;
     let (status, moved) = app
         .call(
             Method::PATCH,
-            "/items/SB-2",
+            "/items/AC-2",
             &p.staff,
             Some(json!({ "project": "web" })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     assert_eq!(moved["epic"], Value::Null);
-    let removed = json!({ "epic": "SB-3", "member": "SB-2", "reason": "moved to project web" });
+    let removed = json!({ "epic": "AC-3", "member": "AC-2", "reason": "moved to project web" });
     assert_eq!(
         entries(&moved, "epic_removed"),
         std::slice::from_ref(&removed)
@@ -783,39 +783,39 @@ async fn membership_is_on_both_timelines_and_follows_project_moves(pool: PgPool)
 async fn items_are_listed_by_epic_or_in_none(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.staff, "First").await; // SB-1
-    file(&app, &p, &p.staff, "Second").await; // SB-2
-    file(&app, &p, &p.staff, "Third").await; // SB-3
-    let e = epic(&app, &p, "ERP integration").await; // SB-4
-    let other = epic(&app, &p, "Phones").await; // SB-5
-    joined(&app, &p, "SB-1", &e).await;
-    joined(&app, &p, "SB-3", &e).await;
-    joined(&app, &p, "SB-2", &other).await;
-    file(&app, &p, &p.staff, "Loose").await; // SB-6
+    file(&app, &p, &p.staff, "First").await; // AC-1
+    file(&app, &p, &p.staff, "Second").await; // AC-2
+    file(&app, &p, &p.staff, "Third").await; // AC-3
+    let e = epic(&app, &p, "ERP integration").await; // AC-4
+    let other = epic(&app, &p, "Phones").await; // AC-5
+    joined(&app, &p, "AC-1", &e).await;
+    joined(&app, &p, "AC-3", &e).await;
+    joined(&app, &p, "AC-2", &other).await;
+    file(&app, &p, &p.staff, "Loose").await; // AC-6
 
-    let (status, list) = app.get(&format!("/orgs/SB/items?epic={e}"), &p.staff).await;
+    let (status, list) = app.get(&format!("/orgs/AC/items?epic={e}"), &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(keys(&list), ["SB-3", "SB-1"]);
-    let (status, list) = app.get("/orgs/SB/items?epic=none", &p.staff).await;
+    assert_eq!(keys(&list), ["AC-3", "AC-1"]);
+    let (status, list) = app.get("/orgs/AC/items?epic=none", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(keys(&list), ["SB-6"], "no epics, no members");
-    let (status, list) = app.get("/orgs/SB/items", &p.staff).await;
+    assert_eq!(keys(&list), ["AC-6"], "no epics, no members");
+    let (status, list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(
         keys(&list),
-        ["SB-6", "SB-5", "SB-4", "SB-3", "SB-2", "SB-1"]
+        ["AC-6", "AC-5", "AC-4", "AC-3", "AC-2", "AC-1"]
     );
-    let (status, list) = app.get("/orgs/SB/items?state=plan", &p.staff).await;
+    let (status, list) = app.get("/orgs/AC/items?state=plan", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(
         keys(&list),
-        ["SB-6", "SB-3", "SB-2", "SB-1"],
+        ["AC-6", "AC-3", "AC-2", "AC-1"],
         "an epic has no column"
     );
-    let (status, body) = app.get("/orgs/SB/items?epic=SB-1", &p.staff).await;
+    let (status, body) = app.get("/orgs/AC/items?epic=AC-1", &p.staff).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["message"], "SB-1 is not an epic");
-    let (status, _) = app.get("/orgs/SB/items?epic=SB-99", &p.staff).await;
+    assert_eq!(body["message"], "AC-1 is not an epic");
+    let (status, _) = app.get("/orgs/AC/items?epic=AC-99", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -823,11 +823,11 @@ async fn items_are_listed_by_epic_or_in_none(pool: PgPool) {
 async fn a_members_plan_job_carries_the_epic_and_its_siblings(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.staff, "Sibling").await; // SB-1
-    file(&app, &p, &p.staff, "Paginate the lists").await; // SB-2
-    let e = epic(&app, &p, "ERP integration").await; // SB-3
-    joined(&app, &p, "SB-1", &e).await;
-    joined(&app, &p, "SB-2", &e).await;
+    file(&app, &p, &p.staff, "Sibling").await; // AC-1
+    file(&app, &p, &p.staff, "Paginate the lists").await; // AC-2
+    let e = epic(&app, &p, "ERP integration").await; // AC-3
+    joined(&app, &p, "AC-1", &e).await;
+    joined(&app, &p, "AC-2", &e).await;
     // The chats were queued before they joined; the plan is queued after.
     let triage = answer(
         &app,
@@ -837,7 +837,7 @@ async fn a_members_plan_job_carries_the_epic_and_its_siblings(pool: PgPool) {
         TRIAGE_PASS,
     )
     .await;
-    assert_eq!(triage.job.item.key.to_string(), "SB-1");
+    assert_eq!(triage.job.item.key.to_string(), "AC-1");
     assert_eq!(triage.job.epic, None);
     let triage = answer(
         &app,
@@ -847,15 +847,15 @@ async fn a_members_plan_job_carries_the_epic_and_its_siblings(pool: PgPool) {
         TRIAGE_PASS,
     )
     .await;
-    assert_eq!(triage.job.item.key.to_string(), "SB-2");
+    assert_eq!(triage.job.item.key.to_string(), "AC-2");
     let plan = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(plan.job.item.key.to_string(), "SB-1");
+    assert_eq!(plan.job.item.key.to_string(), "AC-1");
     let value = serde_json::to_value(&plan.job).unwrap();
     assert_eq!(value["schema"], "job/v3");
     assert_eq!(
         value["epic"],
-        json!({ "key": "SB-3", "title": "ERP integration", "goal": GOAL,
-                "members": [{ "key": "SB-2", "title": "Paginate the lists", "state": "plan" }] })
+        json!({ "key": "AC-3", "title": "ERP integration", "goal": GOAL,
+                "members": [{ "key": "AC-2", "title": "Paginate the lists", "state": "plan" }] })
     );
     let (status, body) = submit(&app, &plan, &artifact(&plan.job, Verdict::Pass, PLAN_PASS)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -865,19 +865,19 @@ async fn a_members_plan_job_carries_the_epic_and_its_siblings(pool: PgPool) {
 async fn a_parts_job_carries_its_items_epic(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    accepted(&app, &p).await; // SB-1, waiting for its spec's approval
-    let e = epic(&app, &p, "ERP integration").await; // SB-2
-    // Acme's, like SB-1: a job of a space's item lists only that space's members.
-    file(&app, &p, &p.reporter, "Sibling").await; // SB-3
-    joined(&app, &p, "SB-1", &e).await;
-    joined(&app, &p, "SB-3", &e).await;
+    accepted(&app, &p).await; // AC-1, waiting for its spec's approval
+    let e = epic(&app, &p, "ERP integration").await; // AC-2
+    // Acme's, like AC-1: a job of a space's item lists only that space's members.
+    file(&app, &p, &p.reporter, "Sibling").await; // AC-3
+    joined(&app, &p, "AC-1", &e).await;
+    joined(&app, &p, "AC-3", &e).await;
     // The sibling's chat is taken, so the builds are all that wait.
     let chat = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(chat.job.item.key.to_string(), "SB-3");
+    assert_eq!(chat.job.item.key.to_string(), "AC-3");
     for name in ["api", "web"] {
         let (status, body) = app
             .post(
-                "/orgs/SB/projects/main/repositories",
+                "/orgs/AC/projects/main/repositories",
                 &p.staff,
                 json!({ "name": name, "url": format!("https://github.com/example/{name}") }),
             )
@@ -885,12 +885,12 @@ async fn a_parts_job_carries_its_items_epic(pool: PgPool) {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.staff,
             json!({ "parts": [
                 { "title": "API", "repository": "api", "tasks": "- [ ] api" },
@@ -901,18 +901,18 @@ async fn a_parts_job_carries_its_items_epic(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, r) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &p.staff,
             json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{r}");
     let build = lease(&app, r["token"].as_str().unwrap()).await.unwrap();
-    assert_eq!(build.job.item.key.to_string(), "SB-1.1");
+    assert_eq!(build.job.item.key.to_string(), "AC-1.1");
     let value = serde_json::to_value(&build.job).unwrap();
     assert_eq!(
         value["epic"],
-        json!({ "key": "SB-2", "title": "ERP integration", "goal": GOAL,
-                "members": [{ "key": "SB-3", "title": "Sibling", "state": "plan" }] })
+        json!({ "key": "AC-2", "title": "ERP integration", "goal": GOAL,
+                "members": [{ "key": "AC-3", "title": "Sibling", "state": "plan" }] })
     );
 }

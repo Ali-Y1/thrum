@@ -46,7 +46,7 @@ export function parseServer(server: string): string {
   return s.replace(/\/+$/, '');
 }
 
-/** The org key of an item key: `SB-12` → `SB`, `SB-12.1` → `SB`. */
+/** The org key of an item key: `AC-12` → `AC`, `AC-12.1` → `AC`. */
 export function orgOf(itemKey: string): string {
   const dash = itemKey.lastIndexOf('-');
   return dash < 0 ? itemKey : itemKey.slice(0, dash);
@@ -311,7 +311,7 @@ export class Session {
 
   /**
    * Trades a one-time handoff code (`/#/exchange?code=…`) for a session. With
-   * [item] (`SB-12`), its org is chosen; true when it was.
+   * [item] (`AC-12`), its org is chosen; true when it was.
    */
   async exchange(code: string, item?: string | null): Promise<boolean> {
     let chosen = false;

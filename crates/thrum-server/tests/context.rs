@@ -25,8 +25,8 @@ struct Proposer {
 async fn chat(State(p): State<Proposer>, Json(body): Json<Value>) -> Json<Value> {
     p.asked.lock().unwrap().push(body);
     let draft = json!({
-        "body": "# SB\nAccounting for small shops.\n\n## Rulings\n- Service types have no special items (SB-1).",
-        "reasons": [{ "change": "Added the service-type ruling", "reason": "SB-1 closed with it" }],
+        "body": "# AC\nAccounting for small shops.\n\n## Rulings\n- Service types have no special items (AC-1).",
+        "reasons": [{ "change": "Added the service-type ruling", "reason": "AC-1 closed with it" }],
     });
     Json(json!({
         "choices": [{ "message": { "content": draft.to_string() } }],
@@ -66,7 +66,7 @@ async fn triage_job(app: &TestApp, key: &str) -> Job {
 async fn file(app: &TestApp, token: &str, title: &str) -> String {
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": title, "body": "", "kind": "bug" }),
         )
@@ -79,10 +79,10 @@ async fn file(app: &TestApp, token: &str, title: &str) -> String {
 async fn staff_keep_the_context_every_job_carries(pool: PgPool) {
     let (app, _) = spawn_proposing(pool).await;
     let p = org(&app).await;
-    let (status, _) = app.get("/orgs/SB/context", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/context", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app
-        .put("/orgs/SB/context", &p.reporter, json!({ "body": "x" }))
+        .put("/orgs/AC/context", &p.reporter, json!({ "body": "x" }))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     // Before anything is kept, a job carries none.
@@ -91,18 +91,18 @@ async fn staff_keep_the_context_every_job_carries(pool: PgPool) {
 
     let (status, saved) = app
         .put(
-            "/orgs/SB/context",
+            "/orgs/AC/context",
             &p.staff,
             json!({ "body": "Accounting for small shops." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["version"], 1);
-    let (_, view) = app.get("/orgs/SB/context", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/context", &p.staff).await;
     let project = view["projects"][0]["slug"].as_str().unwrap().to_owned();
     let (status, _) = app
         .put(
-            &format!("/orgs/SB/projects/{project}/context"),
+            &format!("/orgs/AC/projects/{project}/context"),
             &p.staff,
             json!({ "body": "Money is u64 micro-dollars." }),
         )
@@ -110,7 +110,7 @@ async fn staff_keep_the_context_every_job_carries(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     let (status, refused) = app
         .put(
-            "/orgs/SB/context",
+            "/orgs/AC/context",
             &p.staff,
             json!({ "body": "x".repeat(thrum_protocol::CONTEXT_MAX_CHARS + 1) }),
         )
@@ -130,7 +130,7 @@ async fn staff_keep_the_context_every_job_carries(pool: PgPool) {
 
     // Cleared, the org's is gone; the project's stays.
     let (_, cleared) = app
-        .put("/orgs/SB/context", &p.staff, json!({ "body": null }))
+        .put("/orgs/AC/context", &p.staff, json!({ "body": null }))
         .await;
     assert_eq!(
         (&cleared["version"], &cleared["body"]),
@@ -149,7 +149,7 @@ async fn a_proposal_drafted_from_what_happened_is_staffs_to_accept(pool: PgPool)
     let (app, proposer) = spawn_proposing(pool).await;
     let p = org(&app).await;
     app.put(
-        "/orgs/SB/context",
+        "/orgs/AC/context",
         &p.staff,
         json!({ "body": "Accounting for small shops." }),
     )
@@ -188,15 +188,15 @@ async fn a_proposal_drafted_from_what_happened_is_staffs_to_accept(pool: PgPool)
         .unwrap();
     assert_eq!(due, [org_id(&app).await]);
     let (status, _) = app
-        .post("/orgs/SB/context/propose", &p.reporter, json!({}))
+        .post("/orgs/AC/context/propose", &p.reporter, json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app
-        .post("/orgs/SB/context/propose", &p.staff, json!({}))
+        .post("/orgs/AC/context/propose", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let proposals = loop {
-        let (_, list) = app.get("/orgs/SB/context/proposals", &p.staff).await;
+        let (_, list) = app.get("/orgs/AC/context/proposals", &p.staff).await;
         if list.as_array().is_some_and(|l| !l.is_empty()) {
             break list;
         }
@@ -212,7 +212,7 @@ async fn a_proposal_drafted_from_what_happened_is_staffs_to_accept(pool: PgPool)
     assert_eq!(proposal["base_version"], 1);
     assert_eq!(proposal["cost_usd_micros"], 2100);
     assert!(proposal["body"].as_str().unwrap().contains("Service types"));
-    let (_, view) = app.get("/orgs/SB/context", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/context", &p.staff).await;
     assert_eq!(view["open_proposals"], 1);
 
     // Accepted, edited: the edit is the org's next version.
@@ -220,7 +220,7 @@ async fn a_proposal_drafted_from_what_happened_is_staffs_to_accept(pool: PgPool)
     let (status, decided) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/context/proposals/{id}"),
+            &format!("/orgs/AC/context/proposals/{id}"),
             &p.staff,
             Some(json!({ "status": "accepted", "body": "Accounting for small shops. Edited." })),
         )
@@ -230,14 +230,14 @@ async fn a_proposal_drafted_from_what_happened_is_staffs_to_accept(pool: PgPool)
         (&decided["edited"], &decided["accepted_version"]),
         (&json!(true), &json!(2))
     );
-    let (_, view) = app.get("/orgs/SB/context", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/context", &p.staff).await;
     assert_eq!(view["org"]["body"], "Accounting for small shops. Edited.");
     assert_eq!(view["open_proposals"], 0);
     // Decided once.
     let (status, _) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/context/proposals/{id}"),
+            &format!("/orgs/AC/context/proposals/{id}"),
             &p.staff,
             Some(json!({ "status": "rejected" })),
         )
@@ -246,7 +246,7 @@ async fn a_proposal_drafted_from_what_happened_is_staffs_to_accept(pool: PgPool)
 }
 
 async fn org_id(app: &TestApp) -> uuid::Uuid {
-    sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap()

@@ -87,7 +87,7 @@ const joinWords = (words: string[]) => words.join(', ');
 
 /**
  * What [action] does, in words: "File a bug in project Main: Refund total wrong",
- * "Move SB-12 to Test". [projectName] turns a project's slug into its name, when known.
+ * "Move AC-12 to Test". [projectName] turns a project's slug into its name, when known.
  */
 export function describeChatAction(action: ChatAction, projectName: (slug: string) => string = (s) => s): string {
   switch (action.kind) {

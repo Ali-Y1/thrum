@@ -25,11 +25,11 @@ import { renderApp } from '../test/harness';
 afterEach(() => cleanup());
 
 const boardWith = (items: unknown[]) =>
-  new FakeBoard().on('GET /orgs/SB/projects', [projectJson()]).on('GET /orgs/SB/items', items);
+  new FakeBoard().on('GET /orgs/AC/projects', [projectJson()]).on('GET /orgs/AC/items', items);
 
 describe('sign in', () => {
   it('asks for what is missing, then signs in with a cookie and shows the board', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1' })])
+    const board = boardWith([summaryJson({ key: 'AC-1' })])
       .on('POST /auth/login', { user: userJson() })
       .on('GET /orgs', [orgJson()]);
     const { user, session } = await renderApp(board, '/', null);
@@ -39,7 +39,7 @@ describe('sign in', () => {
     await user.type(screen.getByTestId('signin.email'), 'ali@example.com');
     await user.type(screen.getByTestId('signin.password'), 'pw');
     await user.click(screen.getByTestId('signin.submit'));
-    expect(await screen.findByTestId('card.SB-1')).toBeInTheDocument();
+    expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
     const login = board.sent('POST /auth/login')[0];
     expect(login.body).toEqual({ email: 'ali@example.com', password: 'pw', cookie: true });
     expect(login.headers['X-Thrum-CSRF']).toBe('1');
@@ -96,7 +96,7 @@ describe('sign in', () => {
 
   describe('the second step', () => {
     const passwordRight = (methods: string[]) =>
-      boardWith([summaryJson({ key: 'SB-1' })])
+      boardWith([summaryJson({ key: 'AC-1' })])
         .on('POST /auth/login', { mfa_required: true, ticket: 'tick', methods })
         .on('POST /auth/mfa', { user: userJson() })
         .on('GET /orgs', [orgJson()]);
@@ -123,7 +123,7 @@ describe('sign in', () => {
       expect(board.sent('POST /auth/mfa')).toHaveLength(0);
       await user.type(screen.getByTestId('signin.code'), ' 123456 ');
       await user.click(screen.getByTestId('signin.verify'));
-      expect(await screen.findByTestId('card.SB-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
       expect(board.sent('POST /auth/mfa')[0].body).toEqual({ ticket: 'tick', code: '123456' });
     });
 
@@ -168,7 +168,7 @@ describe('sign in', () => {
       });
       const { user } = await toSecondStep(board);
       await user.click(screen.getByTestId('signin.passkey'));
-      expect(await screen.findByTestId('card.SB-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
       expect(board.sent('POST /auth/mfa/passkey')[0].body).toEqual({ ticket: 'tick' });
       expect(board.sent('POST /auth/mfa')[0].body).toEqual({
         ticket: 'tick',
@@ -194,7 +194,7 @@ describe('sign in', () => {
       expect(board.sent('POST /auth/mfa')).toHaveLength(0);
       await user.type(screen.getByTestId('signin.code'), '123456');
       await user.click(screen.getByTestId('signin.verify'));
-      expect(await screen.findByTestId('card.SB-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
     });
 
     it('shows a 429 on a code with its wait', async () => {
@@ -210,11 +210,11 @@ describe('sign in', () => {
   });
 
   it('opens an open session at start-up, without asking anyone to sign in', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1' })])
+    const board = boardWith([summaryJson({ key: 'AC-1' })])
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
     await renderApp(board, '/', null);
-    expect(await screen.findByTestId('card.SB-1')).toBeInTheDocument();
+    expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
   });
 
   it('a 401 at start-up shows the sign-in screen with no complaint', async () => {
@@ -226,9 +226,9 @@ describe('sign in', () => {
   it('a handoff link signs in and opens the item it names', async () => {
     const board = new FakeBoard()
       .on('POST /auth/exchange', { user: userJson() })
-      .on('GET /orgs', [orgJson('SB', 'acme', 'reporter')])
-      .on('GET /items/SB-1', itemJson());
-    await renderApp(board, '/exchange?code=abc&item=SB-1', null);
+      .on('GET /orgs', [orgJson('AC', 'acme', 'reporter')])
+      .on('GET /items/AC-1', itemJson());
+    await renderApp(board, '/exchange?code=abc&item=AC-1', null);
     expect(await screen.findByText('Statement totals overflow')).toBeInTheDocument();
     expect(board.sent('POST /auth/exchange')[0].body).toEqual({ code: 'abc', cookie: true });
   });
@@ -240,12 +240,12 @@ describe('sign in', () => {
         addressAtRequest = window.location.href;
         return { user: userJson() };
       })
-      .on('GET /orgs', [orgJson('SB', 'acme', 'reporter')])
-      .on('GET /items/SB-1', itemJson());
-    await renderApp(board, '/exchange?code=abc&item=SB-1', null);
+      .on('GET /orgs', [orgJson('AC', 'acme', 'reporter')])
+      .on('GET /items/AC-1', itemJson());
+    await renderApp(board, '/exchange?code=abc&item=AC-1', null);
     await screen.findByText('Statement totals overflow');
-    expect(addressAtRequest).toMatch(/#\/exchange\?item=SB-1$/);
-    expect(window.location.hash).toBe('#/items/SB-1');
+    expect(addressAtRequest).toMatch(/#\/exchange\?item=AC-1$/);
+    expect(window.location.hash).toBe('#/items/AC-1');
   });
 
   describe('a handoff link for someone already signed in', () => {
@@ -253,14 +253,14 @@ describe('sign in', () => {
       new FakeBoard()
         .on('POST /auth/exchange', { user: userJson() })
         .on('GET /orgs', [orgJson()])
-        .on('GET /items/SB-1', itemJson());
+        .on('GET /items/AC-1', itemJson());
 
     it('swaps nothing: the code leaves the address and the item opens', async () => {
       const board = live();
-      await renderApp(board, '/exchange?code=abc&item=SB-1');
+      await renderApp(board, '/exchange?code=abc&item=AC-1');
       expect(await screen.findByText('Statement totals overflow')).toBeInTheDocument();
       expect(board.sent('POST /auth/exchange')).toHaveLength(0);
-      expect(window.location.hash).toBe('#/items/SB-1');
+      expect(window.location.hash).toBe('#/items/AC-1');
       expect(window.location.href).not.toContain('abc');
     });
 
@@ -271,19 +271,19 @@ describe('sign in', () => {
         addressAtFirstRequest ||= window.location.href;
         return meJson();
       });
-      await renderApp(board, '/exchange?code=abc&item=SB-1', null);
+      await renderApp(board, '/exchange?code=abc&item=AC-1', null);
       expect(await screen.findByText('Statement totals overflow')).toBeInTheDocument();
       expect(board.sent('POST /auth/exchange')).toHaveLength(0);
       expect(addressAtFirstRequest).not.toContain('abc');
-      expect(window.location.hash).toBe('#/items/SB-1');
+      expect(window.location.hash).toBe('#/items/AC-1');
     });
 
     it('with no item named, goes to the board', async () => {
       const board = live()
-        .on('GET /orgs/SB/projects', [projectJson()])
-        .on('GET /orgs/SB/items', [summaryJson({ key: 'SB-1' })]);
+        .on('GET /orgs/AC/projects', [projectJson()])
+        .on('GET /orgs/AC/items', [summaryJson({ key: 'AC-1' })]);
       await renderApp(board, '/exchange?code=abc');
-      expect(await screen.findByTestId('card.SB-1')).toBeInTheDocument();
+      expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
       expect(board.sent('POST /auth/exchange')).toHaveLength(0);
     });
   });
@@ -304,8 +304,8 @@ describe('sign in', () => {
         board.sent('POST /auth/login').length > 0 ? meJson() : new Reply(401, { error: 'unauthenticated', message: 'sign in first' }),
       )
       .on('GET /orgs', [orgJson()])
-      .on('GET /items/SB-1', itemJson());
-    const { user } = await renderApp(board, '/exchange?code=old&item=SB-1', null);
+      .on('GET /items/AC-1', itemJson());
+    const { user } = await renderApp(board, '/exchange?code=old&item=AC-1', null);
     await user.click(await screen.findByRole('button', { name: 'Continue' }));
     await user.type(await screen.findByTestId('signin.email'), 'ali@example.com');
     await user.type(screen.getByTestId('signin.password'), 'pw');
@@ -340,9 +340,9 @@ describe('sign in', () => {
 
 describe('watching for a person', () => {
   it('counts input anywhere in the app, so an idle session wakes on the next touch', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1' })]);
+    const board = boardWith([summaryJson({ key: 'AC-1' })]);
     await renderApp(board);
-    await screen.findByTestId('card.SB-1');
+    await screen.findByTestId('card.AC-1');
     const now = Date.now();
     const spy = vi.spyOn(Date, 'now');
     try {
@@ -356,9 +356,9 @@ describe('watching for a person', () => {
   });
 
   it('stops listening when the app goes', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1' })]);
+    const board = boardWith([summaryJson({ key: 'AC-1' })]);
     const { unmount } = await renderApp(board);
-    await screen.findByTestId('card.SB-1');
+    await screen.findByTestId('card.AC-1');
     // The clock is module state, and the test before this one left it ahead.
     fireEvent.keyDown(document.body, { key: 'a' });
     unmount();
@@ -377,111 +377,111 @@ describe('watching for a person', () => {
 describe('the board', () => {
   it('puts each card in its column, with what it waits for and its parts', async () => {
     const board = boardWith([
-      summaryJson({ key: 'SB-1', state: 'plan', waiting: { kind: 'approval', station: 'plan' } }),
+      summaryJson({ key: 'AC-1', state: 'plan', waiting: { kind: 'approval', station: 'plan' } }),
       summaryJson({
-        key: 'SB-2',
+        key: 'AC-2',
         state: 'build',
         parts: [
-          partRowJson('SB-2.1', 1, 'api', 'test', 'core', { pullRequest: 5 }),
-          partRowJson('SB-2.2', 2, 'api', 'build', 'ui', {
+          partRowJson('AC-2.1', 1, 'api', 'test', 'core', { pullRequest: 5 }),
+          partRowJson('AC-2.2', 2, 'api', 'build', 'ui', {
             stack: { index: 2, size: 2 },
             blocked: true,
-            waits: [{ key: 'SB-2.1', until: 'stack', reached: false }],
+            waits: [{ key: 'AC-2.1', until: 'stack', reached: false }],
           }),
         ],
       }),
-      summaryJson({ key: 'SB-3', state: 'close', outcome: 'wont_do', internal: true }),
+      summaryJson({ key: 'AC-3', state: 'close', outcome: 'wont_do', internal: true }),
     ]);
     await renderApp(board);
     const plan = await screen.findByTestId('column.plan');
-    expect(within(plan).getByTestId('card.SB-1')).toBeInTheDocument();
-    expect(screen.getByTestId('card.waiting.SB-1')).toHaveTextContent('Plan to approve');
+    expect(within(plan).getByTestId('card.AC-1')).toBeInTheDocument();
+    expect(screen.getByTestId('card.waiting.AC-1')).toHaveTextContent('Plan to approve');
     const build = screen.getByTestId('column.build');
-    expect(within(build).getByTestId('card.parts.SB-2')).toHaveTextContent('1/2 parts merged');
-    expect(screen.getByTestId('card.part.SB-2.2.tag')).toHaveTextContent('2/2 api');
-    expect(screen.getByTestId('card.part.place.SB-2.2')).toHaveTextContent('2/2 api');
-    expect(screen.getByTestId('card.part.pr.SB-2.1')).toHaveTextContent('#5');
-    expect(screen.getByTestId('card.part.state.SB-2.1')).toHaveTextContent('Test');
-    expect(screen.getByTestId('card.part.waits.SB-2.2')).toHaveTextContent('waits for SB-2.1');
-    expect(screen.getByTestId('card.outcome.SB-3')).toHaveTextContent("Won't do");
-    expect(within(screen.getByTestId('card.SB-3')).getByText('Internal')).toBeInTheDocument();
+    expect(within(build).getByTestId('card.parts.AC-2')).toHaveTextContent('1/2 parts merged');
+    expect(screen.getByTestId('card.part.AC-2.2.tag')).toHaveTextContent('2/2 api');
+    expect(screen.getByTestId('card.part.place.AC-2.2')).toHaveTextContent('2/2 api');
+    expect(screen.getByTestId('card.part.pr.AC-2.1')).toHaveTextContent('#5');
+    expect(screen.getByTestId('card.part.state.AC-2.1')).toHaveTextContent('Test');
+    expect(screen.getByTestId('card.part.waits.AC-2.2')).toHaveTextContent('waits for AC-2.1');
+    expect(screen.getByTestId('card.outcome.AC-3')).toHaveTextContent("Won't do");
+    expect(within(screen.getByTestId('card.AC-3')).getByText('Internal')).toBeInTheDocument();
     expect(screen.getByTestId('column.empty.ship')).toBeInTheDocument();
   });
 
   it("a part row says its stack place and short repository in a tag, and its own title without the [repo i/n] prefix", async () => {
     const parts = [
-      partRowJson('SB-6.1', 1, 'acme-api', 'review', '[api 1/2] api: accept a discount code', {
+      partRowJson('AC-6.1', 1, 'acme-api', 'review', '[api 1/2] api: accept a discount code', {
         stack: { index: 1, size: 2 },
         pullRequest: 318,
       }),
-      partRowJson('SB-6.2', 2, 'acme-api', 'build', '[api 2/2] api: price the discount', {
+      partRowJson('AC-6.2', 2, 'acme-api', 'build', '[api 2/2] api: price the discount', {
         stack: { index: 2, size: 2 },
         blocked: true,
-        waits: [{ key: 'SB-6.1', until: 'stack', reached: false }],
+        waits: [{ key: 'AC-6.1', until: 'stack', reached: false }],
       }),
-      partRowJson('SB-6.3', 3, 'acme-web', 'plan', 'Show the discount'),
+      partRowJson('AC-6.3', 3, 'acme-web', 'plan', 'Show the discount'),
     ];
-    const board = boardWith([summaryJson({ key: 'SB-6', state: 'build', parts })]).on(
-      'GET /items/SB-6',
-      itemJson({ key: 'SB-6', state: 'build', parts, moves: [] }),
+    const board = boardWith([summaryJson({ key: 'AC-6', state: 'build', parts })]).on(
+      'GET /items/AC-6',
+      itemJson({ key: 'AC-6', state: 'build', parts, moves: [] }),
     );
     const { user } = await renderApp(board);
-    const card = await screen.findByTestId('card.SB-6');
-    expect(screen.getByTestId('card.part.SB-6.1.tag')).toHaveTextContent('1/2 api');
-    expect(screen.getByTestId('card.part.SB-6.3.tag')).toHaveTextContent('web');
-    expect(screen.getByTestId('card.part.SB-6.1')).toHaveTextContent('api: accept a discount code');
+    const card = await screen.findByTestId('card.AC-6');
+    expect(screen.getByTestId('card.part.AC-6.1.tag')).toHaveTextContent('1/2 api');
+    expect(screen.getByTestId('card.part.AC-6.3.tag')).toHaveTextContent('web');
+    expect(screen.getByTestId('card.part.AC-6.1')).toHaveTextContent('api: accept a discount code');
     expect(card).not.toHaveTextContent('[api 1/2]');
     expect(card).not.toHaveTextContent('acme-api');
-    expect(screen.getByTestId('card.part.SB-6.1')).toHaveTextContent('#318 · Review');
+    expect(screen.getByTestId('card.part.AC-6.1')).toHaveTextContent('#318 · Review');
     await user.click(card);
-    expect(await screen.findByTestId('part.SB-6.2.tag')).toHaveTextContent('2/2 api');
-    expect(screen.getByTestId('part.SB-6.2')).toHaveTextContent('api: price the discount');
-    expect(screen.getByTestId('part.SB-6.2')).not.toHaveTextContent('[api 2/2]');
-    expect(screen.getByTestId('part.pr.SB-6.1')).toHaveTextContent('#318');
-    expect(screen.getByTestId('part.state.SB-6.1')).toHaveTextContent('Review');
+    expect(await screen.findByTestId('part.AC-6.2.tag')).toHaveTextContent('2/2 api');
+    expect(screen.getByTestId('part.AC-6.2')).toHaveTextContent('api: price the discount');
+    expect(screen.getByTestId('part.AC-6.2')).not.toHaveTextContent('[api 2/2]');
+    expect(screen.getByTestId('part.pr.AC-6.1')).toHaveTextContent('#318');
+    expect(screen.getByTestId('part.state.AC-6.1')).toHaveTextContent('Review');
   });
 
   it('reads the change count before the cards', async () => {
     const board = boardWith([]);
     await renderApp(board);
     await screen.findByTestId('board');
-    await waitFor(() => expect(board.sent('GET /orgs/SB/items')).toHaveLength(1));
-    const first = board.requests.findIndex((r) => r.path === '/orgs/SB/changes');
-    const items = board.requests.findIndex((r) => r.path === '/orgs/SB/items');
+    await waitFor(() => expect(board.sent('GET /orgs/AC/items')).toHaveLength(1));
+    const first = board.requests.findIndex((r) => r.path === '/orgs/AC/changes');
+    const items = board.requests.findIndex((r) => r.path === '/orgs/AC/items');
     expect(first).toBeLessThan(items);
   });
 
   it('staff switch to the list and filter it by state', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1' })]);
+    const board = boardWith([summaryJson({ key: 'AC-1' })]);
     const { user } = await renderApp(board);
     await screen.findByTestId('board');
     await user.click(screen.getByTestId('items.toggle'));
     await user.click(await screen.findByTestId('filter.build'));
     await waitFor(() =>
-      expect(board.sent('GET /orgs/SB/items').some((r) => r.query.get('state') === 'build')).toBe(true),
+      expect(board.sent('GET /orgs/AC/items').some((r) => r.query.get('state') === 'build')).toBe(true),
     );
   });
 
   it('shows the project filter when the org has several, and reads the chosen one', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson(), projectJson('gym', 'Gym')])
-      .on('GET /orgs/SB/items', [summaryJson({ key: 'SB-1' })]);
+      .on('GET /orgs/AC/projects', [projectJson(), projectJson('gym', 'Gym')])
+      .on('GET /orgs/AC/items', [summaryJson({ key: 'AC-1' })]);
     const { user } = await renderApp(board);
     await user.click(await screen.findByTestId('filter.project.gym'));
     await waitFor(() =>
-      expect(board.sent('GET /orgs/SB/items').some((r) => r.query.get('project') === 'gym')).toBe(true),
+      expect(board.sent('GET /orgs/AC/items').some((r) => r.query.get('project') === 'gym')).toBe(true),
     );
-    expect(screen.getByTestId('card.project.SB-1')).toHaveTextContent('Main');
+    expect(screen.getByTestId('card.project.AC-1')).toHaveTextContent('Main');
   });
 
   it('a reporter sees their issues on the board, without the staff sections', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1' })]);
+    const board = boardWith([summaryJson({ key: 'AC-1' })]);
     const { user } = await renderApp(board, '/', 'reporter');
     expect(await screen.findByText('My issues')).toBeInTheDocument();
     expect(screen.queryByTestId('nav.insights')).toBeNull();
     // The board first, like staff; the card sits in its state's column.
     expect(await screen.findByTestId('board')).toBeInTheDocument();
-    expect(within(screen.getByTestId('column.plan')).getByTestId('card.SB-1')).toBeInTheDocument();
+    expect(within(screen.getByTestId('column.plan')).getByTestId('card.AC-1')).toBeInTheDocument();
     // A reporter's items are their space's.
     await waitFor(() => expect(screen.getByTestId('page-where')).toHaveTextContent('acme · Acme Travel'));
     // The list is one click away, with its state filter.
@@ -494,17 +494,17 @@ describe('the board', () => {
 describe('priority and labels', () => {
   it('marks every card with its priority as Jira does, shows the labels, and narrows to a pressed label', async () => {
     const board = boardWith([
-      summaryJson({ key: 'SB-1', priority: 'urgent', labels: ['money', 'refunds'] }),
-      summaryJson({ key: 'SB-2', priority: 'normal' }),
+      summaryJson({ key: 'AC-1', priority: 'urgent', labels: ['money', 'refunds'] }),
+      summaryJson({ key: 'AC-2', priority: 'normal' }),
     ]);
     const { user } = await renderApp(board, '/');
-    const card = await screen.findByTestId('card.SB-1');
+    const card = await screen.findByTestId('card.AC-1');
     expect(within(card).getByRole('img', { name: 'Priority: urgent' })).toHaveAttribute('data-priority', 'urgent');
-    expect(within(card).getByTestId('card.labels.SB-1')).toHaveTextContent('moneyrefunds');
+    expect(within(card).getByTestId('card.labels.AC-1')).toHaveTextContent('moneyrefunds');
     // Normal is marked too, with Jira's equals sign.
-    expect(within(screen.getByTestId('card.SB-2')).getByRole('img', { name: 'Priority: normal' })).toBeInTheDocument();
+    expect(within(screen.getByTestId('card.AC-2')).getByRole('img', { name: 'Priority: normal' })).toBeInTheDocument();
     await user.click(within(card).getByText('money'));
-    await waitFor(() => expect(board.sent('GET /orgs/SB/items').at(-1)!.query.get('label')).toBe('money'));
+    await waitFor(() => expect(board.sent('GET /orgs/AC/items').at(-1)!.query.get('label')).toBe('money'));
     expect(screen.getByTestId('filter.label.money')).toHaveTextContent('money');
     // The card did not open.
     expect(screen.queryByTestId('item.marks')).not.toBeInTheDocument();
@@ -512,12 +512,12 @@ describe('priority and labels', () => {
 
   it('searches, filters by priority, kind and several labels, and sorts', async () => {
     const board = boardWith([
-      summaryJson({ key: 'SB-1', priority: 'urgent', labels: ['error', 'mod-payments'] }),
-      summaryJson({ key: 'SB-2', priority: 'low', labels: ['feature'] }),
+      summaryJson({ key: 'AC-1', priority: 'urgent', labels: ['error', 'mod-payments'] }),
+      summaryJson({ key: 'AC-2', priority: 'low', labels: ['feature'] }),
     ]);
     const { user } = await renderApp(board, '/');
-    await screen.findByTestId('card.SB-1');
-    const last = () => board.sent('GET /orgs/SB/items').at(-1)!.query;
+    await screen.findByTestId('card.AC-1');
+    const last = () => board.sent('GET /orgs/AC/items').at(-1)!.query;
 
     await user.type(screen.getByTestId('items.search'), 'refund tax{Enter}');
     await waitFor(() => expect(last().get('q')).toBe('refund tax'));
@@ -544,37 +544,37 @@ describe('priority and labels', () => {
   });
 
   it('gives a reporter the search, the kinds and the order, never staff\'s priority', async () => {
-    const board = boardWith([summaryJson({ key: 'SB-1', priority: null, labels: [] })]);
+    const board = boardWith([summaryJson({ key: 'AC-1', priority: null, labels: [] })]);
     const { user } = await renderApp(board, '/', 'reporter');
-    await screen.findByTestId('card.SB-1');
+    await screen.findByTestId('card.AC-1');
     expect(screen.queryByTestId('filter.priority.urgent')).toBeNull();
     expect(screen.queryByRole('img', { name: /Priority/ })).toBeNull();
     const sort = screen.getByTestId('items.sort');
     expect(within(sort).queryByRole('option', { name: 'Priority' })).toBeNull();
     expect(sort).toHaveValue('newest');
     await user.click(screen.getByTestId('filter.kind.feature'));
-    await waitFor(() => expect(board.sent('GET /orgs/SB/items').at(-1)!.query.get('kind')).toBe('feature'));
+    await waitFor(() => expect(board.sent('GET /orgs/AC/items').at(-1)!.query.get('kind')).toBe('feature'));
   });
 
   it('lets staff set the priority and edit the labels of an item', async () => {
-    const item = itemJson({ key: 'SB-1' });
+    const item = itemJson({ key: 'AC-1' });
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /items/SB-1', { ...item, priority: 'normal', labels: ['money'] })
-      .on('PUT /items/SB-1/priority', { ...item, priority: 'urgent', labels: ['money'] })
-      .on('POST /items/SB-1/labels', { ...item, priority: 'urgent', labels: ['gdpr'] });
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /items/AC-1', { ...item, priority: 'normal', labels: ['money'] })
+      .on('PUT /items/AC-1/priority', { ...item, priority: 'urgent', labels: ['money'] })
+      .on('POST /items/AC-1/labels', { ...item, priority: 'urgent', labels: ['gdpr'] });
+    const { user } = await renderApp(board, '/items/AC-1');
     expect(await screen.findByTestId('item.marks')).toHaveTextContent('Normal');
     await user.click(screen.getByTestId('item.priority'));
     await user.click(await screen.findByTestId('priorityTo.urgent'));
-    await waitFor(() => expect(board.sent('PUT /items/SB-1/priority')[0].body).toEqual({ priority: 'urgent' }));
+    await waitFor(() => expect(board.sent('PUT /items/AC-1/priority')[0].body).toEqual({ priority: 'urgent' }));
     await user.click(screen.getByTestId('item.labels'));
     const field = await screen.findByTestId('labels.field');
     await user.clear(field);
     await user.type(field, 'GDPR');
     await user.click(screen.getByTestId('labels.submit'));
     await waitFor(() =>
-      expect(board.sent('POST /items/SB-1/labels')[0].body).toEqual({ add: ['gdpr'], remove: ['money'] }),
+      expect(board.sent('POST /items/AC-1/labels')[0].body).toEqual({ add: ['gdpr'], remove: ['money'] }),
     );
     expect(await screen.findByTestId('item.marks')).toHaveTextContent('gdpr');
   });
@@ -583,7 +583,7 @@ describe('priority and labels', () => {
 describe('an item', () => {
   it('shows its header, contract and timeline', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-1',
+      'GET /items/AC-1',
       itemJson({
         contract: { directive: 'Keep the totals in the box', context: '', verification: 'At 360 px' },
         timeline: [
@@ -599,7 +599,7 @@ describe('an item', () => {
         ],
       }),
     );
-    await renderApp(board, '/items/SB-1');
+    await renderApp(board, '/items/AC-1');
     expect(await screen.findByText('Statement totals overflow')).toBeInTheDocument();
     expect(screen.getByTestId('item.state')).toHaveTextContent('Plan');
     expect(screen.getByTestId('item.space')).toHaveTextContent('Acme Travel');
@@ -620,7 +620,7 @@ describe('an item', () => {
     };
     const board = new FakeBoard()
       .on(
-        'GET /items/SB-1',
+        'GET /items/AC-1',
         itemJson({
           waiting: { kind: 'approval', station: 'plan' },
           stations: [plan],
@@ -628,17 +628,17 @@ describe('an item', () => {
           moves: [{ to: 'spec', requires: ['plan'], ready: true, reason: false }],
         }),
       )
-      .on('POST /items/SB-1/moves', itemJson({ state: 'spec', moves: [] }));
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('POST /items/AC-1/moves', itemJson({ state: 'spec', moves: [] }));
+    const { user } = await renderApp(board, '/items/AC-1');
     await user.click(await screen.findByTestId('review.plan.approve'));
-    await waitFor(() => expect(board.sent('POST /items/SB-1/moves')[0]?.body).toEqual({ to: 'spec' }));
+    await waitFor(() => expect(board.sent('POST /items/AC-1/moves')[0]?.body).toEqual({ to: 'spec' }));
     await waitFor(() => expect(screen.getByTestId('item.state')).toHaveTextContent('Spec'));
   });
 
   it('a plan that did not pass cannot be approved; it is sent back with feedback', async () => {
     const board = new FakeBoard()
       .on(
-        'GET /items/SB-1',
+        'GET /items/AC-1',
         itemJson({
           stations: [
             { station: 'plan', artifact_id: 'art-plan', verdict: 'fail', summary: 'Unclear.', at: '2026-10-17T09:00:00Z' },
@@ -647,8 +647,8 @@ describe('an item', () => {
           moves: [{ to: 'spec', requires: ['plan'], ready: false, reason: false }],
         }),
       )
-      .on('POST /items/SB-1/rerun', itemJson());
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('POST /items/AC-1/rerun', itemJson());
+    const { user } = await renderApp(board, '/items/AC-1');
     expect(await screen.findByTestId('review.plan.approve')).toBeDisabled();
     expect(screen.getByText('Only a plan that passed can be approved; send it back.')).toBeInTheDocument();
     await user.click(screen.getByTestId('review.plan.sendBack'));
@@ -657,59 +657,59 @@ describe('an item', () => {
     await user.type(screen.getByTestId('reason.field'), 'Name the files');
     await user.click(screen.getByTestId('reason.submit'));
     await waitFor(() =>
-      expect(board.sent('POST /items/SB-1/rerun')[0]?.body).toEqual({ station: 'plan', feedback: 'Name the files' }),
+      expect(board.sent('POST /items/AC-1/rerun')[0]?.body).toEqual({ station: 'plan', feedback: 'Name the files' }),
     );
   });
 
   it('closing as won’t do asks why; a refusal with details shows them', async () => {
     const board = new FakeBoard()
-      .on('GET /items/SB-1', itemJson())
+      .on('GET /items/AC-1', itemJson())
       .on(
-        'POST /items/SB-1/moves',
+        'POST /items/AC-1/moves',
         new Reply(422, { error: 'invalid', message: 'The move was refused.', details: ['A reason is required.'] }),
       );
-    const { user } = await renderApp(board, '/items/SB-1');
+    const { user } = await renderApp(board, '/items/AC-1');
     await user.click(await screen.findByTestId('item.more'));
     await user.click(screen.getByTestId('move.close'));
-    expect(screen.getByText('Close SB-1')).toBeInTheDocument();
-    await user.type(screen.getByTestId('reason.field'), 'Duplicate of SB-2');
+    expect(screen.getByText('Close AC-1')).toBeInTheDocument();
+    await user.type(screen.getByTestId('reason.field'), 'Duplicate of AC-2');
     await user.click(screen.getByTestId('reason.submit'));
     expect(await screen.findByText('Refused')).toBeInTheDocument();
     expect(screen.getByText('The move was refused.')).toBeInTheDocument();
-    expect(board.sent('POST /items/SB-1/moves')[0].body).toEqual({ to: 'close', reason: 'Duplicate of SB-2' });
+    expect(board.sent('POST /items/AC-1/moves')[0].body).toEqual({ to: 'close', reason: 'Duplicate of AC-2' });
   });
 
   it('staff act on a held station: run it again, send it back or skip it', async () => {
     const board = new FakeBoard()
-      .on('GET /items/SB-1', itemJson({ state: 'review', waiting: { kind: 'held', station: 'check', verdict: 'fail' }, moves: [] }))
-      .on('POST /items/SB-1/rerun', itemJson({ state: 'review', moves: [] }))
-      .on('POST /items/SB-1/skip', itemJson({ state: 'review', moves: [] }));
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('GET /items/AC-1', itemJson({ state: 'review', waiting: { kind: 'held', station: 'check', verdict: 'fail' }, moves: [] }))
+      .on('POST /items/AC-1/rerun', itemJson({ state: 'review', moves: [] }))
+      .on('POST /items/AC-1/skip', itemJson({ state: 'review', moves: [] }));
+    const { user } = await renderApp(board, '/items/AC-1');
     expect(await screen.findByTestId('step.check')).toHaveTextContent('Check · fail');
     await user.click(screen.getByTestId('held.skip'));
     await user.type(screen.getByTestId('reason.field'), 'Flaky test');
     await user.click(screen.getByTestId('reason.submit'));
     await waitFor(() =>
-      expect(board.sent('POST /items/SB-1/skip')[0]?.body).toEqual({ station: 'check', reason: 'Flaky test' }),
+      expect(board.sent('POST /items/AC-1/skip')[0]?.body).toEqual({ station: 'check', reason: 'Flaky test' }),
     );
   });
 
   it('staff copy the command that takes the held station into their own Claude Code session', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-1',
+      'GET /items/AC-1',
       itemJson({ state: 'review', waiting: { kind: 'held', station: 'check', verdict: 'fail' }, moves: [] }),
     );
-    const { user } = await renderApp(board, '/items/SB-1');
+    const { user } = await renderApp(board, '/items/AC-1');
     await user.click(await screen.findByTestId('item.sessionCommand'));
-    expect(await navigator.clipboard.readText()).toBe('/thrum:station SB-1 check');
+    expect(await navigator.clipboard.readText()).toBe('/thrum:station AC-1 check');
   });
 
   it('a reporter sees no staff actions', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-1',
+      'GET /items/AC-1',
       itemJson({ state: 'review', waiting: { kind: 'held', station: 'check', verdict: 'fail' }, moves: [] }),
     );
-    await renderApp(board, '/items/SB-1', 'reporter');
+    await renderApp(board, '/items/AC-1', 'reporter');
     await screen.findByTestId('step.check');
     expect(screen.queryByTestId('held.runAgain')).toBeNull();
     expect(screen.queryByTestId('item.sessionCommand')).toBeNull();
@@ -730,41 +730,41 @@ describe('an item', () => {
       },
     ];
     const board = new FakeBoard()
-      .on('GET /items/SB-1', itemJson({ thinking }))
-      .on('PUT /items/SB-1/thinking', itemJson());
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('GET /items/AC-1', itemJson({ thinking }))
+      .on('PUT /items/AC-1/thinking', itemJson());
+    const { user } = await renderApp(board, '/items/AC-1');
     expect(await screen.findByTestId('thinking.value.plan')).toHaveTextContent('opus · high');
     expect(screen.getByTestId('thinking.by.plan')).toHaveTextContent("set by staff · asked sonnet · the step's");
     await user.click(screen.getByTestId('thinking.clear.plan'));
     await waitFor(() =>
-      expect(board.sent('PUT /items/SB-1/thinking')[0]?.body).toEqual({ station: 'plan', model: null, effort: null }),
+      expect(board.sent('PUT /items/AC-1/thinking')[0]?.body).toEqual({ station: 'plan', model: null, effort: null }),
     );
   });
 
   it('a part shows its stack and its family as rows and a graph', async () => {
     const family = [
-      partRowJson('SB-2.1', 1, 'api', 'test', 'core', { stack: { index: 1, size: 2 } }),
-      partRowJson('SB-2.2', 2, 'api', 'build', 'ui', {
+      partRowJson('AC-2.1', 1, 'api', 'test', 'core', { stack: { index: 1, size: 2 } }),
+      partRowJson('AC-2.2', 2, 'api', 'build', 'ui', {
         stack: { index: 2, size: 2 },
-        waits: [{ key: 'SB-2.1', until: 'stack', reached: true }],
+        waits: [{ key: 'AC-2.1', until: 'stack', reached: true }],
       }),
     ];
     const part = itemJson({
-      key: 'SB-2.2',
+      key: 'AC-2.2',
       state: 'build',
       moves: [],
-      part_of: { key: 'SB-2', title: 'Profit report', number: 2, repository: 'api', tasks: '', stack: { index: 2, size: 2 }, behind: true, base: 'thrum/sb-2.1' },
+      part_of: { key: 'AC-2', title: 'Profit report', number: 2, repository: 'api', tasks: '', stack: { index: 2, size: 2 }, behind: true, base: 'thrum/ac-2.1' },
     });
     const board = new FakeBoard()
-      .on('GET /items/SB-2.2', part)
-      .on('GET /items/SB-2', itemJson({ key: 'SB-2', state: 'build', parts: family, moves: [] }));
-    await renderApp(board, '/items/SB-2.2');
-    expect(await screen.findByTestId('item.partOf')).toHaveTextContent('Part 2 of SB-2: Profit report');
+      .on('GET /items/AC-2.2', part)
+      .on('GET /items/AC-2', itemJson({ key: 'AC-2', state: 'build', parts: family, moves: [] }));
+    await renderApp(board, '/items/AC-2.2');
+    expect(await screen.findByTestId('item.partOf')).toHaveTextContent('Part 2 of AC-2: Profit report');
     expect(screen.getByTestId('item.stack')).toHaveTextContent('api 2/2');
-    expect(screen.getByTestId('item.base')).toHaveTextContent('builds on thrum/sb-2.1');
+    expect(screen.getByTestId('item.base')).toHaveTextContent('builds on thrum/ac-2.1');
     expect(screen.getByTestId('item.behind')).toBeInTheDocument();
-    expect(await screen.findByTestId('graph.node.SB-2.1')).toBeInTheDocument();
-    const edge = screen.getByTestId('edge.SB-2.1>SB-2.2');
+    expect(await screen.findByTestId('graph.node.AC-2.1')).toBeInTheDocument();
+    const edge = screen.getByTestId('edge.AC-2.1>AC-2.2');
     expect(edge.getAttribute('data-stack')).toBe('true');
     expect(edge.getAttribute('data-met')).toBe('true');
   });
@@ -780,8 +780,8 @@ describe('an item', () => {
 
 describe('the item page', () => {
   it('shows the life cycle with the current column marked', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', itemJson({ state: 'build', moves: [] }));
-    await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', itemJson({ state: 'build', moves: [] }));
+    await renderApp(board, '/items/AC-1');
     const steps = within(await screen.findByTestId('item.lifeCycle')).getAllByRole('listitem');
     expect(steps.map((s) => s.textContent)).toEqual(['Plan', 'Spec', 'Build', 'Review', 'Test', 'Ship', 'Close']);
     expect(steps[2]).toHaveAttribute('aria-current', 'step');
@@ -790,8 +790,8 @@ describe('the item page', () => {
   });
 
   it('opens on the overview, and a tab is kept in the address', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', itemJson({ state: 'spec' }));
-    const { user } = await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', itemJson({ state: 'spec' }));
+    const { user } = await renderApp(board, '/items/AC-1');
     const overview = await screen.findByRole('tab', { name: 'Overview' });
     expect(overview).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('item.description')).toBeVisible();
@@ -802,16 +802,16 @@ describe('the item page', () => {
   });
 
   it('has three tabs, and an address naming a former one opens where its content went', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', { ...itemJson(), decisions: [decisionJson({ id: 'd-1', status: 'superseded' })] });
-    await renderApp(board, '/items/SB-1?tab=timeline');
+    const board = new FakeBoard().on('GET /items/AC-1', { ...itemJson(), decisions: [decisionJson({ id: 'd-1', status: 'superseded' })] });
+    await renderApp(board, '/items/AC-1?tab=timeline');
     const tabs = within(await screen.findByRole('tablist')).getAllByRole('tab');
     expect(tabs.map((t) => t.textContent?.replace(/\d+$/, ''))).toEqual(['Overview', 'Conversation', 'Activity']);
     expect(screen.getByTestId('item.tab.activity')).toHaveAttribute('aria-selected', 'true');
   });
 
   it('moves between tabs with the arrow keys', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', itemJson());
-    const { user } = await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', itemJson());
+    const { user } = await renderApp(board, '/items/AC-1');
     (await screen.findByTestId('item.tab.overview')).focus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByTestId('item.tab.conversation')).toHaveFocus();
@@ -821,8 +821,8 @@ describe('the item page', () => {
   });
 
   it('opens on the overview with the open decisions first while one waits, and counts them', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', { ...itemJson(), decisions: [decisionJson({ id: 'd-1' }), decisionJson({ id: 'd-2', status: 'superseded' })] });
-    await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', { ...itemJson(), decisions: [decisionJson({ id: 'd-1' }), decisionJson({ id: 'd-2', status: 'superseded' })] });
+    await renderApp(board, '/items/AC-1');
     const tab = await screen.findByTestId('item.tab.overview');
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(tab).toHaveTextContent('Overview1');
@@ -833,8 +833,8 @@ describe('the item page', () => {
   });
 
   it('Next step leads to the decisions from another tab', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', { ...itemJson(), decisions: [decisionJson({ id: 'd-1' })] });
-    const { user } = await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', { ...itemJson(), decisions: [decisionJson({ id: 'd-1' })] });
+    const { user } = await renderApp(board, '/items/AC-1');
     await user.click(await screen.findByTestId('item.tab.activity'));
     await user.click(await screen.findByTestId('item.nextStep.decisions'));
     expect(screen.getByTestId('item.tab.overview')).toHaveAttribute('aria-selected', 'true');
@@ -842,8 +842,8 @@ describe('the item page', () => {
   });
 
   it('offers no Next step when there is nothing to do', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', itemJson({ moves: [] }));
-    await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', itemJson({ moves: [] }));
+    await renderApp(board, '/items/AC-1');
     await screen.findByTestId('item.state');
     expect(screen.queryByTestId('item.nextStep')).toBeNull();
   });
@@ -851,19 +851,19 @@ describe('the item page', () => {
   it('keeps closing as won’t do out of Next step, and closing in Ship in it', async () => {
     const close = { to: 'close', requires: [], ready: true, reason: true };
     const board = new FakeBoard()
-      .on('GET /items/SB-1', itemJson({ state: 'build', moves: [close] }))
-      .on('GET /items/SB-2', itemJson({ key: 'SB-2', state: 'ship', moves: [close] }));
-    const { unmount } = await renderApp(board, '/items/SB-1');
+      .on('GET /items/AC-1', itemJson({ state: 'build', moves: [close] }))
+      .on('GET /items/AC-2', itemJson({ key: 'AC-2', state: 'ship', moves: [close] }));
+    const { unmount } = await renderApp(board, '/items/AC-1');
     await screen.findByTestId('item.state');
     expect(screen.queryByTestId('item.nextStep')).toBeNull();
     unmount();
-    await renderApp(board, '/items/SB-2');
+    await renderApp(board, '/items/AC-2');
     expect(within(await screen.findByTestId('item.nextStep')).getByTestId('move.close')).toHaveTextContent('Close as done…');
   });
 
   it('edits a property from its row in the details', async () => {
-    const board = new FakeBoard().on('GET /items/SB-1', itemJson());
-    await renderApp(board, '/items/SB-1');
+    const board = new FakeBoard().on('GET /items/AC-1', itemJson());
+    await renderApp(board, '/items/AC-1');
     const details = await screen.findByTestId('item.meta');
     for (const id of ['item.moveProject', 'item.moveSpace', 'item.priority', 'item.labels']) {
       expect(within(details).getByTestId(id)).toBeInTheDocument();
@@ -879,8 +879,8 @@ describe('the item page', () => {
       removeEventListener: () => {},
     })) as unknown as typeof window.matchMedia;
     try {
-      const board = new FakeBoard().on('GET /items/SB-1', itemJson());
-      const { user } = await renderApp(board, '/items/SB-1');
+      const board = new FakeBoard().on('GET /items/AC-1', itemJson());
+      const { user } = await renderApp(board, '/items/AC-1');
       await user.click(await screen.findByTestId('item.tab.details'));
       expect(screen.getByTestId('item.meta')).toBeVisible();
       expect(screen.queryByRole('complementary')).toBeNull();
@@ -892,7 +892,7 @@ describe('the item page', () => {
 
 describe('the settings', () => {
   it('groups the pages, and says what the open one is for', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/members', []);
+    const board = new FakeBoard().on('GET /orgs/AC/members', []);
     const { user } = await renderApp(board, '/settings/members');
     const nav = await screen.findByRole('navigation', { name: 'Settings' });
     for (const group of ['Organization', 'Automation', 'Assistants', 'Connections']) {
@@ -907,7 +907,7 @@ describe('the settings', () => {
   });
 
   it('keeps what a page explains folded until asked', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/stations', []);
+    const board = new FakeBoard().on('GET /orgs/AC/stations', []);
     const { user } = await renderApp(board, '/settings/stations');
     const fold = await screen.findByRole('button', { name: 'How lessons work' });
     expect(fold).toHaveAttribute('aria-expanded', 'false');
@@ -919,10 +919,10 @@ describe('the settings', () => {
 describe('filing', () => {
   it('files an item in the chosen project, for a space', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson(), projectJson('gym', 'Gym')])
-      .on('GET /orgs/SB/spaces', [spaceJson()])
-      .on('POST /orgs/SB/items', itemJson({ key: 'SB-9' }))
-      .on('GET /items/SB-9', itemJson({ key: 'SB-9' }));
+      .on('GET /orgs/AC/projects', [projectJson(), projectJson('gym', 'Gym')])
+      .on('GET /orgs/AC/spaces', [spaceJson()])
+      .on('POST /orgs/AC/items', itemJson({ key: 'AC-9' }))
+      .on('GET /items/AC-9', itemJson({ key: 'AC-9' }));
     const { user } = await renderApp(board, '/items/new');
     await user.click(await screen.findByTestId('newitem.submit'));
     expect(screen.getByText('A title is required.')).toBeInTheDocument();
@@ -932,7 +932,7 @@ describe('filing', () => {
     await user.selectOptions(screen.getByTestId('newitem.space'), 'space-1');
     await user.click(screen.getByTestId('newitem.submit'));
     await waitFor(() =>
-      expect(board.sent('POST /orgs/SB/items')[0]?.body).toEqual({
+      expect(board.sent('POST /orgs/AC/items')[0]?.body).toEqual({
         title: 'Totals overflow',
         body: '',
         kind: 'bug',
@@ -947,8 +947,8 @@ describe('staff screens', () => {
   it('enrols a runner and shows its token once', async () => {
     let runners = [runnerJson()];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/runners', () => runners)
-      .on('POST /orgs/SB/runners', () => {
+      .on('GET /orgs/AC/runners', () => runners)
+      .on('POST /orgs/AC/runners', () => {
         runners = [...runners, runnerJson('run-2', 'ci')];
         return { runner: runnerJson('run-2', 'ci'), token: 'secret-token' };
       });
@@ -959,13 +959,13 @@ describe('staff screens', () => {
     await user.type(screen.getByTestId('runner.labels'), 'build, push');
     await user.click(screen.getByTestId('runner.create'));
     expect(await screen.findByTestId('secret.Token')).toHaveTextContent('secret-token');
-    expect(board.sent('POST /orgs/SB/runners')[0].body).toEqual({ name: 'ci', kind: 'device', labels: ['build', 'push'] });
+    expect(board.sent('POST /orgs/AC/runners')[0].body).toEqual({ name: 'ci', kind: 'device', labels: ['build', 'push'] });
   });
 
   it('adds a project, refusing a slug the board would', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('POST /orgs/SB/projects', projectJson('gym', 'Gym'));
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('POST /orgs/AC/projects', projectJson('gym', 'Gym'));
     const { user } = await renderApp(board, '/settings/projects');
     await user.click(await screen.findByText('Add project'));
     await user.type(screen.getByTestId('form.slug'), 'Gym App');
@@ -975,7 +975,7 @@ describe('staff screens', () => {
     await user.clear(screen.getByTestId('form.slug'));
     await user.type(screen.getByTestId('form.slug'), 'gym');
     await user.click(screen.getByTestId('form.submit'));
-    await waitFor(() => expect(board.sent('POST /orgs/SB/projects')[0]?.body).toEqual({ slug: 'gym', name: 'Gym' }));
+    await waitFor(() => expect(board.sent('POST /orgs/AC/projects')[0]?.body).toEqual({ slug: 'gym', name: 'Gym' }));
     // The only project cannot be removed.
     expect(screen.getByTestId('project.remove.main')).toBeDisabled();
   });
@@ -983,9 +983,9 @@ describe('staff screens', () => {
   it('sets how long the triage waits, and returns to the board default', async () => {
     let idle: number | null = null;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/spaces', [])
-      .on('GET /orgs/SB', () => ({ ...orgDetailJson(), triage_idle_seconds: idle }))
-      .on('PATCH /orgs/SB', (req: Recorded) => {
+      .on('GET /orgs/AC/spaces', [])
+      .on('GET /orgs/AC', () => ({ ...orgDetailJson(), triage_idle_seconds: idle }))
+      .on('PATCH /orgs/AC', (req: Recorded) => {
         idle = (req.body as { triage_idle_seconds: number | null }).triage_idle_seconds;
         return orgDetailJson();
       });
@@ -998,31 +998,31 @@ describe('staff screens', () => {
     await user.clear(screen.getByTestId('form.seconds'));
     await user.type(screen.getByTestId('form.seconds'), '900');
     await user.click(screen.getByTestId('form.submit'));
-    await waitFor(() => expect(board.sent('PATCH /orgs/SB')[0]?.body).toEqual({ triage_idle_seconds: 900 }));
+    await waitFor(() => expect(board.sent('PATCH /orgs/AC')[0]?.body).toEqual({ triage_idle_seconds: 900 }));
     await waitFor(() => expect(screen.getByTestId('org.triageIdle')).toHaveTextContent('Triage waits 15 min 0 s'));
     expect(screen.getByTestId('org.triageIdle')).not.toHaveTextContent('board default');
     await user.click(screen.getByTestId('org.triageIdle.edit'));
     await user.clear(screen.getByTestId('form.seconds'));
     await user.click(screen.getByTestId('form.submit'));
-    await waitFor(() => expect(board.sent('PATCH /orgs/SB')[1]?.body).toEqual({ triage_idle_seconds: null }));
+    await waitFor(() => expect(board.sent('PATCH /orgs/AC')[1]?.body).toEqual({ triage_idle_seconds: null }));
   });
 
   it('shows the workflow and resets it to the standard one', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB', orgDetailJson())
+      .on('GET /orgs/AC', orgDetailJson())
       .on('GET /workflows/standard', orgDetailJson()['workflow'])
-      .on('PUT /orgs/SB/workflow', orgDetailJson());
+      .on('PUT /orgs/AC/workflow', orgDetailJson());
     const { user } = await renderApp(board, '/settings/workflow');
     expect(await screen.findByTestId('workflow.spent')).toHaveTextContent('$1.25');
     expect(screen.getByTestId('workflow.cap')).toHaveTextContent('$50.00');
     expect(screen.getByTestId('column.stations.plan')).toHaveTextContent('Triage');
     await user.click(screen.getByTestId('workflow.reset'));
     await user.click(screen.getByText('Use it'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/workflow')).toHaveLength(1));
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/workflow')).toHaveLength(1));
   });
 
   it('shows insights, and says GitHub is not connected for commits', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/projects', [projectJson()]).on('GET /orgs/SB/insights', insightsJson());
+    const board = new FakeBoard().on('GET /orgs/AC/projects', [projectJson()]).on('GET /orgs/AC/insights', insightsJson());
     await renderApp(board, '/insights');
     expect(await screen.findByTestId('tile.features')).toHaveTextContent('4');
     expect(screen.getByTestId('tile.commits')).toHaveTextContent('not connected to GitHub');
@@ -1035,7 +1035,7 @@ describe('staff screens', () => {
     const board = boardWith([]);
     await renderApp(board, '/runners', 'reporter');
     expect(await screen.findByText('My issues')).toBeInTheDocument();
-    expect(board.sent('GET /orgs/SB/runners')).toHaveLength(0);
+    expect(board.sent('GET /orgs/AC/runners')).toHaveLength(0);
   });
 });
 
@@ -1050,12 +1050,12 @@ describe('follow-ups', () => {
 
   it('shows "Report a problem with this" only where the board allows it', async () => {
     const board = new FakeBoard()
-      .on('GET /items/SB-1', released())
-      .on('GET /items/SB-2', { ...itemJson({ key: 'SB-2', state: 'test', moves: [] }), can_follow_up: false });
-    await renderApp(board, '/items/SB-1', 'reporter');
+      .on('GET /items/AC-1', released())
+      .on('GET /items/AC-2', { ...itemJson({ key: 'AC-2', state: 'test', moves: [] }), can_follow_up: false });
+    await renderApp(board, '/items/AC-1', 'reporter');
     expect(await screen.findByTestId('item.reportProblem')).toHaveTextContent('Report a problem with this');
     cleanup();
-    await renderApp(board, '/items/SB-2', 'reporter');
+    await renderApp(board, '/items/AC-2', 'reporter');
     await screen.findByTestId('item.state');
     expect(screen.queryByTestId('item.reportProblem')).toBeNull();
     expect(screen.queryByTestId('item.followUps')).toBeNull();
@@ -1063,10 +1063,10 @@ describe('follow-ups', () => {
 
   it('files a follow-up from the item, prefilled, and opens it linked', async () => {
     const followUp = {
-      ...itemJson({ key: 'SB-9' }),
+      ...itemJson({ key: 'AC-9' }),
       title: 'Problem after release: Statement totals overflow',
       follows_up: {
-        key: 'SB-1',
+        key: 'AC-1',
         title: 'Statement totals overflow',
         state: 'close',
         outcome: 'done',
@@ -1074,10 +1074,10 @@ describe('follow-ups', () => {
       },
     };
     const board = new FakeBoard()
-      .on('GET /items/SB-1', released())
-      .on('POST /items/SB-1/follow-ups', followUp)
-      .on('GET /items/SB-9', followUp);
-    const { user } = await renderApp(board, '/items/SB-1', 'reporter');
+      .on('GET /items/AC-1', released())
+      .on('POST /items/AC-1/follow-ups', followUp)
+      .on('GET /items/AC-9', followUp);
+    const { user } = await renderApp(board, '/items/AC-1', 'reporter');
     await user.click(await screen.findByTestId('item.reportProblem'));
     const title = await screen.findByTestId('followup.title');
     expect(title).toHaveValue('Problem after release: Statement totals overflow');
@@ -1085,13 +1085,13 @@ describe('follow-ups', () => {
     await user.type(screen.getByTestId('followup.body'), 'The closing total is cut off.');
     await user.click(screen.getByTestId('followup.submit'));
     await waitFor(() =>
-      expect(board.sent('POST /items/SB-1/follow-ups')[0]?.body).toEqual({
+      expect(board.sent('POST /items/AC-1/follow-ups')[0]?.body).toEqual({
         title: 'Problem after release: Statement totals overflow',
         body: 'The closing total is cut off.',
       }),
     );
     expect(await screen.findByTestId('item.followsUp')).toHaveTextContent(
-      'Follow-up of SB-1 Statement totals overflow',
+      'Follow-up of AC-1 Statement totals overflow',
     );
     expect(screen.getByTestId('item.followsUp')).toHaveTextContent('released in v1.5.0');
     expect(screen.queryByTestId('item.reportProblem')).toBeNull();
@@ -1099,21 +1099,21 @@ describe('follow-ups', () => {
 
   it('lists the follow-ups on the item they follow up', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-1',
+      'GET /items/AC-1',
       released({
         follow_ups: [
-          { key: 'SB-9', title: 'Problem after release: totals', state: 'plan', outcome: null, released_version: null },
+          { key: 'AC-9', title: 'Problem after release: totals', state: 'plan', outcome: null, released_version: null },
         ],
       }),
     );
-    await renderApp(board, '/items/SB-1', 'reporter');
-    expect(await screen.findByTestId('item.followUp.SB-9')).toHaveTextContent('SB-9 Problem after release: totals · Plan');
+    await renderApp(board, '/items/AC-1', 'reporter');
+    expect(await screen.findByTestId('item.followUp.AC-9')).toHaveTextContent('AC-9 Problem after release: totals · Plan');
   });
 });
 
 describe('duplicates', () => {
   const closed = (extra: Record<string, unknown> = {}) => ({
-    ...itemJson({ key: 'SB-9', state: 'close', moves: [] }),
+    ...itemJson({ key: 'AC-9', state: 'close', moves: [] }),
     outcome: 'wont_do',
     ...extra,
   });
@@ -1121,27 +1121,27 @@ describe('duplicates', () => {
   it('badges a duplicate and links to an original the caller sees', async () => {
     const board = new FakeBoard()
       .on(
-        'GET /items/SB-9',
+        'GET /items/AC-9',
         closed({
-          duplicate_of: { key: 'SB-4', title: 'Statement totals overflow', state: 'build', outcome: null, released_version: null },
+          duplicate_of: { key: 'AC-4', title: 'Statement totals overflow', state: 'build', outcome: null, released_version: null },
         }),
       )
-      .on('GET /items/SB-4', itemJson({ key: 'SB-4', state: 'build' }));
-    const { user } = await renderApp(board, '/items/SB-9', 'reporter');
+      .on('GET /items/AC-4', itemJson({ key: 'AC-4', state: 'build' }));
+    const { user } = await renderApp(board, '/items/AC-9', 'reporter');
     expect(await screen.findByTestId('item.duplicateBadge')).toHaveTextContent('Duplicate');
     const link = screen.getByTestId('item.duplicateOf');
-    expect(link).toHaveTextContent('Duplicate of SB-4: Statement totals overflow');
+    expect(link).toHaveTextContent('Duplicate of AC-4: Statement totals overflow');
     expect(link).toHaveTextContent('In Build');
     await user.click(link);
-    await waitFor(() => expect(board.sent('GET /items/SB-4')).not.toHaveLength(0));
+    await waitFor(() => expect(board.sent('GET /items/AC-4')).not.toHaveLength(0));
   });
 
   it('names an original the caller cannot see without its key', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-9',
+      'GET /items/AC-9',
       closed({ duplicate_of: { key: null, title: null, state: 'close', outcome: 'done', released_version: 'v1.5.0' } }),
     );
-    await renderApp(board, '/items/SB-9', 'reporter');
+    await renderApp(board, '/items/AC-9', 'reporter');
     const original = await screen.findByTestId('item.duplicateOf');
     expect(original).toHaveTextContent('Duplicate of an item our team tracks');
     expect(original).toHaveTextContent('Released in v1.5.0');
@@ -1151,44 +1151,44 @@ describe('duplicates', () => {
   });
 
   it('lists who also reported it', async () => {
-    const board = new FakeBoard().on('GET /items/SB-4', {
-      ...itemJson({ key: 'SB-4', state: 'build' }),
+    const board = new FakeBoard().on('GET /items/AC-4', {
+      ...itemJson({ key: 'AC-4', state: 'build' }),
       duplicates: [
-        { key: 'SB-9', title: 'Totals cut off', reporter: 'Ana', space: 'Acme', at: '2026-10-28T10:00:00Z' },
-        { key: 'SB-12', title: 'Closing total missing', reporter: null, space: null, at: '2026-10-28T11:00:00Z' },
+        { key: 'AC-9', title: 'Totals cut off', reporter: 'Ana', space: 'Acme', at: '2026-10-28T10:00:00Z' },
+        { key: 'AC-12', title: 'Closing total missing', reporter: null, space: null, at: '2026-10-28T11:00:00Z' },
       ],
     });
-    await renderApp(board, '/items/SB-4');
+    await renderApp(board, '/items/AC-4');
     expect(await screen.findByTestId('item.alsoReported')).toHaveTextContent('Also reported by 2');
-    expect(screen.getByTestId('item.alsoReported.SB-9')).toHaveTextContent('SB-9 Totals cut off · Ana · Acme');
-    expect(screen.getByTestId('item.alsoReported.SB-12')).toHaveTextContent('SB-12 Closing total missing · Unknown reporter · Internal');
+    expect(screen.getByTestId('item.alsoReported.AC-9')).toHaveTextContent('AC-9 Totals cut off · Ana · Acme');
+    expect(screen.getByTestId('item.alsoReported.AC-12')).toHaveTextContent('AC-12 Closing total missing · Unknown reporter · Internal');
     expect(screen.queryByTestId('item.duplicateBadge')).toBeNull();
   });
 
   it('lets staff mark an open item a duplicate, and only an open one', async () => {
-    const item = itemJson({ key: 'SB-9' });
+    const item = itemJson({ key: 'AC-9' });
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /items/SB-9', item)
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /items/AC-9', item)
       .on(
-        'PUT /items/SB-9/duplicate-of',
-        closed({ duplicate_of: { key: 'SB-4', title: 'Statement totals overflow', state: 'build', outcome: null, released_version: null } }),
+        'PUT /items/AC-9/duplicate-of',
+        closed({ duplicate_of: { key: 'AC-4', title: 'Statement totals overflow', state: 'build', outcome: null, released_version: null } }),
       );
-    const { user } = await renderApp(board, '/items/SB-9');
+    const { user } = await renderApp(board, '/items/AC-9');
     await user.click(await screen.findByTestId('item.more'));
     await user.click(screen.getByTestId('item.markDuplicate'));
-    await user.type(await screen.findByTestId('form.of'), 'sb-4');
+    await user.type(await screen.findByTestId('form.of'), 'ac-4');
     await user.click(screen.getByTestId('form.submit'));
-    await waitFor(() => expect(board.sent('PUT /items/SB-9/duplicate-of')[0]?.body).toEqual({ of: 'SB-4' }));
-    expect(await screen.findByTestId('item.duplicateOf')).toHaveTextContent('Duplicate of SB-4: Statement totals overflow');
+    await waitFor(() => expect(board.sent('PUT /items/AC-9/duplicate-of')[0]?.body).toEqual({ of: 'AC-4' }));
+    expect(await screen.findByTestId('item.duplicateOf')).toHaveTextContent('Duplicate of AC-4: Statement totals overflow');
     await user.click(screen.getByTestId('item.more'));
     expect(screen.getByTestId('item.editContract')).toBeInTheDocument();
     expect(screen.queryByTestId('item.markDuplicate')).toBeNull();
   });
 
   it('does not offer a reporter to mark a duplicate', async () => {
-    const board = new FakeBoard().on('GET /items/SB-9', itemJson({ key: 'SB-9' }));
-    const { user } = await renderApp(board, '/items/SB-9', 'reporter');
+    const board = new FakeBoard().on('GET /items/AC-9', itemJson({ key: 'AC-9' }));
+    const { user } = await renderApp(board, '/items/AC-9', 'reporter');
     await user.click(await screen.findByTestId('item.more'));
     expect(screen.getByTestId('move.close')).toBeInTheDocument();
     expect(screen.queryByTestId('item.markDuplicate')).toBeNull();

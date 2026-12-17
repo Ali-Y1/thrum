@@ -1584,13 +1584,13 @@ pub fn answer_label(text: &str) -> AppResult<String> {
 mod tests {
     use super::*;
 
-    fn sb() -> SortFile {
+    fn ac() -> SortFile {
         serde_json::from_str(include_str!("../../../../docs/examples/sort-example.json")).unwrap()
     }
 
     #[test]
-    fn the_sb_example_is_valid() {
-        let f = sb();
+    fn the_ac_example_is_valid() {
+        let f = ac();
         assert_eq!(f.validate(), Ok(()));
         assert_eq!(f.model, DEFAULT_MODEL);
         assert_eq!(f.labels.len(), 2);

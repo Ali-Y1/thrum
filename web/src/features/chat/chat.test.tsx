@@ -27,7 +27,7 @@ const today = { spent_usd_micros: 120_000, cap_usd_micros: 1_000_000, resets_at:
 
 const chatJson = (id = 'c-1', title: string | null = 'Refund questions', over: Record<string, unknown> = {}) => ({
   id,
-  org: 'SB',
+  org: 'AC',
   title,
   created_at: '2026-10-29T09:00:00Z',
   updated_at: '2026-10-29T09:30:00Z',
@@ -78,7 +78,7 @@ const pageJson = (messages: unknown[], state = 'idle', detail: string | null = n
   updated_at: '2026-10-29T09:30:00Z',
 });
 
-const itemsBoard = () => new FakeBoard().on('GET /orgs/SB/projects', [projectJson()]).on('GET /orgs/SB/items', []);
+const itemsBoard = () => new FakeBoard().on('GET /orgs/AC/projects', [projectJson()]).on('GET /orgs/AC/items', []);
 
 describe('proposal wording', () => {
   const said = (action: Record<string, unknown>) =>
@@ -88,39 +88,39 @@ describe('proposal wording', () => {
     expect(said({ kind: 'file_item', project: 'main', item_kind: 'bug', title: 'Refund total wrong', body: 'x' })).toBe(
       'File a bug in project Main: Refund total wrong',
     );
-    expect(said({ kind: 'say', item: 'SB-4', body: 'Any news?' })).toBe("Write in SB-4's conversation");
-    expect(said({ kind: 'move', item: 'SB-12', to: 'test' })).toBe('Move SB-12 to Test');
-    expect(said({ kind: 'priority', item: 'SB-12', priority: 'urgent' })).toBe("Set SB-12's priority to Urgent");
-    expect(said({ kind: 'labels', item: 'SB-12', add: ['money', 'refunds'], remove: ['triage'] })).toBe(
-      "Change SB-12's labels: add money, refunds; remove triage",
+    expect(said({ kind: 'say', item: 'AC-4', body: 'Any news?' })).toBe("Write in AC-4's conversation");
+    expect(said({ kind: 'move', item: 'AC-12', to: 'test' })).toBe('Move AC-12 to Test');
+    expect(said({ kind: 'priority', item: 'AC-12', priority: 'urgent' })).toBe("Set AC-12's priority to Urgent");
+    expect(said({ kind: 'labels', item: 'AC-12', add: ['money', 'refunds'], remove: ['triage'] })).toBe(
+      "Change AC-12's labels: add money, refunds; remove triage",
     );
-    expect(said({ kind: 'labels', item: 'SB-12', add: [], remove: ['triage'] })).toBe("Change SB-12's labels: remove triage");
-    expect(said({ kind: 'follow_up', item: 'SB-3', title: 'Still off by a cent', body: 'x' })).toBe(
-      'File a follow-up of SB-3: Still off by a cent',
+    expect(said({ kind: 'labels', item: 'AC-12', add: [], remove: ['triage'] })).toBe("Change AC-12's labels: remove triage");
+    expect(said({ kind: 'follow_up', item: 'AC-3', title: 'Still off by a cent', body: 'x' })).toBe(
+      'File a follow-up of AC-3: Still off by a cent',
     );
-    expect(said({ kind: 'archive', item: 'SB-3' })).toBe('An action this app does not know (archive)');
+    expect(said({ kind: 'archive', item: 'AC-3' })).toBe('An action this app does not know (archive)');
   });
 });
 
 describe('the chat menu entry', () => {
   it('is hidden when the org has no chat (404)', async () => {
     const board = itemsBoard().on(
-      'GET /orgs/SB/chats',
+      'GET /orgs/AC/chats',
       new Reply(404, { error: 'not_found', message: 'no chat', details: [] }),
     );
     await renderApp(board, '/');
     expect(await screen.findByTestId('nav.items')).toBeInTheDocument();
-    await waitFor(() => expect(board.sent('GET /orgs/SB/chats')).toHaveLength(1));
+    await waitFor(() => expect(board.sent('GET /orgs/AC/chats')).toHaveLength(1));
     expect(screen.queryByTestId('nav.chat')).toBeNull();
   });
 
   it('shows for staff, and gives a reporter a rail with items and chat', async () => {
-    const board = itemsBoard().on('GET /orgs/SB/chats', listJson([]));
+    const board = itemsBoard().on('GET /orgs/AC/chats', listJson([]));
     await renderApp(board, '/');
     expect(await screen.findByTestId('nav.chat')).toHaveAttribute('href', '#/chat');
     cleanup();
 
-    const reporter = itemsBoard().on('GET /orgs/SB/chats', listJson([]));
+    const reporter = itemsBoard().on('GET /orgs/AC/chats', listJson([]));
     await renderApp(reporter, '/', 'reporter');
     expect(await screen.findByTestId('nav.chat')).toBeInTheDocument();
     expect(screen.getByTestId('nav.items')).toBeInTheDocument();
@@ -135,35 +135,35 @@ describe('proposal cards', () => {
   };
 
   it('shows a move, a priority and labels as before → after', () => {
-    expect(change({ kind: 'move', item: 'SB-12', to: 'test' }, { state: 'build' })).toBe('Build → Test');
-    expect(change({ kind: 'move', item: 'SB-12', to: 'test' })).toBe('→ Test');
-    expect(change({ kind: 'priority', item: 'SB-12', priority: 'high' }, { priority: 'normal' })).toBe('Normal → High');
-    expect(change({ kind: 'labels', item: 'SB-12', add: ['money', 'refunds'], remove: ['triage'] }, { labels: ['triage'] })).toBe(
+    expect(change({ kind: 'move', item: 'AC-12', to: 'test' }, { state: 'build' })).toBe('Build → Test');
+    expect(change({ kind: 'move', item: 'AC-12', to: 'test' })).toBe('→ Test');
+    expect(change({ kind: 'priority', item: 'AC-12', priority: 'high' }, { priority: 'normal' })).toBe('Normal → High');
+    expect(change({ kind: 'labels', item: 'AC-12', add: ['money', 'refunds'], remove: ['triage'] }, { labels: ['triage'] })).toBe(
       '+money +refunds −triage',
     );
-    expect(change({ kind: 'say', item: 'SB-4', body: 'Any news?' })).toBeNull();
+    expect(change({ kind: 'say', item: 'AC-4', body: 'Any news?' })).toBeNull();
     expect(change({ kind: 'file_item', project: 'main', item_kind: 'bug', title: 'x', body: 'y' })).toBeNull();
-    expect(change({ kind: 'follow_up', item: 'SB-3', title: 'x', body: 'y' })).toBeNull();
+    expect(change({ kind: 'follow_up', item: 'AC-3', title: 'x', body: 'y' })).toBeNull();
   });
 
   it('heads each kind in a few words', () => {
     const head = (action: Record<string, unknown>) =>
       proposalHeadline(decodeChatAction(action), (slug) => (slug === 'main' ? 'Main' : slug));
     expect(head({ kind: 'file_item', project: 'main', item_kind: 'bug', title: 't', body: 'b' })).toBe('File a bug in Main');
-    expect(head({ kind: 'say', item: 'SB-4', body: 'b' })).toBe('Write in the conversation');
-    expect(head({ kind: 'move', item: 'SB-4', to: 'test' })).toBe('Move');
-    expect(head({ kind: 'priority', item: 'SB-4', priority: 'low' })).toBe('Set the priority');
-    expect(head({ kind: 'labels', item: 'SB-4', add: [], remove: [] })).toBe('Change the labels');
-    expect(head({ kind: 'follow_up', item: 'SB-4', title: 't', body: 'b' })).toBe('File a follow-up');
+    expect(head({ kind: 'say', item: 'AC-4', body: 'b' })).toBe('Write in the conversation');
+    expect(head({ kind: 'move', item: 'AC-4', to: 'test' })).toBe('Move');
+    expect(head({ kind: 'priority', item: 'AC-4', priority: 'low' })).toBe('Set the priority');
+    expect(head({ kind: 'labels', item: 'AC-4', add: [], remove: [] })).toBe('Change the labels');
+    expect(head({ kind: 'follow_up', item: 'AC-4', title: 't', body: 'b' })).toBe('File a follow-up');
   });
 
   it('reads the item title and before value off the wire', () => {
     const p = decodeChatProposal(
-      proposalJson('p', { kind: 'labels', item: 'SB-1', add: ['a'], remove: [] }, { item_title: 'Refunds', before: { labels: ['b'] } }),
+      proposalJson('p', { kind: 'labels', item: 'AC-1', add: ['a'], remove: [] }, { item_title: 'Refunds', before: { labels: ['b'] } }),
     );
     expect(p.itemTitle).toBe('Refunds');
     expect(p.before).toEqual({ state: null, priority: null, labels: ['b'] });
-    expect(decodeChatProposal(proposalJson('q', { kind: 'say', item: 'SB-1', body: 'x' })).before).toBeNull();
+    expect(decodeChatProposal(proposalJson('q', { kind: 'say', item: 'AC-1', body: 'x' })).before).toBeNull();
   });
 });
 
@@ -216,20 +216,20 @@ describe('the thread and the list, as text', () => {
       'Yesterday:1',
       'Earlier:1',
     ]);
-    expect(stripMarkdown('**SB-4** is in `test`.\n\n- see [the PR](https://x.test/1)\n- _soon_')).toBe('SB-4 is in test. see the PR soon');
+    expect(stripMarkdown('**AC-4** is in `test`.\n\n- see [the PR](https://x.test/1)\n- _soon_')).toBe('AC-4 is in test. see the PR soon');
   });
 });
 
 describe('the chat page', () => {
   it('starts a chat by typing: the first send creates it and posts the message', async () => {
     let chats: Record<string, unknown>[] = [
-      chatJson('c-1', 'Refund questions', { last_message: messageJson('5', 'assistant', '**SB-4** is in `test`') }),
-      chatJson('c-2', null, { last_message: messageJson('6', 'person', 'Where is SB-4 at the moment, and why?') }),
+      chatJson('c-1', 'Refund questions', { last_message: messageJson('5', 'assistant', '**AC-4** is in `test`') }),
+      chatJson('c-2', null, { last_message: messageJson('6', 'person', 'Where is AC-4 at the moment, and why?') }),
       chatJson('c-empty', null),
     ];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', () => listJson(chats))
-      .on('POST /orgs/SB/chats', () => chatJson('c-3', null))
+      .on('GET /orgs/AC/chats', () => listJson(chats))
+      .on('POST /orgs/AC/chats', () => chatJson('c-3', null))
       .on('POST /chats/c-3/messages', (r: Recorded) => {
         const sent = messageJson('9', 'person', (r.body as { body: string }).body);
         chats = [chatJson('c-3', null, { last_message: sent }), ...chats];
@@ -240,9 +240,9 @@ describe('the chat page', () => {
     expect(await screen.findByTestId('chat.start')).toBeInTheDocument();
     // Titles: the chat's own, else "New chat", never the first question; an empty chat is left out.
     expect(screen.getByTestId('chat.row.c-1.title')).toHaveTextContent('Refund questions');
-    expect(screen.getByTestId('chat.row.c-1.preview')).toHaveTextContent('SB-4 is in test');
+    expect(screen.getByTestId('chat.row.c-1.preview')).toHaveTextContent('AC-4 is in test');
     expect(screen.getByTestId('chat.row.c-2.title')).toHaveTextContent(/^New chat$/);
-    expect(screen.getByTestId('chat.row.c-2.preview')).toHaveTextContent('You: Where is SB-4 at the moment, and why?');
+    expect(screen.getByTestId('chat.row.c-2.preview')).toHaveTextContent('You: Where is AC-4 at the moment, and why?');
     expect(screen.queryByTestId('chat.row.c-empty')).toBeNull();
     expect(screen.getByTestId('chat.today')).toHaveTextContent(/^Today \$0\.12 of \$1\.00$/);
     expect(screen.getByTestId('chat.today')).toHaveAttribute('title', expect.stringContaining('Resets'));
@@ -250,19 +250,19 @@ describe('the chat page', () => {
     // "New chat" only opens this view; nothing is created until the first send.
     await user.click(screen.getByTestId('chat.new'));
     expect(screen.getByTestId('chat.start')).toBeInTheDocument();
-    expect(board.sent('POST /orgs/SB/chats')).toHaveLength(0);
+    expect(board.sent('POST /orgs/AC/chats')).toHaveLength(0);
 
     expect(screen.getByTestId('chat.starter.1')).toHaveTextContent('Is anything filed about …?');
     await user.click(screen.getByTestId('chat.starter.1'));
     expect(screen.getByTestId('chat.input')).toHaveValue('Is anything filed about ');
     await user.click(screen.getByTestId('chat.starter.0'));
     expect(screen.getByTestId('chat.input')).toHaveValue("What's the state of my items?");
-    expect(board.sent('POST /orgs/SB/chats')).toHaveLength(0);
+    expect(board.sent('POST /orgs/AC/chats')).toHaveLength(0);
 
     await user.type(screen.getByTestId('chat.input'), '{Enter}');
     await waitFor(() => expect(board.sent('POST /chats/c-3/messages')[0]?.body).toEqual({ body: "What's the state of my items?" }));
-    expect(board.sent('POST /orgs/SB/chats')).toHaveLength(1);
-    expect(board.sent('POST /orgs/SB/chats')[0]?.body).toEqual({});
+    expect(board.sent('POST /orgs/AC/chats')).toHaveLength(1);
+    expect(board.sent('POST /orgs/AC/chats')[0]?.body).toEqual({});
     expect(await screen.findByTestId('chat.conversation')).toBeInTheDocument();
     expect(window.location.hash).toBe('#/chat/c-3');
     expect(screen.getByTestId('chat.message.9')).toHaveTextContent("What's the state of my items?");
@@ -272,7 +272,7 @@ describe('the chat page', () => {
   });
 
   it('closes the start view when today’s limit is reached, with when it resets', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/chats', {
+    const board = new FakeBoard().on('GET /orgs/AC/chats', {
       chats: [],
       allowed: false,
       today: { spent_usd_micros: 1_000_000, cap_usd_micros: 1_000_000, resets_at: '2026-10-30T00:00:00Z' },
@@ -290,7 +290,7 @@ describe('the chat page', () => {
       chatJson('c-2', null, { last_message: messageJson('2', 'person', 'Hello') }),
     ];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', () => listJson(chats))
+      .on('GET /orgs/AC/chats', () => listJson(chats))
       .on('PATCH /chats/c-1', (r: Recorded) => {
         chats = chats.map((c) => (c.id === 'c-1' ? { ...c, title: (r.body as { title: string }).title } : c));
         return chats.find((c) => c.id === 'c-1');
@@ -322,27 +322,27 @@ describe('the chat page', () => {
       project: 'main',
       item_kind: 'bug',
       title: 'Refund total wrong',
-      body: 'The refund note total is off by a cent, as in SB-7.',
+      body: 'The refund note total is off by a cent, as in AC-7.',
     });
     const moveIt = proposalJson(
       'p-2',
-      { kind: 'move', item: 'SB-12', to: 'test' },
+      { kind: 'move', item: 'AC-12', to: 'test' },
       { status: 'expired', item_title: 'Refund rounding', before: { state: 'build' } },
     );
     const raise = proposalJson(
       'p-3',
-      { kind: 'priority', item: 'SB-12', priority: 'high' },
+      { kind: 'priority', item: 'AC-12', priority: 'high' },
       { item_title: 'Refund rounding', before: { priority: 'normal' }, expires_at: new Date(Date.now() + 23.5 * 3_600_000).toISOString() },
     );
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/chats', listJson())
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/chats', listJson())
       .on(
         'GET /chats/c-1/messages',
         poll(() =>
           pageJson([
             messageJson('1', 'person', 'File the refund bug for me'),
-            messageJson('2', 'assistant', 'Here is what I would file. It looks like **SB-12** and SB-12.3, not `SB-5` or XSB-1.', {
+            messageJson('2', 'assistant', 'Here is what I would file. It looks like **AC-12** and AC-12.3, not `AC-5` or XSB-1.', {
               model: 'claude-haiku-5-5',
               effort: 'low',
               cost_usd_micros: 12_345,
@@ -353,7 +353,7 @@ describe('the chat page', () => {
           ]),
         ),
       )
-      .on('POST /chats/c-1/proposals/p-1/confirm', { ...fileIt, status: 'confirmed', result: 'SB-40', item: 'SB-40' });
+      .on('POST /chats/c-1/proposals/p-1/confirm', { ...fileIt, status: 'confirmed', result: 'AC-40', item: 'AC-40' });
     const { user } = await renderApp(board, '/chat/c-1');
     const answer = await screen.findByTestId('chat.message.2');
     expect(answer).toHaveTextContent('Here is what I would file.');
@@ -371,12 +371,12 @@ describe('the chat page', () => {
     const links = within(answer).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toEqual(
       expect.arrayContaining([
-        ['SB-12', '#/items/SB-12'],
-        ['SB-12.3', '#/items/SB-12.3'],
-        ['SB-7', '#/items/SB-7'],
+        ['AC-12', '#/items/AC-12'],
+        ['AC-12.3', '#/items/AC-12.3'],
+        ['AC-7', '#/items/AC-7'],
       ]),
     );
-    expect(within(answer).queryByRole('link', { name: 'SB-5' })).toBeNull();
+    expect(within(answer).queryByRole('link', { name: 'AC-5' })).toBeNull();
     expect(within(answer).queryByRole('link', { name: 'XSB-1' })).toBeNull();
 
     // The cards sit inside their message.
@@ -385,7 +385,7 @@ describe('the chat page', () => {
     expect(screen.getByTestId('chat.proposal.p-1')).toHaveTextContent('Refund total wrong');
     expect(screen.getByTestId('chat.proposal.p-1.text')).toHaveTextContent('off by a cent');
     expect(screen.getByTestId('chat.proposal.p-2.action')).toHaveTextContent('Move');
-    expect(screen.getByTestId('chat.proposal.p-2.target')).toHaveAttribute('href', '#/items/SB-12');
+    expect(screen.getByTestId('chat.proposal.p-2.target')).toHaveAttribute('href', '#/items/AC-12');
     expect(screen.getByTestId('chat.proposal.p-2')).toHaveTextContent('Refund rounding');
     expect(screen.getByTestId('chat.proposal.p-2.change')).toHaveTextContent('Build');
     expect(screen.getByTestId('chat.proposal.p-2.change')).toHaveTextContent('Test');
@@ -398,13 +398,13 @@ describe('the chat page', () => {
     await waitFor(() => expect(board.sent('POST /chats/c-1/proposals/p-1/confirm')).toHaveLength(1));
     expect(await screen.findByTestId('chat.proposal.p-1.status')).toHaveTextContent('Done');
     expect(screen.queryByTestId('chat.proposal.p-1.confirm')).toBeNull();
-    expect(screen.getByTestId('chat.proposal.p-1.item')).toHaveAttribute('href', '#/items/SB-40');
+    expect(screen.getByTestId('chat.proposal.p-1.item')).toHaveAttribute('href', '#/items/AC-40');
   });
 
   it('rejects a proposal and shows why a confirmed one failed', async () => {
-    const say = proposalJson('p-1', { kind: 'say', item: 'SB-4', body: 'Any news?' }, { item_title: 'Refund export' });
+    const say = proposalJson('p-1', { kind: 'say', item: 'AC-4', body: 'Any news?' }, { item_title: 'Refund export' });
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
+      .on('GET /orgs/AC/chats', listJson())
       .on(
         'GET /chats/c-1/messages',
         poll(() =>
@@ -412,11 +412,11 @@ describe('the chat page', () => {
             messageJson('1', 'assistant', 'Shall I ask?', {
               proposals: [
                 say,
-                proposalJson('p-0', { kind: 'priority', item: 'SB-4', priority: 'high' }, {
+                proposalJson('p-0', { kind: 'priority', item: 'AC-4', priority: 'high' }, {
                   status: 'failed',
                   result: 'only staff set a priority',
                 }),
-                proposalJson('p-5', { kind: 'labels', item: 'SB-4', add: ['money'], remove: ['triage'] }),
+                proposalJson('p-5', { kind: 'labels', item: 'AC-4', add: ['money'], remove: ['triage'] }),
               ],
             }),
           ]),
@@ -437,8 +437,8 @@ describe('the chat page', () => {
 
   it('keeps the composer closed while a turn works: the reason in the field, a working bubble', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
-      .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Where is SB-4?')], 'working')));
+      .on('GET /orgs/AC/chats', listJson())
+      .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Where is AC-4?')], 'working')));
     await renderApp(board, '/chat/c-1');
     expect(await screen.findByTestId('chat.assistant.working')).toHaveTextContent('Reading the board…');
     expect(screen.getByTestId('chat.composer.reason')).toHaveTextContent('The assistant is answering…');
@@ -448,15 +448,15 @@ describe('the chat page', () => {
     cleanup();
 
     const queued = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
-      .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Where is SB-4?')], 'queued')));
+      .on('GET /orgs/AC/chats', listJson())
+      .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Where is AC-4?')], 'queued')));
     await renderApp(queued, '/chat/c-1');
     expect(await screen.findByTestId('chat.assistant.queued')).toHaveTextContent('Waiting for a runner…');
   });
 
   it('says when no runner is online', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
+      .on('GET /orgs/AC/chats', listJson())
       .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Hello')], 'offline')));
     await renderApp(board, '/chat/c-1');
     expect(await screen.findByTestId('chat.assistant.offline')).toHaveTextContent('No runner that takes chat turns is online');
@@ -467,7 +467,7 @@ describe('the chat page', () => {
   it('reads a new answer out in the live region, not the ones there on opening', async () => {
     let waited = 0;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
+      .on('GET /orgs/AC/chats', listJson())
       .on('GET /chats/c-1/messages', (r: Recorded) => {
         if (!r.query.has('wait')) return pageJson([messageJson('1', 'person', 'Hi'), messageJson('2', 'assistant', 'Old answer')], 'working');
         waited += 1;
@@ -483,7 +483,7 @@ describe('the chat page', () => {
   it('sends a message, then waits; a 409 says a turn runs already', async () => {
     let busy = false;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
+      .on('GET /orgs/AC/chats', listJson())
       .on('GET /chats/c-1/messages', poll(() => pageJson([])))
       .on('POST /chats/c-1/messages', (r: Recorded) =>
         busy
@@ -512,7 +512,7 @@ describe('the chat page', () => {
 
   it('sends on Enter and starts a new line on Shift+Enter', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson())
+      .on('GET /orgs/AC/chats', listJson())
       .on('GET /chats/c-1/messages', poll(() => pageJson([])))
       .on('POST /chats/c-1/messages', (r: Recorded) => messageJson('9', 'person', (r.body as { body: string }).body));
     const { user } = await renderApp(board, '/chat/c-1');
@@ -528,7 +528,7 @@ describe('the chat page', () => {
   });
 
   it('says there is no chat when the org has none', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/chats', new Reply(404, { error: 'not_found', message: 'no chat', details: [] }));
+    const board = new FakeBoard().on('GET /orgs/AC/chats', new Reply(404, { error: 'not_found', message: 'no chat', details: [] }));
     await renderApp(board, '/chat');
     expect(await screen.findByTestId('chat.none')).toBeInTheDocument();
   });
@@ -548,13 +548,13 @@ describe('Settings → Chat', () => {
   it('starts from a starter without a file, lists the problems of an uploaded one, then saves it', async () => {
     let saved: unknown = null;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chat', () =>
+      .on('GET /orgs/AC/chat', () =>
         saved == null
           ? new Reply(404, { error: 'not_found', message: 'no chat file', details: [] })
           : { version: 1, file: saved, created_at: '2026-10-29T10:00:00Z', created_by: 'Ali', key: false },
       )
-      .on('GET /orgs/SB/chats', () => (saved == null ? new Reply(404, { error: 'not_found', message: 'no chat' }) : listJson([])))
-      .on('PUT /orgs/SB/chat', (r: Recorded) => {
+      .on('GET /orgs/AC/chats', () => (saved == null ? new Reply(404, { error: 'not_found', message: 'no chat' }) : listJson([])))
+      .on('PUT /orgs/AC/chat', (r: Recorded) => {
         const body = r.body as Record<string, unknown>;
         if (!('tiers' in body)) {
           return new Reply(422, {
@@ -590,8 +590,8 @@ describe('Settings → Chat', () => {
     await user.upload(screen.getByTestId('chat-file.json.file'), jsonFile(file));
     expect(screen.getByTestId('chat-file.tiers.0.criteria')).toHaveValue('A lookup');
     await user.click(screen.getByTestId('chat-file.save'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/chat')).toHaveLength(2));
-    expect(board.sent('PUT /orgs/SB/chat')[1]!.body).toEqual(file);
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/chat')).toHaveLength(2));
+    expect(board.sent('PUT /orgs/AC/chat')[1]!.body).toEqual(file);
     expect(await screen.findByText(/Version 1 by Ali/)).toBeInTheDocument();
     expect(screen.getByTestId('chat-file.key')).toHaveTextContent('Jev key not set');
     expect(screen.getByTestId('chat-file.save')).toBeDisabled();
@@ -600,7 +600,7 @@ describe('Settings → Chat', () => {
   });
 
   it('refuses an upload that is not a JSON object', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/chat', {
+    const board = new FakeBoard().on('GET /orgs/AC/chat', {
       version: 3,
       file,
       created_at: '2026-10-29T10:00:00Z',
@@ -617,9 +617,9 @@ describe('Settings → Chat', () => {
   it('edits the file in the form and saves only what changed, keeping the rest', async () => {
     const kept = { ...file, search: { min_similarity: 0.5 }, runner_labels: ['chat'] };
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chat', { version: 3, file: kept, created_at: '2026-10-29T10:00:00Z', created_by: 'Sam', key: true })
-      .on('GET /orgs/SB/chats', listJson([]))
-      .on('PUT /orgs/SB/chat', (r: Recorded) => ({
+      .on('GET /orgs/AC/chat', { version: 3, file: kept, created_at: '2026-10-29T10:00:00Z', created_by: 'Sam', key: true })
+      .on('GET /orgs/AC/chats', listJson([]))
+      .on('PUT /orgs/AC/chat', (r: Recorded) => ({
         version: 4,
         file: r.body,
         created_at: '2026-10-29T11:00:00Z',
@@ -637,9 +637,9 @@ describe('Settings → Chat', () => {
     await user.click(screen.getByTestId('chat-file.actions.reporter.follow_up'));
     await user.type(screen.getByTestId('chat-file.limits.dailyUsd'), '5');
     await user.click(screen.getByTestId('chat-file.save'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/chat')).toHaveLength(1));
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/chat')).toHaveLength(1));
     const model = 'claude-haiku-5-5-x';
-    expect(board.sent('PUT /orgs/SB/chat')[0]!.body).toEqual({
+    expect(board.sent('PUT /orgs/AC/chat')[0]!.body).toEqual({
       ...kept,
       models: { [model]: file.models['claude-haiku-5-5'] },
       default: { model, effort: 'medium' },
@@ -656,7 +656,7 @@ describe('Settings → Chat', () => {
   });
 
   it('downloads what the form holds', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/chat', {
+    const board = new FakeBoard().on('GET /orgs/AC/chat', {
       version: 3,
       file,
       created_at: '2026-10-29T10:00:00Z',
@@ -686,14 +686,14 @@ describe('Settings → Chat', () => {
 
   it('removes the file after asking', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chat', { version: 3, file, created_at: '2026-10-29T10:00:00Z', created_by: 'Sam', key: true })
-      .on('PUT /orgs/SB/chat', new Reply(204));
+      .on('GET /orgs/AC/chat', { version: 3, file, created_at: '2026-10-29T10:00:00Z', created_by: 'Sam', key: true })
+      .on('PUT /orgs/AC/chat', new Reply(204));
     const { user } = await renderApp(board, '/settings/chat');
     expect(await screen.findByTestId('chat-file.key')).toHaveTextContent('Jev key set');
     await user.click(screen.getByTestId('chat-file.remove'));
     await user.click(screen.getByTestId('chat-file.remove.confirm'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/chat')).toHaveLength(1));
-    expect(board.sent('PUT /orgs/SB/chat')[0]!.body).toBeNull();
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/chat')).toHaveLength(1));
+    expect(board.sent('PUT /orgs/AC/chat')[0]!.body).toBeNull();
     expect(await screen.findByText('No chat file: the organization has no chat')).toBeInTheDocument();
   });
 });
@@ -729,7 +729,7 @@ describe('chat limits', () => {
 
   it('shows the chat’s use of its limits in its head', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/chats', listJson([chatJson('c-1', 'Refunds', { person_messages: 4, spent_usd_micros: 420_000 })]))
+      .on('GET /orgs/AC/chats', listJson([chatJson('c-1', 'Refunds', { person_messages: 4, spent_usd_micros: 420_000 })]))
       .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Hi')])));
     await renderApp(board, '/chat/c-1', 'reporter');
     expect(await screen.findByTestId('chat.usage')).toHaveTextContent('4 of 30 messages · $0.42 of $2.00');
@@ -739,7 +739,7 @@ describe('chat limits', () => {
   it('closes the composer of a chat at its limit', async () => {
     for (const used of [{ person_messages: 30 }, { person_messages: 2, spent_usd_micros: 2_000_000 }]) {
       const board = new FakeBoard()
-        .on('GET /orgs/SB/chats', listJson([chatJson('c-1', 'Refunds', used)]))
+        .on('GET /orgs/AC/chats', listJson([chatJson('c-1', 'Refunds', used)]))
         .on('GET /chats/c-1/messages', poll(() => pageJson([messageJson('1', 'person', 'Hi')])));
       await renderApp(board, '/chat/c-1', 'reporter');
       expect(await screen.findByTestId('chat.composer.reason')).toHaveTextContent(chatFullText);
@@ -752,7 +752,7 @@ describe('chat limits', () => {
   it('shows no use when the chat has no limits', async () => {
     const board = new FakeBoard()
       .on(
-        'GET /orgs/SB/chats',
+        'GET /orgs/AC/chats',
         listJson([chatJson('c-1', 'Refunds', { person_messages: 80 })], true, {
           limits: { max_messages_per_chat: 0, max_usd_micros_per_chat: 0 },
         }),
@@ -776,7 +776,7 @@ describe('a member’s chat limits in Settings → Members', () => {
     ...over,
   });
   const membersBoard = () =>
-    new FakeBoard().on('GET /orgs/SB/members', [{ user: ana, role: 'reporter', space: { id: 's-1', name: 'Acme' } }]);
+    new FakeBoard().on('GET /orgs/AC/members', [{ user: ana, role: 'reporter', space: { id: 's-1', name: 'Acme' } }]);
 
   it('summarises what applies, 0 as no limit', () => {
     const l = decodeMemberChatLimits(limitsJson());
@@ -789,7 +789,7 @@ describe('a member’s chat limits in Settings → Members', () => {
   it('shows what applies and saves the three fields: empty the default, 0 none, dollars as micros', async () => {
     const board = membersBoard()
       .on(
-        'GET /orgs/SB/members/u-ana/chat-limits',
+        'GET /orgs/AC/members/u-ana/chat-limits',
         limitsJson({
           max_messages_per_chat: 10,
           effective: { max_messages_per_chat: 10, max_usd_micros_per_chat: 2_000_000, daily_usd_micros: 5_000_000 },
@@ -797,7 +797,7 @@ describe('a member’s chat limits in Settings → Members', () => {
           updated_at: '2026-10-30T09:00:00Z',
         }),
       )
-      .on('PUT /orgs/SB/members/u-ana/chat-limits', (r: Recorded) => limitsJson(r.body as Record<string, unknown>));
+      .on('PUT /orgs/AC/members/u-ana/chat-limits', (r: Recorded) => limitsJson(r.body as Record<string, unknown>));
     const { user } = await renderApp(board, '/settings/members');
     await user.click(await screen.findByTestId('member.ana@acme.example.limits'));
     expect(await screen.findByTestId('limits.effective')).toHaveTextContent(
@@ -810,8 +810,8 @@ describe('a member’s chat limits in Settings → Members', () => {
     await user.type(screen.getByTestId('limits.chatUsd'), '0.5');
     await user.type(screen.getByTestId('limits.dailyUsd'), '0');
     await user.click(screen.getByTestId('limits.save'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/members/u-ana/chat-limits')).toHaveLength(1));
-    expect(board.sent('PUT /orgs/SB/members/u-ana/chat-limits')[0]!.body).toEqual({
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/members/u-ana/chat-limits')).toHaveLength(1));
+    expect(board.sent('PUT /orgs/AC/members/u-ana/chat-limits')[0]!.body).toEqual({
       max_messages_per_chat: null,
       max_usd_micros_per_chat: 500_000,
       daily_usd_micros: 0,
@@ -819,7 +819,7 @@ describe('a member’s chat limits in Settings → Members', () => {
   });
 
   it('refuses what is not a number before sending', async () => {
-    const board = membersBoard().on('GET /orgs/SB/members/u-ana/chat-limits', limitsJson());
+    const board = membersBoard().on('GET /orgs/AC/members/u-ana/chat-limits', limitsJson());
     const { user } = await renderApp(board, '/settings/members');
     await user.click(await screen.findByTestId('member.ana@acme.example.limits'));
     await user.type(await screen.findByTestId('limits.messages'), 'lots');
@@ -827,6 +827,6 @@ describe('a member’s chat limits in Settings → Members', () => {
     await user.click(screen.getByTestId('limits.save'));
     expect(await screen.findByText('A whole number from 0 to 10 000.')).toBeInTheDocument();
     expect(screen.getByText('An amount in US dollars, such as 2.50.')).toBeInTheDocument();
-    expect(board.sent('PUT /orgs/SB/members/u-ana/chat-limits')).toHaveLength(0);
+    expect(board.sent('PUT /orgs/AC/members/u-ana/chat-limits')).toHaveLength(0);
   });
 });

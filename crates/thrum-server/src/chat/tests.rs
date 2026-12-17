@@ -1,12 +1,12 @@
 use super::*;
 
-fn sb() -> ChatFile {
+fn ac() -> ChatFile {
     serde_json::from_str(include_str!("../../../../docs/examples/chat-example.json")).unwrap()
 }
 
 #[test]
-fn the_sb_example_is_valid() {
-    let f = sb();
+fn the_ac_example_is_valid() {
+    let f = ac();
     assert_eq!(f.validate(), Ok(()));
     assert_eq!(f.default.model, "claude-sonnet-5-5");
     assert_eq!(f.default.effort, "medium");
@@ -104,7 +104,7 @@ fn every_problem_of_a_file_is_named() {
     // A reporter's chat never proposes what a reporter could not do, whatever the file says.
     assert_eq!(f.allowed(Role::Reporter), ["file_item"]);
     assert_eq!(
-        sb().validate_zone(false),
+        ac().validate_zone(false),
         Err(vec![
             "limits.timezone \"Asia/Beirut\" is not an IANA time zone".to_owned()
         ])
@@ -121,14 +121,14 @@ fn actions_are_read_strictly() {
     assert_eq!(a.kind(), "file_item");
     assert_eq!(a.item(), None);
     let p: ChatAction =
-        serde_json::from_value(json!({ "kind": "priority", "item": "SB-1", "priority": "high" }))
+        serde_json::from_value(json!({ "kind": "priority", "item": "AC-1", "priority": "high" }))
             .unwrap();
-    assert_eq!(p.item(), Some("SB-1"));
+    assert_eq!(p.item(), Some("AC-1"));
     for bad in [
-        json!({ "kind": "say", "item": "SB-1", "body": "b", "extra": 1 }),
-        json!({ "kind": "delete", "item": "SB-1" }),
-        json!({ "kind": "priority", "item": "SB-1", "priority": "asap" }),
-        json!({ "item": "SB-1" }),
+        json!({ "kind": "say", "item": "AC-1", "body": "b", "extra": 1 }),
+        json!({ "kind": "delete", "item": "AC-1" }),
+        json!({ "kind": "priority", "item": "AC-1", "priority": "asap" }),
+        json!({ "item": "AC-1" }),
     ] {
         assert!(
             serde_json::from_value::<ChatAction>(bad.clone()).is_err(),
@@ -136,7 +136,7 @@ fn actions_are_read_strictly() {
         );
     }
     let blank = ChatAction::Say {
-        item: "SB-1".to_owned(),
+        item: "AC-1".to_owned(),
         body: " ".to_owned(),
     };
     assert_eq!(blank.shape(), ["the message is blank"]);
@@ -144,7 +144,7 @@ fn actions_are_read_strictly() {
 
 #[test]
 fn a_turns_ceiling_is_the_least_positive_limit() {
-    let mut f = sb();
+    let mut f = ac();
     let own = OwnLimits::default();
     let limits = own.over(&f);
     assert_eq!(

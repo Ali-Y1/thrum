@@ -430,7 +430,7 @@ enum ChatCommand {
     },
     /// Propose a write in a chat turn, as its agent does with the chat token in THRUM_TOKEN:
     /// ACTION is one ChatAction as JSON (`-` reads standard input), e.g.
-    /// '{"kind":"say","item":"SB-12","body":"…"}'. It is done only once the person confirms it.
+    /// '{"kind":"say","item":"AC-12","body":"…"}'. It is done only once the person confirms it.
     Propose { turn: uuid::Uuid, action: String },
     /// A member's chat limits: messages per chat, cost per chat, cost per day,
     /// over the chat file's defaults. Without a flag, shows them. A value is a number (0: no
@@ -1544,7 +1544,7 @@ async fn main() -> anyhow::Result<()> {
                     };
                     let action: serde_json::Value = serde_json::from_str(&text).context(
                         "the action is not JSON: one object such as \
-                         {\"kind\":\"say\",\"item\":\"SB-12\",\"body\":\"…\"}",
+                         {\"kind\":\"say\",\"item\":\"AC-12\",\"body\":\"…\"}",
                     )?;
                     let proposal = thrum_cli::chat_propose(&api, turn, action).await?;
                     print!("{}", thrum_cli::proposal_text(&proposal));

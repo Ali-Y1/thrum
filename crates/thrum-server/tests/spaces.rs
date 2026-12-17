@@ -98,20 +98,20 @@ async fn internal(app: &TestApp, p: &Org, title: &str) -> String {
 async fn a_space_epic_shows_its_reporters_only_their_members_and_their_progress(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's one").await; // SB-1, Acme
-    internal(&app, &p, "Staff's one").await; // SB-2, internal
-    file(&app, &p, &p.other_reporter, "Globex's one").await; // SB-3, Globex
-    let e = epic(&app, &p, "For discussion", Some(&p.acme)).await; // SB-4
-    joined(&app, &p, "SB-1", &e).await;
-    joined(&app, &p, "SB-2", &e).await;
+    file(&app, &p, &p.reporter, "Acme's one").await; // AC-1, Acme
+    internal(&app, &p, "Staff's one").await; // AC-2, internal
+    file(&app, &p, &p.other_reporter, "Globex's one").await; // AC-3, Globex
+    let e = epic(&app, &p, "For discussion", Some(&p.acme)).await; // AC-4
+    joined(&app, &p, "AC-1", &e).await;
+    joined(&app, &p, "AC-2", &e).await;
     // Another space's item is refused (ruling 2).
-    let (status, body) = join(&app, &p.staff, "SB-3", &e).await;
+    let (status, body) = join(&app, &p.staff, "AC-3", &e).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["message"], "SB-3 cannot join SB-4");
+    assert_eq!(body["message"], "AC-3 cannot join AC-4");
     assert_eq!(
         details(&body),
         [
-            "SB-3 is in another space than SB-4: an epic in a space holds that space's items and \
+            "AC-3 is in another space than AC-4: an epic in a space holds that space's items and \
           internal ones"
         ]
     );
@@ -119,7 +119,7 @@ async fn a_space_epic_shows_its_reporters_only_their_members_and_their_progress(
     // Staff see every member and the whole progress.
     let all = app.item(&e, &p.staff).await;
     assert_eq!(all["space"]["name"], "Acme");
-    assert_eq!(member_keys(&all), ["SB-2", "SB-1"]);
+    assert_eq!(member_keys(&all), ["AC-2", "AC-1"]);
     assert_eq!(all["progress"]["total"], 2);
     assert_eq!(all["progress"]["by_state"]["plan"], 2);
 
@@ -127,7 +127,7 @@ async fn a_space_epic_shows_its_reporters_only_their_members_and_their_progress(
         let seen = app.item(&e, token).await;
         assert_eq!(seen["kind"], "epic");
         assert_eq!(seen["space"]["name"], "Acme");
-        assert_eq!(member_keys(&seen), ["SB-1"], "{seen}");
+        assert_eq!(member_keys(&seen), ["AC-1"], "{seen}");
         assert_eq!(
             seen["progress"],
             json!({ "total": 1, "closed_done": 0, "closed_wont_do": 0,
@@ -138,25 +138,25 @@ async fn a_space_epic_shows_its_reporters_only_their_members_and_their_progress(
         // Their timeline names only the member they see.
         assert_eq!(
             entries(&seen, "epic_added"),
-            [json!({ "epic": "SB-4", "member": "SB-1" })]
+            [json!({ "epic": "AC-4", "member": "AC-1" })]
         );
         // The epic is in their list, and their member carries it.
-        let (status, list) = app.get("/orgs/SB/items", token).await;
+        let (status, list) = app.get("/orgs/AC/items", token).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(keys(&list), ["SB-4", "SB-1"]);
+        assert_eq!(keys(&list), ["AC-4", "AC-1"]);
         assert_eq!(list[0]["progress"]["total"], 1);
         assert_eq!(
             list[1]["epic"],
-            json!({ "key": "SB-4", "title": "For discussion" })
+            json!({ "key": "AC-4", "title": "For discussion" })
         );
-        let member = app.item("SB-1", token).await;
+        let member = app.item("AC-1", token).await;
         assert_eq!(
             member["epic"],
-            json!({ "key": "SB-4", "title": "For discussion" })
+            json!({ "key": "AC-4", "title": "For discussion" })
         );
         assert_eq!(
             entries(&member, "epic_added"),
-            [json!({ "epic": "SB-4", "member": "SB-1" })]
+            [json!({ "epic": "AC-4", "member": "AC-1" })]
         );
     }
 
@@ -164,7 +164,7 @@ async fn a_space_epic_shows_its_reporters_only_their_members_and_their_progress(
     // staff, whose internal member is still in Plan.
     let (status, body) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.staff,
             json!({ "to": "close", "reason": "duplicate" }),
         )
@@ -176,31 +176,31 @@ async fn a_space_epic_shows_its_reporters_only_their_members_and_their_progress(
     // Another space's reporter never sees it.
     let (status, body) = app.get(&format!("/items/{e}"), &p.other_reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    let (status, list) = app.get("/orgs/SB/items", &p.other_reporter).await;
+    let (status, list) = app.get("/orgs/AC/items", &p.other_reporter).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(keys(&list), ["SB-3"]);
+    assert_eq!(keys(&list), ["AC-3"]);
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn an_internal_epic_stays_hidden_and_its_members_carry_no_epic(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's one").await; // SB-1
-    let e = epic(&app, &p, "Staff's goal", None).await; // SB-2
-    joined(&app, &p, "SB-1", &e).await;
+    file(&app, &p, &p.reporter, "Acme's one").await; // AC-1
+    let e = epic(&app, &p, "Staff's goal", None).await; // AC-2
+    joined(&app, &p, "AC-1", &e).await;
     for token in [&p.reporter, &p.tester] {
         let (status, body) = app.get(&format!("/items/{e}"), token).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-        assert_eq!(body["message"], "item SB-2 not found");
-        let member = app.item("SB-1", token).await;
+        assert_eq!(body["message"], "item AC-2 not found");
+        let member = app.item("AC-1", token).await;
         assert_eq!(member["epic"], Value::Null);
         assert!(
             !kinds(&member).iter().any(|k| k.starts_with("epic_")),
             "{member}"
         );
-        let (status, list) = app.get("/orgs/SB/items", token).await;
+        let (status, list) = app.get("/orgs/AC/items", token).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(keys(&list), ["SB-1"]);
+        assert_eq!(keys(&list), ["AC-1"]);
     }
 }
 
@@ -208,10 +208,10 @@ async fn an_internal_epic_stays_hidden_and_its_members_carry_no_epic(pool: PgPoo
 async fn a_reporter_reads_a_space_epic_and_changes_nothing_on_it(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's one").await; // SB-1
-    file(&app, &p, &p.reporter, "Acme's two").await; // SB-2
-    let e = epic(&app, &p, "For discussion", Some(&p.acme)).await; // SB-3
-    joined(&app, &p, "SB-1", &e).await;
+    file(&app, &p, &p.reporter, "Acme's one").await; // AC-1
+    file(&app, &p, &p.reporter, "Acme's two").await; // AC-2
+    let e = epic(&app, &p, "For discussion", Some(&p.acme)).await; // AC-3
+    joined(&app, &p, "AC-1", &e).await;
     for token in [&p.reporter, &p.tester] {
         for (to, reason) in [("close", json!("mine")), ("open", Value::Null)] {
             let (status, body) = app
@@ -223,12 +223,12 @@ async fn a_reporter_reads_a_space_epic_and_changes_nothing_on_it(pool: PgPool) {
                 .await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{to}: {body}");
         }
-        let (status, body) = join(&app, token, "SB-2", &e).await;
+        let (status, body) = join(&app, token, "AC-2", &e).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         let (status, body) = app
             .call(
                 Method::DELETE,
-                "/items/SB-1/epic",
+                "/items/AC-1/epic",
                 token,
                 Some(json!({ "reason": "not mine" })),
             )
@@ -244,16 +244,16 @@ async fn a_reporter_reads_a_space_epic_and_changes_nothing_on_it(pool: PgPool) {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         let (status, body) = set_space(&app, token, &e, json!({ "space_id": null })).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-        let (status, _) = app.get(&format!("/orgs/SB/items?epic={e}"), token).await;
+        let (status, _) = app.get(&format!("/orgs/AC/items?epic={e}"), token).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
     // Nothing changed, and the member is still theirs to talk on.
     let after = app.item(&e, &p.staff).await;
     assert_eq!(after["state"], "open");
-    assert_eq!(member_keys(&after), ["SB-1"]);
+    assert_eq!(member_keys(&after), ["AC-1"]);
     let (status, body) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.reporter,
             json!({ "body": "Still broken." }),
         )
@@ -265,8 +265,8 @@ async fn a_reporter_reads_a_space_epic_and_changes_nothing_on_it(pool: PgPool) {
 async fn staff_set_and_clear_an_items_space_on_its_timeline(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let key = internal(&app, &p, "Filed internal").await; // SB-1
-    let (status, _) = app.get("/items/SB-1", &p.reporter).await;
+    let key = internal(&app, &p, "Filed internal").await; // AC-1
+    let (status, _) = app.get("/items/AC-1", &p.reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let (status, item) = set_space(
@@ -294,9 +294,9 @@ async fn staff_set_and_clear_an_items_space_on_its_timeline(pool: PgPool) {
         entries(&moved, "space")[1],
         json!({ "from": "Acme", "to": "Globex" })
     );
-    let (status, _) = app.get("/items/SB-1", &p.reporter).await;
+    let (status, _) = app.get("/items/AC-1", &p.reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(app.item(&key, &p.other_reporter).await["key"], "SB-1");
+    assert_eq!(app.item(&key, &p.other_reporter).await["key"], "AC-1");
     let back = spaced(&app, &p, &key, None).await;
     assert_eq!(back["space"], Value::Null);
     assert_eq!(
@@ -336,11 +336,11 @@ async fn staff_set_and_clear_an_items_space_on_its_timeline(pool: PgPool) {
 async fn a_part_follows_its_items_space(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    accepted(&app, &p).await; // SB-1, Acme's, waiting in Spec
+    accepted(&app, &p).await; // AC-1, Acme's, waiting in Spec
     for name in ["api", "web"] {
         let (status, body) = app
             .post(
-                "/orgs/SB/projects/main/repositories",
+                "/orgs/AC/projects/main/repositories",
                 &p.staff,
                 json!({ "name": name, "url": format!("https://github.com/example/{name}") }),
             )
@@ -348,12 +348,12 @@ async fn a_part_follows_its_items_space(pool: PgPool) {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.staff,
             json!({ "parts": [
                 { "title": "API", "repository": "api", "tasks": "- [ ] api" },
@@ -362,16 +362,16 @@ async fn a_part_follows_its_items_space(pool: PgPool) {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(app.item("SB-1.1", &p.staff).await["space"]["name"], "Acme");
+    assert_eq!(app.item("AC-1.1", &p.staff).await["space"]["name"], "Acme");
 
-    let (status, body) = set_space(&app, &p.staff, "SB-1.1", json!({ "space_id": null })).await;
+    let (status, body) = set_space(&app, &p.staff, "AC-1.1", json!({ "space_id": null })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
-        ["SB-1.1 is a part of SB-1: a part is in its item's space; set SB-1's"]
+        ["AC-1.1 is a part of AC-1: a part is in its item's space; set AC-1's"]
     );
-    spaced(&app, &p, "SB-1", Some(&p.globex)).await;
-    for part in ["SB-1.1", "SB-1.2"] {
+    spaced(&app, &p, "AC-1", Some(&p.globex)).await;
+    for part in ["AC-1.1", "AC-1.2"] {
         assert_eq!(app.item(part, &p.staff).await["space"]["name"], "Globex");
     }
 }
@@ -380,28 +380,28 @@ async fn a_part_follows_its_items_space(pool: PgPool) {
 async fn an_epics_space_and_its_members_spaces_keep_to_each_other(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's").await; // SB-1
-    file(&app, &p, &p.other_reporter, "Globex's").await; // SB-2
-    internal(&app, &p, "Staff's").await; // SB-3
-    let e = epic(&app, &p, "Mixed", None).await; // SB-4
-    for m in ["SB-1", "SB-2", "SB-3"] {
+    file(&app, &p, &p.reporter, "Acme's").await; // AC-1
+    file(&app, &p, &p.other_reporter, "Globex's").await; // AC-2
+    internal(&app, &p, "Staff's").await; // AC-3
+    let e = epic(&app, &p, "Mixed", None).await; // AC-4
+    for m in ["AC-1", "AC-2", "AC-3"] {
         joined(&app, &p, m, &e).await;
     }
     // Giving the epic a space names every member of another one.
     let (status, body) = set_space(&app, &p.staff, &e, json!({ "space_id": p.acme })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["message"], "SB-4 cannot move to space Acme");
+    assert_eq!(body["message"], "AC-4 cannot move to space Acme");
     assert_eq!(
         details(&body),
         [
-            "SB-2 is in another space: SB-4 may hold only its own space's items and internal ones; \
-          take SB-2 out first"
+            "AC-2 is in another space: AC-4 may hold only its own space's items and internal ones; \
+          take AC-2 out first"
         ]
     );
     let (status, body) = app
         .call(
             Method::DELETE,
-            "/items/SB-2/epic",
+            "/items/AC-2/epic",
             &p.staff,
             Some(json!({ "reason": "Globex's own goal" })),
         )
@@ -415,33 +415,33 @@ async fn an_epics_space_and_its_members_spaces_keep_to_each_other(pool: PgPool) 
     );
 
     // A member moves to the epic's space or to internal, never to another space.
-    let (status, body) = set_space(&app, &p.staff, "SB-3", json!({ "space_id": p.globex })).await;
+    let (status, body) = set_space(&app, &p.staff, "AC-3", json!({ "space_id": p.globex })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         details(&body),
         [
-            "SB-3 belongs to SB-4, an epic in another space: take it out of SB-4 first, or make it \
+            "AC-3 belongs to AC-4, an epic in another space: take it out of AC-4 first, or make it \
           internal"
         ]
     );
-    spaced(&app, &p, "SB-3", Some(&p.acme)).await;
-    spaced(&app, &p, "SB-1", None).await;
+    spaced(&app, &p, "AC-3", Some(&p.acme)).await;
+    spaced(&app, &p, "AC-1", None).await;
     // Making the epic internal is always allowed, whatever its members.
     let back = spaced(&app, &p, &e, None).await;
     assert_eq!(back["space"], Value::Null);
     // An internal epic holds any space's item again.
-    joined(&app, &p, "SB-2", &e).await;
+    joined(&app, &p, "AC-2", &e).await;
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_space_items_job_carries_only_its_spaces_members(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's").await; // SB-1
-    file(&app, &p, &p.staff, "Staff's").await; // SB-2, internal
-    let e = epic(&app, &p, "For discussion", None).await; // SB-3
-    joined(&app, &p, "SB-1", &e).await;
-    joined(&app, &p, "SB-2", &e).await;
+    file(&app, &p, &p.reporter, "Acme's").await; // AC-1
+    file(&app, &p, &p.staff, "Staff's").await; // AC-2, internal
+    let e = epic(&app, &p, "For discussion", None).await; // AC-3
+    joined(&app, &p, "AC-1", &e).await;
+    joined(&app, &p, "AC-2", &e).await;
     answer(
         &app,
         &p.runner,
@@ -460,9 +460,9 @@ async fn a_space_items_job_carries_only_its_spaces_members(pool: PgPool) {
     .await;
     // Acme's item does not learn of the internal one.
     let plan = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(plan.job.item.key.to_string(), "SB-1");
+    assert_eq!(plan.job.item.key.to_string(), "AC-1");
     let value = serde_json::to_value(&plan.job).unwrap();
-    assert_eq!(value["epic"]["key"], "SB-3");
+    assert_eq!(value["epic"]["key"], "AC-3");
     let carried = plan.job.epic.as_ref().unwrap();
     assert!(carried.members.is_empty(), "{value}");
     let (status, body) = submit(
@@ -474,11 +474,11 @@ async fn a_space_items_job_carries_only_its_spaces_members(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     // The internal item sees every other member.
     let plan = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(plan.job.item.key.to_string(), "SB-2");
+    assert_eq!(plan.job.item.key.to_string(), "AC-2");
     let value = serde_json::to_value(&plan.job).unwrap();
     assert_eq!(
         value["epic"]["members"],
-        json!([{ "key": "SB-1", "title": "Acme's", "state": "plan" }])
+        json!([{ "key": "AC-1", "title": "Acme's", "state": "plan" }])
     );
 }
 
@@ -488,7 +488,7 @@ async fn an_epic_is_filed_in_a_space_of_its_org_only(pool: PgPool) {
     let p = org(&app).await;
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Nowhere", "body": "", "kind": "epic",
                     "space_id": "00000000-0000-0000-0000-000000000001" }),

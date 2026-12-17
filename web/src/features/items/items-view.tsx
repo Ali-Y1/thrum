@@ -5,7 +5,7 @@
 // above the columns (first in the list). Each reader chooses per epic: its members
 // stand in their columns, tagged with the epic (the default), or are rows of its card only. The
 // epic picker shows one epic's members, or only the items in no epic; it filters the list held
-// and lives in the address (`?epic=SB-25`, `?epic=none`). "Needs you" keeps only what
+// and lives in the address (`?epic=AC-25`, `?epic=none`). "Needs you" keeps only what
 // the board says waits for the reader, an epic for its members that do.
 // Staff see each card's priority and labels: the board lists urgent first, and a
 // label on a card narrows the board to that label. Above the board: a search over

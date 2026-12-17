@@ -32,7 +32,7 @@ async fn insights_show_the_board_flow_and_the_stations(pool: PgPool) {
     .await;
     answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
     app.post(
-        "/items/SB-1/rerun",
+        "/items/AC-1/rerun",
         &p.staff,
         json!({ "station": "plan", "feedback": "Smaller, please." }),
     )
@@ -40,15 +40,15 @@ async fn insights_show_the_board_flow_and_the_stations(pool: PgPool) {
     answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
     file(&app, &p, &p.other_reporter, "Not a bug").await;
     app.post(
-        "/items/SB-2/moves",
+        "/items/AC-2/moves",
         &p.staff,
         json!({ "to": "close", "reason": "Works as designed." }),
     )
     .await;
 
-    let (status, _) = app.get("/orgs/SB/insights", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/insights", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, i) = app.get("/orgs/SB/insights?days=30", &p.staff).await;
+    let (status, i) = app.get("/orgs/AC/insights?days=30", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{i}");
     assert_eq!(i["days"], 30);
     assert_eq!(i["open"][0], json!({ "column": "plan", "items": 1 }));
@@ -57,14 +57,14 @@ async fn insights_show_the_board_flow_and_the_stations(pool: PgPool) {
         6,
         "every column but close"
     );
-    assert_eq!(i["waiting"]["approval"], 1, "SB-1's plan waits for staff");
+    assert_eq!(i["waiting"]["approval"], 1, "AC-1's plan waits for staff");
     let week = i["weeks"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(
         (week["filed"].clone(), week["wont_do"].clone()),
         (json!(2), json!(1))
     );
     assert_eq!(i["weeks"].as_array().unwrap().len(), 8);
-    // SB-2 spent its time in Plan before it was closed.
+    // AC-2 spent its time in Plan before it was closed.
     assert_eq!(i["column_hours"][0]["column"], "plan");
     assert_eq!(i["column_hours"][0]["count"], 1);
     assert_eq!(i["cycle_hours"]["count"], 0, "nothing done yet");
@@ -90,7 +90,7 @@ async fn insights_show_the_board_flow_and_the_stations(pool: PgPool) {
     // One space's view.
     let (_, globex) = app
         .get(
-            &format!("/orgs/SB/insights?space_id={}", p.globex),
+            &format!("/orgs/AC/insights?space_id={}", p.globex),
             &p.staff,
         )
         .await;
@@ -142,7 +142,7 @@ async fn pull_requests_and_commits_come_from_github(pool: PgPool) {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             commit("a1", "feat(calc-core): profit in the invoice currency\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>", 2),
             commit("a2", "fix(reports): totals", 3),
-            commit("a3", "Merge pull request #5 from example/thrum/sb-2", 2),
+            commit("a3", "Merge pull request #5 from example/thrum/ac-2", 2),
             commit("a4", "Update README.md", 4),
         ])))
         .mount(&github)
@@ -153,7 +153,7 @@ async fn pull_requests_and_commits_come_from_github(pool: PgPool) {
     let p = org(&app).await;
     let (status, _) = app
         .post(
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             &p.staff,
             json!({ "name": "api", "url": "https://github.com/example/api" }),
         )
@@ -161,21 +161,21 @@ async fn pull_requests_and_commits_come_from_github(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     file(&app, &p, &p.reporter, "Profit in XOF").await;
     app.sql(&format!(
-        "INSERT INTO item_links (item_id, kind, url) SELECT id, 'pull_request', '{merged}' FROM items WHERE key = 'SB-1'"
+        "INSERT INTO item_links (item_id, kind, url) SELECT id, 'pull_request', '{merged}' FROM items WHERE key = 'AC-1'"
     ))
     .await;
 
     let (status, _) = app
-        .post("/orgs/SB/history/sync", &p.reporter, json!({}))
+        .post("/orgs/AC/history/sync", &p.reporter, json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, synced) = app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
+    let (status, synced) = app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{synced}");
     assert_eq!(synced["repositories"], 1);
     // A second read changes nothing.
-    app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
+    app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
 
-    let (_, i) = app.get("/orgs/SB/insights?days=30", &p.staff).await;
+    let (_, i) = app.get("/orgs/AC/insights?days=30", &p.staff).await;
     let prs = &i["pull_requests"];
     assert!(prs["synced_at"].is_string(), "{i}");
     assert_eq!(
@@ -187,7 +187,7 @@ async fn pull_requests_and_commits_come_from_github(pool: PgPool) {
         ),
         (json!(1), json!(1), json!(2), json!(1))
     );
-    assert_eq!(prs["from_board"], 1, "SB-1 links the merged one");
+    assert_eq!(prs["from_board"], 1, "AC-1 links the merged one");
     assert_eq!(prs["additions"], 120);
     assert_eq!(prs["merge_hours"]["median"], 24.0);
     assert_eq!(prs["repositories"][0]["repository"], "example/api");

@@ -510,7 +510,7 @@ async fn ask_across(conn: &mut PgConnection, item: &ItemRow, artifact: &Artifact
     Ok(())
 }
 
-/// The original a board decision asks about, from its key (`duplicate-of-sb-4` → `SB-4`);
+/// The original a board decision asks about, from its key (`duplicate-of-ac-4` → `AC-4`);
 /// `None` for any other decision.
 pub fn asked_about(station: StationKind, key: &str) -> Option<String> {
     if station != StationKind::Triage {
@@ -679,11 +679,11 @@ mod tests {
     #[test]
     fn a_board_decision_names_its_original() {
         assert_eq!(
-            asked_about(StationKind::Triage, "duplicate-of-sb-4").as_deref(),
-            Some("SB-4")
+            asked_about(StationKind::Triage, "duplicate-of-ac-4").as_deref(),
+            Some("AC-4")
         );
         assert_eq!(asked_about(StationKind::Triage, "duplicate-of-"), None);
         assert_eq!(asked_about(StationKind::Triage, "adr-number"), None);
-        assert_eq!(asked_about(StationKind::Plan, "duplicate-of-sb-4"), None);
+        assert_eq!(asked_about(StationKind::Plan, "duplicate-of-ac-4"), None);
     }
 }

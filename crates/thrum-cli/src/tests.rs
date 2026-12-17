@@ -38,17 +38,17 @@ fn an_eval_reads_as_a_table() {
 #[test]
 fn similar_items_read_as_text() {
     let list = json!([
-        { "key": "SB-2", "title": "Print does nothing", "state": "plan", "outcome": null,
+        { "key": "AC-2", "title": "Print does nothing", "state": "plan", "outcome": null,
           "similarity": 0.834 },
-        { "key": "SB-3", "title": "Login is slow", "state": "close", "outcome": "done",
+        { "key": "AC-3", "title": "Login is slow", "state": "close", "outcome": "done",
           "similarity": null },
     ]);
     assert_eq!(
-        related_text("SB-1", &list),
-        "- SB-2 Print does nothing [plan] · 83% alike\n\
-             - SB-3 Login is slow [close]\n"
+        related_text("AC-1", &list),
+        "- AC-2 Print does nothing [plan] · 83% alike\n\
+             - AC-3 Login is slow [close]\n"
     );
-    assert_eq!(related_text("SB-1", &json!([])), "Nothing like SB-1.\n");
+    assert_eq!(related_text("AC-1", &json!([])), "Nothing like AC-1.\n");
 }
 
 #[test]
@@ -60,8 +60,8 @@ fn chat_limits_read_and_parse_as_text() {
         "updated_by": "Sam", "updated_at": "2026-10-30T09:15:42.123Z"
     });
     assert_eq!(
-        chat_limits_text("SB", "ana@acme.example", &v),
-        "ana@acme.example's chat limits in SB:\n\
+        chat_limits_text("AC", "ana@acme.example", &v),
+        "ana@acme.example's chat limits in AC:\n\
              - messages per chat: 10 (set for them)\n\
              - cost per chat: $2.50 (the org's default)\n\
              - cost per day: no limit (set for them)\n\
@@ -107,24 +107,24 @@ fn a_tuning_reads_as_text() {
 fn a_sort_reads_as_text() {
     let none = json!({ "version": null, "file": null, "key": false });
     assert_eq!(
-        super::sort_text("SB", &none),
-        "SB has no sort file: its items are not sorted (the board holds no \
+        super::sort_text("AC", &none),
+        "AC has no sort file: its items are not sorted (the board holds no \
              THRUM_OPENROUTER_KEY: every sort ends in an error).\n"
     );
     let saved = json!({ "version": 2, "file": { "threshold": 0.85 }, "created_by": "Ali",
                             "key": true });
     assert_eq!(
-        super::sort_text("SB", &saved),
-        "SB sort file, version 2 by Ali (the board holds THRUM_OPENROUTER_KEY):\n\n\
+        super::sort_text("AC", &saved),
+        "AC sort file, version 2 by Ali (the board holds THRUM_OPENROUTER_KEY):\n\n\
              {\n  \"threshold\": 0.85\n}\n"
     );
     let run = json!({ "artifact": { "verdict": "pass", "summary": "Sorted: type error.",
                                         "body": "## Answers\n\n| type | error |\n" } });
     assert_eq!(
-        super::sort_run_text("SB-1", &run),
-        "SB-1: sort pass — Sorted: type error.\n\n## Answers\n\n| type | error |\n"
+        super::sort_run_text("AC-1", &run),
+        "AC-1: sort pass — Sorted: type error.\n\n## Answers\n\n| type | error |\n"
     );
-    assert!(super::sort_run_text("SB-1", &json!({ "artifact": null })).contains("nothing to ask"));
+    assert!(super::sort_run_text("AC-1", &json!({ "artifact": null })).contains("nothing to ask"));
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn a_proposal_reads_as_scores_regressions_reasons_and_changes() {
             { "question": "label:type", "examples": 40,
               "current": { "agree": 30, "auto_set": 36, "auto_set_agree": 29 },
               "draft": { "agree": 35, "auto_set": 32, "auto_set_agree": 31 } } ],
-          "regressions": [ { "item": "SB-9", "question": "label:type",
+          "regressions": [ { "item": "AC-9", "question": "label:type",
                              "source": "confirmed", "truth": "error",
                              "draft": "feature" } ],
           "reasons": [ { "change": "type instructions", "reason": "Requests read as errors." } ],
@@ -144,7 +144,7 @@ fn a_proposal_reads_as_scores_regressions_reasons_and_changes() {
         { "id": "11111111-0000-0000-0000-000000000000", "status": "rejected",
           "base_version": 2, "examples": 12, "cost_usd_micros": 50000, "decided_by": "Ali" }
     ]);
-    let text = super::sort_proposals_text("SB", &list);
+    let text = super::sort_proposals_text("AC", &list);
     assert!(
         text.starts_with(
             "7d0c1a2b-0000-0000-0000-000000000000 proposed — from version 3, 40 examples, \
@@ -159,7 +159,7 @@ fn a_proposal_reads_as_scores_regressions_reasons_and_changes() {
         "{text}"
     );
     assert!(
-        text.contains("  - SB-9 label:type (confirmed): error → feature"),
+        text.contains("  - AC-9 label:type (confirmed): error → feature"),
         "{text}"
     );
     assert!(
@@ -180,8 +180,8 @@ fn a_proposal_reads_as_scores_regressions_reasons_and_changes() {
     assert_eq!(super::proposal_id(&list, "7D0C").unwrap(), list[0]["id"]);
     assert!(super::proposal_id(&list, "9").is_err());
     assert_eq!(
-        super::sort_proposals_text("SB", &json!([])),
-        "SB has no sort proposals.\n"
+        super::sort_proposals_text("AC", &json!([])),
+        "AC has no sort proposals.\n"
     );
 }
 
@@ -206,7 +206,7 @@ fn label_changes_split_plus_minus_and_bare() {
 
 #[test]
 fn the_board_query_carries_only_the_filters_given_encoded() {
-    assert_eq!(Find::default().items_path("SB"), "/orgs/SB/items");
+    assert_eq!(Find::default().items_path("AC"), "/orgs/AC/items");
     let find = Find {
         q: Some("refund tax & 100%".to_owned()),
         priority: Some("urgent,high".to_owned()),
@@ -214,38 +214,38 @@ fn the_board_query_carries_only_the_filters_given_encoded() {
         kind: None,
         sort: Some("updated".to_owned()),
         // Filtered here: `epic=` is staff only.
-        epic: EpicFilter::parse("SB-25"),
+        epic: EpicFilter::parse("AC-25"),
     };
     assert_eq!(
-        find.items_path("SB"),
-        "/orgs/SB/items?q=refund+tax+%26+100%25&priority=urgent%2Chigh&sort=updated"
+        find.items_path("AC"),
+        "/orgs/AC/items?q=refund+tax+%26+100%25&priority=urgent%2Chigh&sort=updated"
     );
 }
 
 #[test]
 fn a_card_shows_a_priority_other_than_normal_and_its_labels() {
     let card = serde_json::json!({
-        "key": "SB-1", "title": "Refund tax", "kind": "bug",
+        "key": "AC-1", "title": "Refund tax", "kind": "bug",
         "project": { "slug": "main" }, "priority": "urgent", "labels": ["money"],
         "jobs": [], "parts": [], "needs_you": false,
     });
     assert_eq!(
         super::card_line(&card, super::Place::Column),
-        "- SB-1 Refund tax [bug · main · urgent] #money"
+        "- AC-1 Refund tax [bug · main · urgent] #money"
     );
     let plain = serde_json::json!({
-        "key": "SB-2", "title": "Title", "kind": "task", "project": { "slug": "main" },
+        "key": "AC-2", "title": "Title", "kind": "task", "project": { "slug": "main" },
         "priority": "normal", "labels": [], "jobs": [], "parts": [], "needs_you": false,
     });
     assert_eq!(
         super::card_line(&plain, super::Place::Column),
-        "- SB-2 Title [task · main]"
+        "- AC-2 Title [task · main]"
     );
 }
 
-/// SB-4 an epic with SB-1 (Build) and SB-2 (Plan), SB-3 loose in Plan, SB-6 an epic
-/// with SB-5 (Review); `in_columns` is each epic's choice, `None` a board that sends none.
-fn epic_items(sb4: Option<bool>, sb6: Option<bool>) -> Vec<serde_json::Value> {
+/// AC-4 an epic with AC-1 (Build) and AC-2 (Plan), AC-3 loose in Plan, AC-6 an epic
+/// with AC-5 (Review); `in_columns` is each epic's choice, `None` a board that sends none.
+fn epic_items(ac4: Option<bool>, ac6: Option<bool>) -> Vec<serde_json::Value> {
     let card = |key: &str, title: &str, state: &str, epic: Option<&str>| {
         json!({ "key": key, "title": title, "kind": "task", "state": state,
                     "project": { "slug": "main" }, "priority": "normal", "labels": [],
@@ -263,36 +263,36 @@ fn epic_items(sb4: Option<bool>, sb6: Option<bool>) -> Vec<serde_json::Value> {
         e
     };
     vec![
-        epic("SB-4", "ERP integration", 2, sb4),
-        card("SB-1", "Paginate lists", "build", Some("SB-4")),
-        card("SB-2", "Filter by date", "plan", Some("SB-4")),
-        card("SB-3", "Loose one", "plan", None),
-        epic("SB-6", "Reports", 1, sb6),
-        card("SB-5", "Totals", "review", Some("SB-6")),
+        epic("AC-4", "ERP integration", 2, ac4),
+        card("AC-1", "Paginate lists", "build", Some("AC-4")),
+        card("AC-2", "Filter by date", "plan", Some("AC-4")),
+        card("AC-3", "Loose one", "plan", None),
+        epic("AC-6", "Reports", 1, ac6),
+        card("AC-5", "Totals", "review", Some("AC-6")),
     ]
 }
 
 #[test]
 fn members_of_an_epic_in_the_columns_stand_in_them_tagged() {
     // No choice sent (a board from before the choice) reads as in the columns.
-    for (sb4, sb6) in [(None, None), (Some(true), Some(true))] {
+    for (ac4, ac6) in [(None, None), (Some(true), Some(true))] {
         assert_eq!(
-            super::board_text(epic_items(sb4, sb6), false, &EpicFilter::All),
+            super::board_text(epic_items(ac4, ac6), false, &EpicFilter::All),
             "## Epics (2)\n\
-                 - SB-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
+                 - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
                  \x20 2 cards in the columns\n\
-                 - SB-6 Reports [epic · main] · Open · 0 of 1 closed\n\
+                 - AC-6 Reports [epic · main] · Open · 0 of 1 closed\n\
                  \x20 1 card in the columns\n\
                  \n\
                  ## Plan (2)\n\
-                 - SB-2 [SB-4] Filter by date [task · main]\n\
-                 - SB-3 Loose one [task · main]\n\
+                 - AC-2 [AC-4] Filter by date [task · main]\n\
+                 - AC-3 Loose one [task · main]\n\
                  \n\
                  ## Build (1)\n\
-                 - SB-1 [SB-4] Paginate lists [task · main]\n\
+                 - AC-1 [AC-4] Paginate lists [task · main]\n\
                  \n\
                  ## Review (1)\n\
-                 - SB-5 [SB-6] Totals [task · main]\n\n"
+                 - AC-5 [AC-6] Totals [task · main]\n\n"
         );
     }
 }
@@ -302,17 +302,17 @@ fn members_of_a_grouped_epic_are_its_rows_and_absent_from_the_columns() {
     assert_eq!(
         super::board_text(epic_items(Some(false), None), false, &EpicFilter::All),
         "## Epics (2)\n\
-             - SB-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
-             \x20 - SB-2 Filter by date [task · main] · Plan\n\
-             \x20 - SB-1 Paginate lists [task · main] · Build\n\
-             - SB-6 Reports [epic · main] · Open · 0 of 1 closed\n\
+             - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
+             \x20 - AC-2 Filter by date [task · main] · Plan\n\
+             \x20 - AC-1 Paginate lists [task · main] · Build\n\
+             - AC-6 Reports [epic · main] · Open · 0 of 1 closed\n\
              \x20 1 card in the columns\n\
              \n\
              ## Plan (1)\n\
-             - SB-3 Loose one [task · main]\n\
+             - AC-3 Loose one [task · main]\n\
              \n\
              ## Review (1)\n\
-             - SB-5 [SB-6] Totals [task · main]\n\n"
+             - AC-5 [AC-6] Totals [task · main]\n\n"
     );
 }
 
@@ -324,23 +324,23 @@ fn one_epic_shows_its_card_and_its_members_in_their_columns_untagged() {
             super::board_text(
                 epic_items(choice, Some(false)),
                 false,
-                &EpicFilter::parse("sb4")
+                &EpicFilter::parse("ac4")
             ),
             "## Epics (1)\n\
-                 - SB-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
+                 - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
                  \x20 2 cards in the columns\n\
                  \n\
                  ## Plan (1)\n\
-                 - SB-2 Filter by date [task · main]\n\
+                 - AC-2 Filter by date [task · main]\n\
                  \n\
                  ## Build (1)\n\
-                 - SB-1 Paginate lists [task · main]\n\n"
+                 - AC-1 Paginate lists [task · main]\n\n"
         );
     }
     // A key that is not an epic is not an epic's board.
     assert_eq!(
-        super::board_text(epic_items(None, None), false, &EpicFilter::parse("SB-3")),
-        "No items in SB-3.\n\n"
+        super::board_text(epic_items(None, None), false, &EpicFilter::parse("AC-3")),
+        "No items in AC-3.\n\n"
     );
 }
 
@@ -349,7 +349,7 @@ fn no_epic_shows_the_items_in_none_and_no_epic_cards() {
     assert_eq!(EpicFilter::parse(" None "), EpicFilter::None);
     assert_eq!(
         super::board_text(epic_items(Some(false), None), false, &EpicFilter::None),
-        "## Plan (1)\n- SB-3 Loose one [task · main]\n\n"
+        "## Plan (1)\n- AC-3 Loose one [task · main]\n\n"
     );
 }
 
@@ -361,27 +361,27 @@ fn needs_you_keeps_the_epic_of_a_member_that_waits_and_its_place() {
     assert_eq!(
         super::board_text(items, true, &EpicFilter::All),
         "## Epics (2)\n\
-             - SB-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
+             - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
              \x20 1 card in the columns\n\
-             - SB-6 Reports [epic · main] · Open · 0 of 1 closed\n\
-             \x20 - ▶ SB-5 Totals [task · main] · Review\n\
+             - AC-6 Reports [epic · main] · Open · 0 of 1 closed\n\
+             \x20 - ▶ AC-5 Totals [task · main] · Review\n\
              \n\
              ## Build (1)\n\
-             - ▶ SB-1 [SB-4] Paginate lists [task · main]\n\n"
+             - ▶ AC-1 [AC-4] Paginate lists [task · main]\n\n"
     );
 }
 
 #[test]
 fn the_epic_board_body_holds_each_key_once_with_the_same_choice() {
-    let keys = ["sb25".to_owned(), "SB-60".to_owned(), "SB-25".to_owned()];
+    let keys = ["ac25".to_owned(), "AC-60".to_owned(), "AC-25".to_owned()];
     assert_eq!(
         super::epic_board_body(&keys, false),
-        json!({ "in_columns": { "SB-25": false, "SB-60": false } })
+        json!({ "in_columns": { "AC-25": false, "AC-60": false } })
     );
     assert_eq!(
-        super::epic_board_text(&[("SB-25".to_owned(), true), ("SB-60".to_owned(), false)]),
-        "SB-25: its members stand in the columns\n\
-             SB-60: its members are grouped on its card\n"
+        super::epic_board_text(&[("AC-25".to_owned(), true), ("AC-60".to_owned(), false)]),
+        "AC-25: its members stand in the columns\n\
+             AC-60: its members are grouped on its card\n"
     );
 }
 
@@ -397,19 +397,19 @@ async fn all_puts_every_epic_of_the_org_in_one_request() {
     let app = axum::Router::new()
         .route(
             "/api/v1/orgs",
-            get(|| async { Json(json!([{ "key": "SB", "name": "S", "role": "staff" }])) }),
+            get(|| async { Json(json!([{ "key": "AC", "name": "S", "role": "staff" }])) }),
         )
         .route(
-            "/api/v1/orgs/SB/items",
+            "/api/v1/orgs/AC/items",
             get(
                 |State(seen): State<Seen>, RawQuery(q): RawQuery| async move {
                     seen.lock()
                         .unwrap()
                         .push(format!("GET items?{}", q.unwrap_or_default()));
                     Json(json!([
-                        { "key": "SB-4", "kind": "epic", "in_columns": true },
-                        { "key": "SB-6", "kind": "epic", "in_columns": false },
-                        { "key": "SB-7", "kind": "task", "in_columns": null }
+                        { "key": "AC-4", "kind": "epic", "in_columns": true },
+                        { "key": "AC-6", "kind": "epic", "in_columns": false },
+                        { "key": "AC-7", "kind": "task", "in_columns": null }
                     ]))
                 },
             ),
@@ -430,17 +430,17 @@ async fn all_puts_every_epic_of_the_org_in_one_request() {
     let api = Api::new(&url, "token");
 
     let keys = super::org_epics(&api, None).await.unwrap();
-    assert_eq!(keys, ["SB-4", "SB-6"]);
+    assert_eq!(keys, ["AC-4", "AC-6"]);
     let stored = super::set_epic_board(&api, &keys, false).await.unwrap();
     assert_eq!(
         stored,
-        [("SB-4".to_owned(), false), ("SB-6".to_owned(), false)]
+        [("AC-4".to_owned(), false), ("AC-6".to_owned(), false)]
     );
     assert_eq!(
         *seen.lock().unwrap(),
         [
             "GET items?kind=epic",
-            r#"PUT {"in_columns":{"SB-4":false,"SB-6":false}}"#
+            r#"PUT {"in_columns":{"AC-4":false,"AC-6":false}}"#
         ]
     );
 }
@@ -500,9 +500,9 @@ fn links_and_media_types() {
     assert!(parse_link("banana=https://x.example").is_err());
     assert_eq!(media_type_of("Shot.PNG"), Some("image/png"));
     assert_eq!(media_type_of("page.html"), None);
-    assert_eq!(org_of("SB-12"), "SB");
-    assert_eq!(normalize_key("sb1"), "SB-1");
-    assert_eq!(normalize_key(" sb-12 "), "SB-12");
+    assert_eq!(org_of("AC-12"), "AC");
+    assert_eq!(normalize_key("ac1"), "AC-1");
+    assert_eq!(normalize_key(" ac-12 "), "AC-12");
     assert_eq!(normalize_key("OPS702"), "OPS-702");
     assert_eq!(label("wont_do"), "Wont do");
     let held = json!({ "kind": "held", "station": "check", "verdict": "fail", "on": "staff" });

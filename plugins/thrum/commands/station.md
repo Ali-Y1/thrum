@@ -1,6 +1,6 @@
 ---
 description: Run any thrum station (plan, spec, review, verify, …) for an item in this session and answer the board
-argument-hint: <item key> <station>, e.g. SB-2 plan
+argument-hint: <item key> <station>, e.g. AC-2 plan
 ---
 
 Run thrum's station for **$ARGUMENTS** (an item key, then a station name) here, in this
@@ -21,7 +21,7 @@ session. Use the `thrum` skill. For `build`, follow `/build` instead.
      stack; in another at once); `merged` waits for its merge, only for what git cannot carry
      (a package published on merge, a migration that must run on stage first; say why in the
      tasks). `thinking` (optional) is that part's build. Approving the spec files the parts
-     as rows of the item, `SB-11.1`, `SB-11.2`.
+     as rows of the item, `AC-11.1`, `AC-11.2`.
    - **A choice only staff can make**: ask it as decisions, never only in prose: a JSON
      file of `[{"id": "short-kebab-case", "question", "why", "options": [{"label", "effect",
      "recommended": true}], "other": true}]` and `--decisions-file <file>`. With

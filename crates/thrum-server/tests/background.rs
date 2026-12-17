@@ -48,7 +48,7 @@ async fn a_lost_lease_is_requeued_then_expires(pool: PgPool) {
         lease(&app, &p.runner).await.is_none(),
         "expired after three attempts"
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(
         kinds(&item),
         [
@@ -66,14 +66,14 @@ async fn an_expired_check_holds_the_item_in_review(pool: PgPool) {
     let app = spawn_with(pool, |c| c.max_attempts = 1).await;
     let p = org(&app).await;
     accepted(&app, &p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     let body = json!({ "action": "opened", "pull_request": {
-        "html_url": "https://github.com/example/app/pull/1", "title": "SB-1", "draft": false,
-        "merged": false, "head": { "ref": "fix/SB-1" } } });
+        "html_url": "https://github.com/example/app/pull/1", "title": "AC-1", "draft": false,
+        "merged": false, "head": { "ref": "fix/AC-1" } } });
     let (bytes, sig) = signed(&p.webhook_secret, &body);
     app.post_raw(
-        "/forge/github/SB",
+        "/forge/github/AC",
         &[
             ("x-github-event", "pull_request".into()),
             ("x-hub-signature-256", sig),
@@ -81,14 +81,14 @@ async fn an_expired_check_holds_the_item_in_review(pool: PgPool) {
         bytes,
     )
     .await;
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "review");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "review");
     lease(&app, &p.builder).await.expect("check");
     app.sql(
         "UPDATE jobs SET lease_expires_at = now() - interval '1 second' WHERE status = 'leased'",
     )
     .await;
     thrum_server::tick(&app.state).await.unwrap();
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(
         item["waiting"],
         json!({ "kind": "held", "station": "check", "verdict": "error", "on": "staff" })
@@ -97,7 +97,7 @@ async fn an_expired_check_holds_the_item_in_review(pool: PgPool) {
     // Staff skip it with a reason; the review runs.
     let (status, item) = app
         .post(
-            "/items/SB-1/skip",
+            "/items/AC-1/skip",
             &p.staff,
             json!({ "station": "check", "reason": "CI is down; checked by hand" }),
         )
@@ -111,7 +111,7 @@ async fn the_monthly_cap_stops_new_jobs(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org_with(
         &app,
-        json!({ "key": "SB", "name": "Capped", "monthly_cap_usd_micros": 1_000 }),
+        json!({ "key": "AC", "name": "Capped", "monthly_cap_usd_micros": 1_000 }),
     )
     .await;
     file(&app, &p, &p.reporter, "One").await;
@@ -119,7 +119,7 @@ async fn the_monthly_cap_stops_new_jobs(pool: PgPool) {
     // This run costs the whole cap.
     let (status, _) = submit(&app, &job, &artifact(&job.job, Verdict::Pass, TRIAGE_PASS)).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, detail) = app.get("/orgs/SB", &p.staff).await;
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
     assert_eq!(detail["spent_this_month_usd_micros"], 1_000);
 
     let item = file(&app, &p, &p.reporter, "Two").await;
@@ -140,7 +140,7 @@ async fn overruns_are_flagged_and_kept(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     let flag = body["flags"][0].as_str().unwrap();
     assert!(flag.starts_with("the run used"), "{flag}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["timeline"][2]["data"]["flags"][0], flag);
 }
 
@@ -166,7 +166,7 @@ async fn github_jobs_are_dispatched(pool: PgPool) {
     let p = org(&app).await;
     let (status, _) = app
         .put(
-            "/orgs/SB/dispatch",
+            "/orgs/AC/dispatch",
             &p.staff,
             json!({ "repo": "example/app", "workflow": "thrum-station.yml", "ref": "main", "token_env": "THRUM_TEST_GH_TOKEN" }),
         )
@@ -175,7 +175,7 @@ async fn github_jobs_are_dispatched(pool: PgPool) {
     // Triage runs on GitHub in this org.
     let mut workflow = serde_json::to_value(thrum_lifecycle::Workflow::standard()).unwrap();
     workflow["stations"]["plan"][0]["runner_labels"] = json!(["github"]);
-    let (status, body) = app.put("/orgs/SB/workflow", &p.staff, workflow).await;
+    let (status, body) = app.put("/orgs/AC/workflow", &p.staff, workflow).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     file(&app, &p, &p.reporter, "One").await;
     assert!(
@@ -194,7 +194,7 @@ async fn github_jobs_are_dispatched(pool: PgPool) {
     // The workflow's runner (kind github) leases exactly that job.
     let (_, created) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &p.staff,
             json!({ "name": "actions", "kind": "github", "labels": [] }),
         )
@@ -230,7 +230,7 @@ async fn a_product_hands_over_a_report(pool: PgPool) {
         let (bytes, sig) = signed(&secret, &body);
         let app = &app;
         async move {
-            app.post_raw("/handoff/SB/reports", &[("x-thrum-signature", sig)], bytes)
+            app.post_raw("/handoff/AC/reports", &[("x-thrum-signature", sig)], bytes)
                 .await
         }
     };
@@ -252,11 +252,11 @@ async fn a_product_hands_over_a_report(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{first}");
-    assert_eq!(first["key"], "SB-1");
+    assert_eq!(first["key"], "AC-1");
     let code = first["login_code"].as_str().unwrap();
     assert_eq!(
         first["url"],
-        format!("https://thrum.example/#/exchange?code={code}&item=SB-1")
+        format!("https://thrum.example/#/exchange?code={code}&item=AC-1")
     );
     let (status, again) = send(
         report("r-1", "new@client.example", "c-9"),
@@ -264,7 +264,7 @@ async fn a_product_hands_over_a_report(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(again["key"], "SB-1", "the same report is the same item");
+    assert_eq!(again["key"], "AC-1", "the same report is the same item");
 
     // The code signs the reporter in, once.
     let (status, signed_in) = app
@@ -276,7 +276,7 @@ async fn a_product_hands_over_a_report(pool: PgPool) {
         .post("/auth/exchange", "", json!({ "code": code }))
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let item = app.item("SB-1", token).await;
+    let item = app.item("AC-1", token).await;
     assert_eq!(item["space"]["name"], "Space c-9");
     assert_eq!(item["context"]["app_version"], "1.4.0");
     assert_eq!(item["reporter"]["name"], "Ana");

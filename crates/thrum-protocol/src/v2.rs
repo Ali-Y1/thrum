@@ -27,7 +27,7 @@ use crate::{
     Outcome, PartWait, Scope,
 };
 
-/// An item's key in a `v2` document: never a part key (`SB-12.1` is `v3` only).
+/// An item's key in a `v2` document: never a part key (`AC-12.1` is `v3` only).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct PlainKey(pub(crate) ItemKey);
@@ -93,7 +93,7 @@ impl JsonSchema for PlainKey {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
-            "description": "An org prefix, a dash and a number: SB-12.",
+            "description": "An org prefix, a dash and a number: AC-12.",
             "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}$"
         })
     }

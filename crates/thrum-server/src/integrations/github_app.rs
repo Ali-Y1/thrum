@@ -817,9 +817,9 @@ mod tests {
     fn connect_state_round_trips_signed_and_expires() {
         let now = Utc::now();
         let user = Uuid::new_v4();
-        let state = ConnectState::new("SB", user, now);
+        let state = ConnectState::new("AC", user, now);
         let sealed = state.seal("secret");
-        assert_eq!(ConnectState::org_of(&sealed).as_deref(), Some("SB"));
+        assert_eq!(ConnectState::org_of(&sealed).as_deref(), Some("AC"));
         assert_eq!(ConnectState::open(&sealed, "secret", now).unwrap(), state);
         assert!(ConnectState::open(&sealed, "other", now).is_err());
         let late = now + Duration::minutes(STATE_MINUTES + 1);

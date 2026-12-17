@@ -10,7 +10,7 @@
 //! - [`env`]: the `THRUM_*` environment the binaries read.
 //!
 //! v2 replaced v1 before the tool shipped. v3 sits beside it: part keys
-//! (`SB-12.1`), stacked parts, a repository's `base`, and the model and effort each station
+//! (`AC-12.1`), stacked parts, a repository's `base`, and the model and effort each station
 //! asks of the next; later versions added the decisions a station asks staff and the answers later
 //! jobs carry, the epic a job's item belongs to, a review's findings and where a review
 //! stands in its project's fix loop, and the shipped item a follow-up points at. [`Job`] and [`Artifact`] are one

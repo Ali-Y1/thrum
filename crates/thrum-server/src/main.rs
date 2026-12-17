@@ -68,7 +68,7 @@ enum Command {
     },
     /// Import open Jira issues (a saved search result) into an org, once.
     ImportJira {
-        /// The org key, e.g. SB.
+        /// The org key, e.g. AC.
         #[arg(long)]
         org: String,
         /// The project the items are about, by slug; optional when the org has one.

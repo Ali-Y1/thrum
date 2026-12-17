@@ -1253,7 +1253,7 @@ export class ThrumApi {
 
   // ---- Plumbing -------------------------------------------------------------
 
-  /** The absolute (or origin-relative) URL of an API path such as `/items/SB-1`. */
+  /** The absolute (or origin-relative) URL of an API path such as `/items/AC-1`. */
   url(path: string, query?: Query): string {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(query ?? {})) {

@@ -1,7 +1,7 @@
 // Routes: the handoff exchange, then sign-in, the org
 // picker or the org, by session state. Hash routes, so a handoff link works for any
-// app on the board: `/#/exchange?code=…&item=SB-12` for someone a product may
-// sign in, `/#/items/SB-12` for anyone else.
+// app on the board: `/#/exchange?code=…&item=AC-12` for someone a product may
+// sign in, `/#/items/AC-12` for anyone else.
 
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -131,7 +131,7 @@ function SignedIn() {
 }
 
 /**
- * The org picker until an org is chosen. A link naming an org of the user (`?org=SB`, as
+ * The org picker until an org is chosen. A link naming an org of the user (`?org=AC`, as
  * GitHub's return to `/#/settings/github` does) chooses it first, so the page
  * opens in that org rather than in the one chosen last.
  */

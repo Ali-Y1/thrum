@@ -365,7 +365,7 @@
       ]
     },
     "ItemKey": {
-      "description": "An org prefix, a dash and a number: SB-12. A part adds a dot and its number: SB-12.1.",
+      "description": "An org prefix, a dash and a number: AC-12. A part adds a dot and its number: AC-12.1.",
       "type": "string",
       "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}(\\.[1-9][0-9]{0,8})?$"
     },
@@ -420,7 +420,7 @@
       ]
     },
     "PartPlan": {
-      "description": "One part a spec splits its item into. Approving the spec files it as a part of the item,\nkeyed `SB-12.1` and shown as a row of its card.",
+      "description": "One part a spec splits its item into. Approving the spec files it as a part of the item,\nkeyed `AC-12.1` and shown as a row of its card.",
       "type": "object",
       "properties": {
         "after": {

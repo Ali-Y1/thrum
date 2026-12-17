@@ -1,6 +1,6 @@
 ---
 description: Build a thrum item's approved spec in this session (the build station, without a runner), then answer the board
-argument-hint: <item key, e.g. SB-1>
+argument-hint: <item key, e.g. AC-1>
 ---
 
 Run thrum's build station for item **$ARGUMENTS** here, in this session, with the person
@@ -9,12 +9,12 @@ watching. Use the `thrum` skill for thrumctl and for how a station is answered.
 1. Take the job: `thrumctl claim $ARGUMENTS build`. Read the `prompt.md` it names, the
    approved spec (`spec.md` in the same folder) and every file in its `attachments/`.
    - **The item is split into parts** (the claim says its work is in its parts): build the
-     parts instead, one per `/thrum:build` (`/thrum:build SB-11.1`). `thrumctl show
+     parts instead, one per `/thrum:build` (`/thrum:build AC-11.1`). `thrumctl show
      $ARGUMENTS` lists them as rows, with what each waits for.
    - **The build waits** for another item or part (the claim is refused with "waits for
-     SB-2 to be merged"): look at that item's pull request with `gh pr view <url> --json
+     AC-2 to be merged"): look at that item's pull request with `gh pr view <url> --json
      state,mergedAt`. When it is merged, tell the person and, on their yes, run
-     `thrumctl unblock $ARGUMENTS SB-2 --reason "<the PR> is merged"`, then claim again.
+     `thrumctl unblock $ARGUMENTS AC-2 --reason "<the PR> is merged"`, then claim again.
      When it is not merged, stop: say what it waits for. A part that stacks on another
      waits only for that part's build to pass.
 2. Find the repositories the spec touches among the person's own checkouts (ask if you
@@ -25,7 +25,7 @@ watching. Use the `thrum` skill for thrumctl and for how a station is answered.
    "This part" names it and its tasks. Read the others, change nothing there. Read each one's CLAUDE.md and follow it: how branches are
    made, the commit convention, the gates, the pull request body.
 3. In each repository you change, work on the branch the brief's "The branch" names
-   (`thrum/sb-1`, a part's `thrum/sb-11.1`), without
+   (`thrum/ac-1`, a part's `thrum/ac-11.1`), without
    upstream tracking, in a worktree when the repository's rules ask for one. It says what to build on:
    - the up-to-date default branch, for an item or a part at the bottom of its stack;
    - **a stacked part's base**, the branch of the part below it: make a new branch from

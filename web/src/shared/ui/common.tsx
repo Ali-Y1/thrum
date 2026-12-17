@@ -804,7 +804,7 @@ type MdNode = { type: string; value?: string; url?: string; children?: MdNode[] 
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** `SB-12` and `SB-12.3` of org [orgKey], as words: not `XSB-12`, not inside `SB-12a`. */
+/** `AC-12` and `AC-12.3` of org [orgKey], as words: not `XSB-12`, not inside `AC-12a`. */
 export const itemKeyPattern = (orgKey: string): RegExp =>
   new RegExp(`(?<![\\w-])${escapeRegExp(orgKey)}-\\d+(?:\\.\\d+)*(?![\\w-])`, 'g');
 

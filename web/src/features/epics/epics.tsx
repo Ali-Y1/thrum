@@ -89,7 +89,7 @@ interface Status {
 
 const toneStyle = (tone: Tone | 'warning') => ({ color: tone === 'warning' ? 'var(--warning)' : toneColor(tone) });
 
-/** What a member waits for, in a few words for the board's card: `needs you`, `waits for SB-4`. */
+/** What a member waits for, in a few words for the board's card: `needs you`, `waits for AC-4`. */
 export function shortStatus(m: MemberView): Status {
   switch (memberGroup(m)) {
     case 'done':
@@ -130,7 +130,7 @@ function heldText(station: string, verdict: string | null): string {
   }
 }
 
-/** What holds a member, as a sentence: `Waits for SB-5 until merged, SB-6 until verified`. */
+/** What holds a member, as a sentence: `Waits for AC-5 until merged, AC-6 until verified`. */
 export function memberWaitsText(m: MemberView): string {
   if (m.holding.length === 0) return 'Its build waits';
   return `Waits for ${m.holding.map((w) => `${w.key} ${untilLabel(w.until)}`).join(', ')}`;
@@ -960,7 +960,7 @@ function OrderNode({ member: m, members, onOpen }: { member: EpicMember; members
 // ---- A member's page -------------------------------------------------------------------
 
 /**
- * "Epic: SB-25 <title>" on a member's page, which opens the epic; staff change it or
+ * "Epic: AC-25 <title>" on a member's page, which opens the epic; staff change it or
  * take the item out. An item in no epic offers staff to join one (not a part, not an
  * epic). A reporter or tester sees the link only (the board sends `epic` to
  * them only for an epic of their space).

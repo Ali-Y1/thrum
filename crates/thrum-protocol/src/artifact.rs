@@ -240,7 +240,7 @@ impl Serialize for Artifact {
 }
 
 /// One part a spec splits its item into. Approving the spec files it as a part of the item,
-/// keyed `SB-12.1` and shown as a row of its card.
+/// keyed `AC-12.1` and shown as a row of its card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartPlan {

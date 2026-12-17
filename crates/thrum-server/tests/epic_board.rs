@@ -48,9 +48,9 @@ fn details(body: &Value) -> Vec<String> {
         .collect()
 }
 
-/// `in_columns` of `key` in `GET /orgs/SB/items` as `token` reads it.
+/// `in_columns` of `key` in `GET /orgs/AC/items` as `token` reads it.
 async fn listed(app: &TestApp, token: &str, key: &str) -> Value {
-    let (status, list) = app.get("/orgs/SB/items", token).await;
+    let (status, list) = app.get("/orgs/AC/items", token).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let item = list
         .as_array()
@@ -69,7 +69,7 @@ async fn stored(app: &TestApp) -> i64 {
         .unwrap()
 }
 
-/// A second staff member of SB; their token.
+/// A second staff member of AC; their token.
 async fn other_staff(app: &TestApp, p: &Org) -> String {
     let (status, m) = app
         .post(
@@ -88,23 +88,23 @@ async fn other_staff(app: &TestApp, p: &Org) -> String {
 async fn an_epic_stands_in_the_columns_until_its_reader_groups_it(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.staff, "Paginate").await; // SB-1
-    let e = epic(&app, &p, "ERP integration", None).await; // SB-2
+    file(&app, &p, &p.staff, "Paginate").await; // AC-1
+    let e = epic(&app, &p, "ERP integration", None).await; // AC-2
     let zoe = other_staff(&app, &p).await;
 
     // Nobody chose: in the columns. Not an epic: null, in the list and in the detail.
     assert_eq!(app.item(&e, &p.staff).await["in_columns"], true);
     assert_eq!(listed(&app, &p.staff, &e).await, true);
-    assert_eq!(listed(&app, &p.staff, "SB-1").await, Value::Null);
-    let task = app.item("SB-1", &p.staff).await;
+    assert_eq!(listed(&app, &p.staff, "AC-1").await, Value::Null);
+    let task = app.item("AC-1", &p.staff).await;
     assert_eq!(task.get("in_columns"), Some(&Value::Null), "{task}");
 
     // Grouped by one reader: theirs alone.
     let timeline = app.item(&e, &p.staff).await["timeline"].clone();
     let (status, text, body) =
-        choose(&app, &p.staff, r#"{ "in_columns": { "SB-2": false } }"#).await;
+        choose(&app, &p.staff, r#"{ "in_columns": { "AC-2": false } }"#).await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    assert_eq!(body, json!({ "in_columns": { "SB-2": false } }));
+    assert_eq!(body, json!({ "in_columns": { "AC-2": false } }));
     assert_eq!(app.item(&e, &p.staff).await["in_columns"], false);
     assert_eq!(listed(&app, &p.staff, &e).await, false);
     assert_eq!(app.item(&e, &zoe).await["in_columns"], true);
@@ -113,23 +113,23 @@ async fn an_epic_stands_in_the_columns_until_its_reader_groups_it(pool: PgPool) 
 
     // Back in the columns: the same row, changed; no timeline entry either way.
     let (status, text, body) =
-        choose(&app, &p.staff, r#"{ "in_columns": { "SB-2": true } }"#).await;
+        choose(&app, &p.staff, r#"{ "in_columns": { "AC-2": true } }"#).await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    assert_eq!(body, json!({ "in_columns": { "SB-2": true } }));
+    assert_eq!(body, json!({ "in_columns": { "AC-2": true } }));
     assert_eq!(app.item(&e, &p.staff).await["in_columns"], true);
     assert_eq!(stored(&app).await, 1);
     assert_eq!(app.item(&e, &p.staff).await["timeline"], timeline);
 
     // A key sent twice keeps its first place and its last value, as a JSON object reads.
-    let third = epic(&app, &p, "Reports", None).await; // SB-3
+    let third = epic(&app, &p, "Reports", None).await; // AC-3
     let (status, text, _) = choose(
         &app,
         &zoe,
-        r#"{ "in_columns": { "SB-3": false, "SB-2": false, "SB-3": true } }"#,
+        r#"{ "in_columns": { "AC-3": false, "AC-2": false, "AC-3": true } }"#,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    assert_eq!(text, r#"{"in_columns":{"SB-3":true,"SB-2":false}}"#);
+    assert_eq!(text, r#"{"in_columns":{"AC-3":true,"AC-2":false}}"#);
     assert_eq!(app.item(&third, &zoe).await["in_columns"], true);
     assert_eq!(app.item(&e, &zoe).await["in_columns"], false);
     assert_eq!(app.item(&e, &p.staff).await["in_columns"], true);
@@ -139,9 +139,9 @@ async fn an_epic_stands_in_the_columns_until_its_reader_groups_it(pool: PgPool) 
 async fn every_key_that_names_no_epic_you_read_is_listed_and_nothing_is_stored(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's").await; // SB-1, Acme
-    let internal = epic(&app, &p, "Internal", None).await; // SB-2
-    let acme = epic(&app, &p, "Acme's epic", Some(&p.acme)).await; // SB-3
+    file(&app, &p, &p.reporter, "Acme's").await; // AC-1, Acme
+    let internal = epic(&app, &p, "Internal", None).await; // AC-2
+    let acme = epic(&app, &p, "Acme's epic", Some(&p.acme)).await; // AC-3
     let (status, body) = app
         .post("/orgs", &app.admin, json!({ "key": "XX", "name": "Other" }))
         .await;
@@ -160,16 +160,16 @@ async fn every_key_that_names_no_epic_you_read_is_listed_and_nothing_is_stored(p
     let (status, text, body) = choose(
         &app,
         &p.staff,
-        r#"{ "in_columns": { "SB-9": false, "SB-2": false, "SB-1": false, "XX-1": false,
-                             "SB-3": false, "junk": false } }"#,
+        r#"{ "in_columns": { "AC-9": false, "AC-2": false, "AC-1": false, "XX-1": false,
+                             "AC-3": false, "junk": false } }"#,
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
     assert_eq!(
         details(&body),
         [
-            "SB-9: no epic you can read",
-            "SB-1: no epic you can read",
+            "AC-9: no epic you can read",
+            "AC-1: no epic you can read",
             "XX-1: no epic you can read",
             "junk: no epic you can read",
         ]
@@ -184,16 +184,16 @@ async fn every_key_that_names_no_epic_you_read_is_listed_and_nothing_is_stored(p
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
-    assert_eq!(details(&body), ["SB-2: no epic you can read"]);
+    assert_eq!(details(&body), ["AC-2: no epic you can read"]);
     // Another space's reporter reads neither.
     let (status, text, body) = choose(
         &app,
         &p.other_reporter,
-        r#"{ "in_columns": { "SB-3": false } }"#,
+        r#"{ "in_columns": { "AC-3": false } }"#,
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
-    assert_eq!(details(&body), ["SB-3: no epic you can read"]);
+    assert_eq!(details(&body), ["AC-3: no epic you can read"]);
     assert_eq!(stored(&app).await, 0);
     assert_eq!(app.item(&acme, &p.reporter).await["in_columns"], true);
     assert_eq!(app.item(&acme, &p.staff).await["in_columns"], true);
@@ -203,21 +203,21 @@ async fn every_key_that_names_no_epic_you_read_is_listed_and_nothing_is_stored(p
 async fn a_reporter_who_reads_a_space_epic_chooses_for_themself(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's").await; // SB-1, Acme
-    let e = epic(&app, &p, "Acme's epic", Some(&p.acme)).await; // SB-2
+    file(&app, &p, &p.reporter, "Acme's").await; // AC-1, Acme
+    let e = epic(&app, &p, "Acme's epic", Some(&p.acme)).await; // AC-2
     let (status, body) = app
-        .put("/items/SB-1/epic", &p.staff, json!({ "epic": e }))
+        .put("/items/AC-1/epic", &p.staff, json!({ "epic": e }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
     assert_eq!(app.item(&e, &p.reporter).await["in_columns"], true);
     let (status, text, body) =
-        choose(&app, &p.reporter, r#"{ "in_columns": { "SB-2": false } }"#).await;
+        choose(&app, &p.reporter, r#"{ "in_columns": { "AC-2": false } }"#).await;
     assert_eq!(status, StatusCode::OK, "{text}");
-    assert_eq!(body, json!({ "in_columns": { "SB-2": false } }));
+    assert_eq!(body, json!({ "in_columns": { "AC-2": false } }));
     assert_eq!(app.item(&e, &p.reporter).await["in_columns"], false);
     assert_eq!(listed(&app, &p.reporter, &e).await, false);
-    assert_eq!(listed(&app, &p.reporter, "SB-1").await, Value::Null);
+    assert_eq!(listed(&app, &p.reporter, "AC-1").await, Value::Null);
     assert_eq!(app.item(&e, &p.tester).await["in_columns"], true);
     assert_eq!(app.item(&e, &p.staff).await["in_columns"], true);
 }
@@ -226,14 +226,14 @@ async fn a_reporter_who_reads_a_space_epic_chooses_for_themself(pool: PgPool) {
 async fn none_or_more_than_two_hundred_keys_are_refused(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    epic(&app, &p, "One", None).await; // SB-1
+    epic(&app, &p, "One", None).await; // AC-1
 
     let (status, text, body) = choose(&app, &p.staff, r#"{ "in_columns": {} }"#).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
     assert_eq!(body["message"], "name 1 to 200 epics, not 0");
     assert_eq!(body["details"], json!([]));
 
-    let keys: Vec<String> = (1..=201).map(|n| format!(r#""SB-{n}": false"#)).collect();
+    let keys: Vec<String> = (1..=201).map(|n| format!(r#""AC-{n}": false"#)).collect();
     let (status, text, body) = choose(
         &app,
         &p.staff,
@@ -249,7 +249,7 @@ async fn none_or_more_than_two_hundred_keys_are_refused(pool: PgPool) {
     let (status, text, _) = choose(
         &app,
         &p.staff,
-        r#"{ "in_columns": { "SB-1": false }, "epic": "SB-1" }"#,
+        r#"{ "in_columns": { "AC-1": false }, "epic": "AC-1" }"#,
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");

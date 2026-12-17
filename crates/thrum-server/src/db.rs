@@ -219,7 +219,7 @@ impl ItemRow {
     }
 }
 
-/// The branch the board gives an item or part keyed `key`: `thrum/sb-12`, `thrum/sb-12.1`.
+/// The branch the board gives an item or part keyed `key`: `thrum/ac-12`, `thrum/ac-12.1`.
 pub fn branch_of_key(key: &str) -> String {
     format!("thrum/{}", key.to_lowercase())
 }

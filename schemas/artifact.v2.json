@@ -192,7 +192,7 @@
       ]
     },
     "ItemKey": {
-      "description": "An org prefix, a dash and a number: SB-12.",
+      "description": "An org prefix, a dash and a number: AC-12.",
       "type": "string",
       "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}$"
     },

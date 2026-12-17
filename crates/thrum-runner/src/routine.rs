@@ -415,7 +415,7 @@ mod tests {
             "timeout_seconds": 1800,
             "known": [{ "id": "6d1f0c4e-0000-4000-8000-000000000001", "title": "Export times out",
                         "severity": "high", "status": "filed", "seen": 2,
-                        "item": { "key": "SB-9", "state": "build" } }],
+                        "item": { "key": "AC-9", "state": "build" } }],
         }))
         .unwrap()
     }
@@ -477,7 +477,7 @@ mod tests {
         assert!(text.contains("routine \"Production errors\" (prod-errors)"));
         assert!(text.contains("## What to check\n\nRead the error logs."));
         assert!(text.contains(
-            "- 6d1f0c4e-0000-4000-8000-000000000001 [high, filed, seen 2 times, item SB-9 \
+            "- 6d1f0c4e-0000-4000-8000-000000000001 [high, filed, seen 2 times, item AC-9 \
              (build)]: Export times out"
         ));
         assert!(text.contains("\"same_as\""));

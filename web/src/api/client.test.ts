@@ -23,43 +23,43 @@ describe('ThrumApi', () => {
   });
 
   it('builds paths under /api/v1 with encoded segments and only the query it has', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/items', []);
-    await apiOf(board).listItems('SB', { state: 'build', spaceId: null, project: 'main' });
+    const board = new FakeBoard().on('GET /orgs/AC/items', []);
+    await apiOf(board).listItems('AC', { state: 'build', spaceId: null, project: 'main' });
     const r = board.requests[0];
-    expect(r.path).toBe('/orgs/SB/items');
+    expect(r.path).toBe('/orgs/AC/items');
     expect(Object.fromEntries(r.query)).toEqual({ state: 'build', project: 'main' });
-    expect(apiOf(board).url('/items/SB 1')).toBe('http://board.test/api/v1/items/SB 1');
+    expect(apiOf(board).url('/items/AC 1')).toBe('http://board.test/api/v1/items/AC 1');
   });
 
   it("sets the caller's board choice per epic and reads the stored values", async () => {
-    const board = new FakeBoard().on('PUT /me/epic-board', { in_columns: { 'SB-25': false, 'SB-60': true } });
-    const stored = await apiOf(board).setEpicBoard({ 'SB-25': false, 'SB-60': true });
-    expect(board.sent('PUT /me/epic-board').map((r) => r.body)).toEqual([{ in_columns: { 'SB-25': false, 'SB-60': true } }]);
-    expect(stored).toEqual({ 'SB-25': false, 'SB-60': true });
+    const board = new FakeBoard().on('PUT /me/epic-board', { in_columns: { 'AC-25': false, 'AC-60': true } });
+    const stored = await apiOf(board).setEpicBoard({ 'AC-25': false, 'AC-60': true });
+    expect(board.sent('PUT /me/epic-board').map((r) => r.body)).toEqual([{ in_columns: { 'AC-25': false, 'AC-60': true } }]);
+    expect(stored).toEqual({ 'AC-25': false, 'AC-60': true });
   });
 
   it('sends a move with its reason only when there is one', async () => {
-    const board = new FakeBoard().on('POST /items/SB-1/moves', itemJson());
-    await apiOf(board).move('SB-1', 'spec');
-    await apiOf(board).move('SB-1', 'close', 'duplicate');
-    expect(board.sent('POST /items/SB-1/moves').map((r) => r.body)).toEqual([
+    const board = new FakeBoard().on('POST /items/AC-1/moves', itemJson());
+    await apiOf(board).move('AC-1', 'spec');
+    await apiOf(board).move('AC-1', 'close', 'duplicate');
+    expect(board.sent('POST /items/AC-1/moves').map((r) => r.body)).toEqual([
       { to: 'spec' },
       { to: 'close', reason: 'duplicate' },
     ]);
   });
 
   it('rules an item a duplicate with the original key', async () => {
-    const board = new FakeBoard().on('PUT /items/SB-9/duplicate-of', itemJson({ key: 'SB-9' }));
-    const item = await apiOf(board).markDuplicate('SB-9', 'SB-4');
-    expect(item.key).toBe('SB-9');
-    expect(board.sent('PUT /items/SB-9/duplicate-of').map((r) => r.body)).toEqual([{ of: 'SB-4' }]);
+    const board = new FakeBoard().on('PUT /items/AC-9/duplicate-of', itemJson({ key: 'AC-9' }));
+    const item = await apiOf(board).markDuplicate('AC-9', 'AC-4');
+    expect(item.key).toBe('AC-9');
+    expect(board.sent('PUT /items/AC-9/duplicate-of').map((r) => r.body)).toEqual([{ of: 'AC-4' }]);
   });
 
   it('sets, clears or leaves each half of a station thinking', async () => {
-    const board = new FakeBoard().on('PUT /items/SB-1/thinking', itemJson());
-    await apiOf(board).setThinking('SB-1', 'plan', { to: 'opus' });
-    await apiOf(board).setThinking('SB-1', 'plan', { to: null }, { to: null });
-    expect(board.sent('PUT /items/SB-1/thinking').map((r) => r.body)).toEqual([
+    const board = new FakeBoard().on('PUT /items/AC-1/thinking', itemJson());
+    await apiOf(board).setThinking('AC-1', 'plan', { to: 'opus' });
+    await apiOf(board).setThinking('AC-1', 'plan', { to: null }, { to: null });
+    expect(board.sent('PUT /items/AC-1/thinking').map((r) => r.body)).toEqual([
       { station: 'plan', model: 'opus' },
       { station: 'plan', model: null, effort: null },
     ]);
@@ -67,11 +67,11 @@ describe('ThrumApi', () => {
 
   it('reads the board error with every detail', async () => {
     const board = new FakeBoard().on(
-      'PUT /orgs/SB/workflow',
+      'PUT /orgs/AC/workflow',
       new Reply(422, { error: 'invalid', message: 'refused', details: ['one', 'two'] }),
     );
     const error = await apiOf(board)
-      .putWorkflow('SB', {})
+      .putWorkflow('AC', {})
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 422, error: 'invalid', message: 'refused', details: ['one', 'two'] });
@@ -91,19 +91,19 @@ describe('ThrumApi', () => {
   });
 
   it('refuses a list it cannot read', async () => {
-    const board = new FakeBoard().on('GET /orgs', [{ key: 'SB' }]);
+    const board = new FakeBoard().on('GET /orgs', [{ key: 'AC' }]);
     const e = (await apiOf(board).listOrgs().catch((x: unknown) => x)) as ApiError;
     expect(e.error).toBe('bad_response');
   });
 
   it('uploads raw bytes with the name and media type in the query', async () => {
-    const board = new FakeBoard().on('POST /orgs/SB/files', {
+    const board = new FakeBoard().on('POST /orgs/AC/files', {
       name: 'a.png',
       media_type: 'image/png',
       sha256: 'ab',
       bytes: 3,
     });
-    const ref = await apiOf(board).upload('SB', 'a.png', 'image/png', new Blob(['abc']));
+    const ref = await apiOf(board).upload('AC', 'a.png', 'image/png', new Blob(['abc']));
     expect(ref).toEqual({ name: 'a.png', mediaType: 'image/png', sha256: 'ab', bytes: 3 });
     const r = board.requests[0];
     expect(Object.fromEntries(r.query)).toEqual({ name: 'a.png', media_type: 'image/png' });
@@ -112,15 +112,15 @@ describe('ThrumApi', () => {
 
   it('lists decisions of a status and answers one with only what was given', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/decisions', [orgDecisionJson()])
-      .on('POST /items/SB-1/decisions/d-1/answer', itemJson());
-    const list = await apiOf(board).listDecisions('SB');
-    expect(list[0].item.key).toBe('SB-1');
-    await apiOf(board).listDecisions('SB', 'answered');
-    expect(board.sent('GET /orgs/SB/decisions').map((r) => r.query.get('status'))).toEqual(['open', 'answered']);
-    await apiOf(board).answerDecision('SB-1', 'd-1', { choice: 0, note: '  ', lesson: false });
-    await apiOf(board).answerDecision('SB-1', 'd-1', { other: 'ADR-0041', note: ' Free ', lesson: true });
-    expect(board.sent('POST /items/SB-1/decisions/d-1/answer').map((r) => r.body)).toEqual([
+      .on('GET /orgs/AC/decisions', [orgDecisionJson()])
+      .on('POST /items/AC-1/decisions/d-1/answer', itemJson());
+    const list = await apiOf(board).listDecisions('AC');
+    expect(list[0].item.key).toBe('AC-1');
+    await apiOf(board).listDecisions('AC', 'answered');
+    expect(board.sent('GET /orgs/AC/decisions').map((r) => r.query.get('status'))).toEqual(['open', 'answered']);
+    await apiOf(board).answerDecision('AC-1', 'd-1', { choice: 0, note: '  ', lesson: false });
+    await apiOf(board).answerDecision('AC-1', 'd-1', { other: 'ADR-0041', note: ' Free ', lesson: true });
+    expect(board.sent('POST /items/AC-1/decisions/d-1/answer').map((r) => r.body)).toEqual([
       { choice: 0 },
       { other: 'ADR-0041', note: 'Free', lesson: true },
     ]);
@@ -144,14 +144,14 @@ describe('ThrumApi on the board\'s own origin', () => {
   it('sends the cookie on every request and the CSRF header on every one but GET', async () => {
     const board = new FakeBoard()
       .on('GET /orgs', [orgJson()])
-      .on('POST /items/SB-1/moves', itemJson())
+      .on('POST /items/AC-1/moves', itemJson())
       .on('PUT /me/epic-board', { in_columns: {} })
       .on('DELETE /me/sessions/s-1', null)
       .on('POST /auth/logout', null);
     const api = cookieApi(board);
     await api.listOrgs();
-    await api.move('SB-1', 'spec');
-    await api.setEpicBoard({ 'SB-2': true });
+    await api.move('AC-1', 'spec');
+    await api.setEpicBoard({ 'AC-2': true });
     await api.endSession('s-1');
     await api.logout();
     expect(board.requests.map((r) => [r.method, r.headers['X-Thrum-CSRF'], r.credentials])).toEqual([
@@ -165,13 +165,13 @@ describe('ThrumApi on the board\'s own origin', () => {
 
   it('reads pictures and files with the cookie, and uploads with the CSRF header', async () => {
     const board = new FakeBoard()
-      .on('POST /orgs/SB/files', { name: 'a.png', media_type: 'image/png', sha256: 'ab', bytes: 3 })
+      .on('POST /orgs/AC/files', { name: 'a.png', media_type: 'image/png', sha256: 'ab', bytes: 3 })
       .on('GET /artifacts/a-1/files/a.png', { any: 'bytes' })
-      .on('GET /items/SB-1/messages/7/files/0', { any: 'bytes' });
+      .on('GET /items/AC-1/messages/7/files/0', { any: 'bytes' });
     const api = cookieApi(board);
-    await api.upload('SB', 'a.png', 'image/png', new Blob(['abc']));
+    await api.upload('AC', 'a.png', 'image/png', new Blob(['abc']));
     await api.downloadArtifactFile('a-1', 'a.png');
-    await api.downloadMessageFile('SB-1', 7, 0);
+    await api.downloadMessageFile('AC-1', 7, 0);
     const [upload, artifact, message] = board.requests;
     expect(upload.headers['X-Thrum-CSRF']).toBe('1');
     for (const r of [upload, artifact, message]) {
@@ -183,10 +183,10 @@ describe('ThrumApi on the board\'s own origin', () => {
   });
 
   it('against another origin sends the bearer token and never the CSRF header, which CORS refuses', async () => {
-    const board = new FakeBoard().on('POST /items/SB-1/moves', itemJson());
+    const board = new FakeBoard().on('POST /items/AC-1/moves', itemJson());
     const api = apiOf(board);
     expect(api.usesCookie).toBe(false);
-    await api.move('SB-1', 'spec');
+    await api.move('AC-1', 'spec');
     const r = board.requests[0];
     expect(r.headers['Authorization']).toBe('Bearer tok');
     expect(r.headers['X-Thrum-CSRF']).toBeUndefined();
@@ -216,7 +216,7 @@ describe('ThrumApi sign-in and account security', () => {
     const board = new FakeBoard()
       .on('POST /auth/login', new Reply(429, { error: 'too_many_attempts', message: 'wait' }, { 'Retry-After': '120' }))
       .on('POST /me/password', new Reply(403, { error: 'factor_required', message: 'a code' }))
-      .on('GET /orgs/SB', new Reply(403, { error: 'enrol_required', message: 'enrol' }))
+      .on('GET /orgs/AC', new Reply(403, { error: 'enrol_required', message: 'enrol' }))
       .on('GET /orgs/AD', new Reply(429, { error: 'too_many_attempts', message: 'stopped' }));
     const api = apiOf(board);
     const waited = (await api.login('a', 'b').catch((e: unknown) => e)) as ApiError;
@@ -224,7 +224,7 @@ describe('ThrumApi sign-in and account security', () => {
     const factor = (await api.changePassword('a', 'b').catch((e: unknown) => e)) as ApiError;
     expect(factor.isFactorRequired).toBe(true);
     expect(factor.isEnrolRequired).toBe(false);
-    const enrol = (await api.getOrg('SB').catch((e: unknown) => e)) as ApiError;
+    const enrol = (await api.getOrg('AC').catch((e: unknown) => e)) as ApiError;
     expect(enrol.isEnrolRequired).toBe(true);
     const stopped = (await api.getOrg('AD').catch((e: unknown) => e)) as ApiError;
     expect(stopped.retryAfter).toBeNull();
@@ -306,14 +306,14 @@ describe('a session with nobody at it', () => {
   it('says so on every request: reads, long polls, writes, uploads and downloads', async () => {
     const board = new FakeBoard()
       .on('GET /orgs', [orgJson()])
-      .on('POST /items/SB-1/moves', itemJson())
-      .on('POST /orgs/SB/files', { name: 'a.png', media_type: 'image/png', sha256: 'ab', bytes: 3 })
+      .on('POST /items/AC-1/moves', itemJson())
+      .on('POST /orgs/AC/files', { name: 'a.png', media_type: 'image/png', sha256: 'ab', bytes: 3 })
       .on('GET /artifacts/a-1/files/a.png', { any: 'bytes' });
     const api = quiet(board, true);
     await api.listOrgs();
-    await api.orgChanges('SB', null, 0);
-    await api.move('SB-1', 'spec');
-    await api.upload('SB', 'a.png', 'image/png', new Blob(['abc']));
+    await api.orgChanges('AC', null, 0);
+    await api.move('AC-1', 'spec');
+    await api.upload('AC', 'a.png', 'image/png', new Blob(['abc']));
     await api.downloadArtifactFile('a-1', 'a.png');
     expect(board.requests).toHaveLength(5);
     for (const r of board.requests) expect(r.headers['X-Thrum-Idle']).toBe('1');
@@ -334,8 +334,8 @@ describe('a session with nobody at it', () => {
 
 describe('removing a member', () => {
   it('deletes by user id, with the segments encoded', async () => {
-    const board = new FakeBoard().on('DELETE /orgs/SB/members/u 1', null);
-    await apiOf(board).removeMember('SB', 'u 1');
-    expect(board.sent('DELETE /orgs/SB/members/u 1')).toHaveLength(1);
+    const board = new FakeBoard().on('DELETE /orgs/AC/members/u 1', null);
+    await apiOf(board).removeMember('AC', 'u 1');
+    expect(board.sent('DELETE /orgs/AC/members/u 1')).toHaveLength(1);
   });
 });

@@ -94,7 +94,7 @@ fn budget(station: StationKind) -> Budget {
     use StationKind::*;
     let (tokens, seconds, usd_micros) = match station {
         // Tokens count what the model read, cached reads included: an agent exploring two
-        // repositories reads a few million (SB-1's plan read 1.9 M for $1.76).
+        // repositories reads a few million (AC-1's plan read 1.9 M for $1.76).
         // A conversation: the seconds are its whole length, the reporter's typing included.
         Triage => (4_000_000, 3_600, 4_000_000),
         Plan => (4_000_000, 1_200, 3_000_000),

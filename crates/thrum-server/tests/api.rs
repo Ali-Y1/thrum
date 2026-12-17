@@ -53,7 +53,7 @@ async fn orgs_need_an_admin_a_good_key_and_a_valid_workflow(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
     let (status, body) = app
-        .post("/orgs", &app.admin, json!({ "key": "SB", "name": "Again" }))
+        .post("/orgs", &app.admin, json!({ "key": "AC", "name": "Again" }))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
@@ -68,7 +68,7 @@ async fn orgs_need_an_admin_a_good_key_and_a_valid_workflow(pool: PgPool) {
         .unwrap();
     workflow["moves"][approve]["moved_by"] = json!(["agent", "staff"]);
     let (status, body) = app
-        .put("/orgs/SB/workflow", &p.staff, workflow.clone())
+        .put("/orgs/AC/workflow", &p.staff, workflow.clone())
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     let details: Vec<&str> = body["details"]
@@ -90,10 +90,10 @@ async fn orgs_need_an_admin_a_good_key_and_a_valid_workflow(pool: PgPool) {
         standard,
         serde_json::to_value(thrum_lifecycle::Workflow::standard()).unwrap()
     );
-    let (status, _) = app.put("/orgs/SB/workflow", &p.reporter, workflow).await;
+    let (status, _) = app.put("/orgs/AC/workflow", &p.reporter, workflow).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let (status, detail) = app.get("/orgs/SB", &p.reporter).await;
+    let (status, detail) = app.get("/orgs/AC", &p.reporter).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["role"], "reporter");
     assert_eq!(
@@ -101,7 +101,7 @@ async fn orgs_need_an_admin_a_good_key_and_a_valid_workflow(pool: PgPool) {
         serde_json::Value::Null
     );
     assert_eq!(detail["workflow"]["schema"], "workflow/v2");
-    let (_, detail) = app.get("/orgs/SB", &p.staff).await;
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
     assert_eq!(detail["spent_this_month_usd_micros"], 0);
 }
 
@@ -109,7 +109,7 @@ async fn orgs_need_an_admin_a_good_key_and_a_valid_workflow(pool: PgPool) {
 async fn members_need_the_right_space(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let add = |body| app.post("/orgs/SB/members", &p.staff, body);
+    let add = |body| app.post("/orgs/AC/members", &p.staff, body);
 
     let (status, _) = add(json!({ "email": "x@acme.example", "name": "X", "password": "long-enough-password-123", "role": "reporter" })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -129,9 +129,9 @@ async fn members_need_the_right_space(pool: PgPool) {
     assert_eq!(m["user"]["email"], "x@acme.example");
     assert_eq!(m["space"]["name"], "Acme");
 
-    let (status, _) = app.get("/orgs/SB/members", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/members", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (_, members) = app.get("/orgs/SB/members", &p.staff).await;
+    let (_, members) = app.get("/orgs/AC/members", &p.staff).await;
     assert_eq!(members.as_array().unwrap().len(), 5);
 
     let (_, orgs) = app.get("/orgs", &p.reporter).await;
@@ -146,7 +146,7 @@ async fn filing_and_who_sees_what(pool: PgPool) {
     let p = org(&app).await;
 
     let item = file(&app, &p, &p.reporter, "Totals outside the box").await;
-    assert_eq!(item["key"], "SB-1");
+    assert_eq!(item["key"], "AC-1");
     assert_eq!(item["state"], "plan");
     assert_eq!(item["space"]["name"], "Acme");
     assert_eq!(item["reporter"]["name"], "ana@acme.example");
@@ -157,18 +157,18 @@ async fn filing_and_who_sees_what(pool: PgPool) {
     assert_eq!(item["moves"], json!([]));
 
     let other = file(&app, &p, &p.other_reporter, "Globex thing").await;
-    assert_eq!(other["key"], "SB-2");
+    assert_eq!(other["key"], "AC-2");
 
     // Staff file without a space: an internal item.
     let (status, internal) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Internal", "kind": "task" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{internal}");
-    assert_eq!(internal["key"], "SB-3");
+    assert_eq!(internal["key"], "AC-3");
     assert_eq!(internal["space"], Value::Null);
     assert_eq!(
         internal["project"],
@@ -177,13 +177,13 @@ async fn filing_and_who_sees_what(pool: PgPool) {
     // Or for a space they name.
     let (status, staff_item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Staff", "kind": "task", "space_id": p.globex }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{staff_item}");
-    assert_eq!(staff_item["key"], "SB-4");
+    assert_eq!(staff_item["key"], "AC-4");
     let moves: Vec<&str> = staff_item["moves"]
         .as_array()
         .unwrap()
@@ -194,7 +194,7 @@ async fn filing_and_who_sees_what(pool: PgPool) {
     // `client_id`, the field's old name, is refused rather than filing an internal item.
     let (status, refused) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Old app", "kind": "task", "client_id": p.globex }),
         )
@@ -206,29 +206,29 @@ async fn filing_and_who_sees_what(pool: PgPool) {
     );
 
     // Reporters and testers see their own space only; staff see all.
-    let (status, _) = app.get("/items/SB-2", &p.reporter).await;
+    let (status, _) = app.get("/items/AC-2", &p.reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = app.get("/items/SB-1", &p.tester).await;
+    let (status, _) = app.get("/items/AC-1", &p.tester).await;
     assert_eq!(status, StatusCode::OK);
     // An internal item reaches no reporter or tester.
     for token in [&p.reporter, &p.tester, &p.other_reporter] {
-        let (status, _) = app.get("/items/SB-3", token).await;
+        let (status, _) = app.get("/items/AC-3", token).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
-    let (_, list) = app.get("/orgs/SB/items", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.reporter).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
-    let (_, list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(list.as_array().unwrap().len(), 4);
     let (_, list) = app
-        .get(&format!("/orgs/SB/items?space_id={}", p.globex), &p.staff)
+        .get(&format!("/orgs/AC/items?space_id={}", p.globex), &p.staff)
         .await;
     assert_eq!(list.as_array().unwrap().len(), 2);
-    let (_, list) = app.get("/orgs/SB/items?state=spec", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items?state=spec", &p.staff).await;
     assert_eq!(list.as_array().unwrap().len(), 0);
     // A reporter cannot widen the filter to another space.
     let (_, list) = app
         .get(
-            &format!("/orgs/SB/items?space_id={}", p.globex),
+            &format!("/orgs/AC/items?space_id={}", p.globex),
             &p.reporter,
         )
         .await;
@@ -247,15 +247,15 @@ async fn moves_follow_the_workflow(pool: PgPool) {
     file(&app, &p, &p.reporter, "One").await;
 
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.reporter, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.reporter, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "ship" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "ship" }))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "close" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "close" }))
         .await;
     assert_eq!(
         status,
@@ -265,7 +265,7 @@ async fn moves_follow_the_workflow(pool: PgPool) {
 
     // Staff run the plan by hand, past the chat; the plan starts in the same column.
     let (status, item) = app
-        .post("/items/SB-1/rerun", &p.staff, json!({ "station": "plan" }))
+        .post("/items/AC-1/rerun", &p.staff, json!({ "station": "plan" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert_eq!(item["state"], "plan");
@@ -292,7 +292,7 @@ async fn moves_follow_the_workflow(pool: PgPool) {
     assert_eq!(approve["requires"], json!(["plan"]));
     assert_eq!(approve["ready"], false);
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(
@@ -303,7 +303,7 @@ async fn moves_follow_the_workflow(pool: PgPool) {
     // The conversation: anyone on the item writes; blank is refused.
     let (status, message) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.reporter,
             json!({ "body": " Thanks! " }),
         )
@@ -313,28 +313,28 @@ async fn moves_follow_the_workflow(pool: PgPool) {
     assert_eq!(message["name"], "ana@acme.example");
     assert_eq!(message["body"], "Thanks!");
     let (status, _) = app
-        .post("/items/SB-1/messages", &p.reporter, json!({ "body": "  " }))
+        .post("/items/AC-1/messages", &p.reporter, json!({ "body": "  " }))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, listed) = app.get("/items/SB-1/messages", &p.staff).await;
+    let (status, listed) = app.get("/items/AC-1/messages", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert_eq!(listed["messages"].as_array().unwrap().len(), 1);
     assert_eq!(listed["assistant"]["status"], "idle");
     let after = message["id"].as_i64().unwrap();
     let (_, listed) = app
-        .get(&format!("/items/SB-1/messages?after={after}"), &p.staff)
+        .get(&format!("/items/AC-1/messages?after={after}"), &p.staff)
         .await;
     assert_eq!(listed["messages"], json!([]));
-    let (status, _) = app.get("/items/SB-1/messages", &p.other_reporter).await;
+    let (status, _) = app.get("/items/AC-1/messages", &p.other_reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let contract = json!({ "directive": "D", "context": "C", "verification": "V" });
     let (status, _) = app
-        .put("/items/SB-1/contract", &p.reporter, contract.clone())
+        .put("/items/AC-1/contract", &p.reporter, contract.clone())
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, item) = app
-        .put("/items/SB-1/contract", &p.staff, contract.clone())
+        .put("/items/AC-1/contract", &p.staff, contract.clone())
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(item["contract"], contract);

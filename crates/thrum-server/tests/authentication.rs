@@ -24,7 +24,7 @@ fn report(id: &str, email: &str) -> Value {
 async fn hand_off(app: &TestApp, secret: &str, id: &str, email: &str) -> (StatusCode, Value) {
     let (bytes, signature) = signed(secret, &report(id, email));
     app.post_raw(
-        "/handoff/SB/reports",
+        "/handoff/AC/reports",
         &[("x-thrum-signature", signature)],
         bytes,
     )
@@ -205,7 +205,7 @@ async fn a_new_member_needs_a_password_the_standard_accepts(pool: PgPool) {
         let staff = p.staff.clone();
         async move {
             app.post(
-                "/orgs/SB/members",
+                "/orgs/AC/members",
                 &staff,
                 json!({ "email": email, "name": "Lea", "password": password, "role": "staff" }),
             )
@@ -403,7 +403,7 @@ async fn an_open_board_waiting_for_changes_does_not_keep_a_session_alive(pool: P
             minutes
         }
     };
-    let (status, _) = app.get("/orgs/SB/changes", &token).await;
+    let (status, _) = app.get("/orgs/AC/changes", &token).await;
     assert_eq!(status, StatusCode::OK);
     assert!(quiet(&app).await > 29.0);
     assert_eq!(app.get("/me", &token).await.0, StatusCode::OK);
@@ -556,7 +556,7 @@ async fn a_browser_session_lives_in_a_cookie_scripts_cannot_read(pool: PgPool) {
         vec![("x-thrum-csrf", "1"), ("origin", "https://evil.example")],
     ] {
         assert_eq!(
-            with_cookie(&app, Method::PATCH, "/orgs/SB", cookie, &headers).await,
+            with_cookie(&app, Method::PATCH, "/orgs/AC", cookie, &headers).await,
             StatusCode::FORBIDDEN,
             "{headers:?}"
         );
@@ -567,7 +567,7 @@ async fn a_browser_session_lives_in_a_cookie_scripts_cannot_read(pool: PgPool) {
         ("sec-fetch-site", "same-origin"),
     ];
     assert_eq!(
-        with_cookie(&app, Method::PATCH, "/orgs/SB", cookie, &ours).await,
+        with_cookie(&app, Method::PATCH, "/orgs/AC", cookie, &ours).await,
         StatusCode::OK
     );
 
@@ -661,7 +661,7 @@ async fn a_session_opened_as_a_reporter_does_not_wake_up_as_staff(pool: PgPool) 
     // The reporter holds a session and has a password, so promotion is allowed.
     let (status, _) = app
         .post(
-            "/orgs/SB/members",
+            "/orgs/AC/members",
             &p.staff,
             json!({ "email": "ana@acme.example", "role": "staff" }),
         )
@@ -680,7 +680,7 @@ async fn someone_who_only_came_through_a_product_cannot_be_made_staff(pool: PgPo
     hand_off(&app, &p.handoff_secret, "r-1", "new@client.example").await;
     let (status, body) = app
         .post(
-            "/orgs/SB/members",
+            "/orgs/AC/members",
             &p.staff,
             json!({ "email": "new@client.example", "role": "staff" }),
         )
@@ -691,12 +691,12 @@ async fn someone_who_only_came_through_a_product_cannot_be_made_staff(pool: PgPo
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn one_orgs_handoff_cannot_sign_in_another_orgs_people(pool: PgPool) {
     let app = spawn(pool).await;
-    let sb = org(&app).await;
-    // A reporter of SB who came through SB's product.
-    let (_, first) = hand_off(&app, &sb.handoff_secret, "r-1", "new@client.example").await;
+    let ac = org(&app).await;
+    // A reporter of AC who came through AC's product.
+    let (_, first) = hand_off(&app, &ac.handoff_secret, "r-1", "new@client.example").await;
     assert!(first["login_code"].is_string(), "{first}");
 
-    // XY's staff hold their own secret, and name SB's reporter.
+    // XY's staff hold their own secret, and name AC's reporter.
     let (status, created) = app
         .post("/orgs", &app.admin, json!({ "key": "XY", "name": "Other" }))
         .await;
@@ -713,7 +713,7 @@ async fn one_orgs_handoff_cannot_sign_in_another_orgs_people(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["login_code"], Value::Null, "{body}");
 
-    // SB's own code, issued before, stops too: the person now belongs to two orgs.
+    // AC's own code, issued before, stops too: the person now belongs to two orgs.
     let (status, _) = app
         .post("/auth/exchange", "", json!({ "code": first["login_code"] }))
         .await;
@@ -750,7 +750,7 @@ async fn a_letter_postgres_and_rust_lower_differently_is_no_way_round_the_count(
 async fn removing_a_member_ends_what_they_hold(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let (_, members) = app.get("/orgs/SB/members", &p.staff).await;
+    let (_, members) = app.get("/orgs/AC/members", &p.staff).await;
     let id_of = |email: &str| {
         members
             .as_array()
@@ -766,7 +766,7 @@ async fn removing_a_member_ends_what_they_hold(pool: PgPool) {
     let staff = id_of("sam@board.example");
 
     // Only staff remove, and another member cannot.
-    let path = format!("/orgs/SB/members/{tester}");
+    let path = format!("/orgs/AC/members/{tester}");
     let (status, _) = app.call(Method::DELETE, &path, &p.reporter, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -777,7 +777,7 @@ async fn removing_a_member_ends_what_they_hold(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // An org keeps someone who can run it.
-    let path = format!("/orgs/SB/members/{staff}");
+    let path = format!("/orgs/AC/members/{staff}");
     let (status, body) = app.call(Method::DELETE, &path, &p.staff, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 }
@@ -789,7 +789,7 @@ async fn a_claimed_job_dies_with_the_claimers_place(pool: PgPool) {
     common::file(&app, &p, &p.reporter, "A bug").await;
     let (status, claimed) = app
         .post(
-            "/items/SB-1/claim",
+            "/items/AC-1/claim",
             &p.staff,
             json!({ "station": "triage" }),
         )
@@ -807,14 +807,14 @@ async fn a_claimed_job_dies_with_the_claimers_place(pool: PgPool) {
     // The org keeps someone to run it.
     let (status, body) = app
         .post(
-            "/orgs/SB/members",
+            "/orgs/AC/members",
             &app.admin,
             json!({ "email": "lea@board.example", "name": "Lea", "password": NEW_PASSWORD,
                     "role": "staff" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (_, members) = app.get("/orgs/SB/members", &p.staff).await;
+    let (_, members) = app.get("/orgs/AC/members", &p.staff).await;
     let staff = members
         .as_array()
         .unwrap()
@@ -827,7 +827,7 @@ async fn a_claimed_job_dies_with_the_claimers_place(pool: PgPool) {
     let (status, _) = app
         .call(
             Method::DELETE,
-            &format!("/orgs/SB/members/{staff}"),
+            &format!("/orgs/AC/members/{staff}"),
             &app.admin,
             None,
         )

@@ -32,7 +32,7 @@ async fn jira_issues_are_imported_once(pool: PgPool) {
     let p = org(&app).await;
     let issues = parse_issues(ISSUES).unwrap();
     let mut conn = app.state.db.acquire().await.unwrap();
-    let org_row = thrum_server::db::org_by_key(&mut conn, "SB")
+    let org_row = thrum_server::db::org_by_key(&mut conn, "AC")
         .await
         .unwrap()
         .unwrap();
@@ -83,19 +83,19 @@ async fn jira_issues_are_imported_once(pool: PgPool) {
         [
             Outcome::Imported {
                 jira: "OPS-701".into(),
-                key: "SB-1".into(),
+                key: "AC-1".into(),
                 state: State::Plan,
                 pull_requests: vec![]
             },
             Outcome::Imported {
                 jira: "OPS-702".into(),
-                key: "SB-2".into(),
+                key: "AC-2".into(),
                 state: State::Plan,
                 pull_requests: vec![]
             },
             Outcome::Imported {
                 jira: "OPS-703".into(),
-                key: "SB-3".into(),
+                key: "AC-3".into(),
                 state: State::Test,
                 pull_requests: vec![]
             },
@@ -106,13 +106,13 @@ async fn jira_issues_are_imported_once(pool: PgPool) {
         ]
     );
 
-    let item = app.item("SB-1", &p.reporter).await;
+    let item = app.item("AC-1", &p.reporter).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(item["kind"], "bug");
     assert_eq!(item["body"], "The opening balance row is gone.");
     // Labels and priority are staff's marks: the reporter reads neither.
     assert_eq!(item["labels"], json!([]));
-    let staff_view = app.item("SB-1", &p.staff).await;
+    let staff_view = app.item("AC-1", &p.staff).await;
     assert_eq!(staff_view["labels"], json!(["jira", "reports"]));
     assert_eq!(staff_view["priority"], "normal");
     assert_eq!(item["context"]["jira_key"], "OPS-701");
@@ -122,7 +122,7 @@ async fn jira_issues_are_imported_once(pool: PgPool) {
     );
     // History, not new work: no station was queued.
     assert_eq!(kinds(&item), ["imported"]);
-    assert_eq!(app.item("SB-3", &p.staff).await["kind"], "feature");
+    assert_eq!(app.item("AC-3", &p.staff).await["kind"], "feature");
     let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
         .fetch_one(&mut *conn)
         .await
@@ -147,34 +147,34 @@ async fn jira_issues_are_imported_once(pool: PgPool) {
         [
             Outcome::AlreadyThere {
                 jira: "OPS-701".into(),
-                key: "SB-1".into(),
+                key: "AC-1".into(),
                 pull_requests: vec![]
             },
             Outcome::AlreadyThere {
                 jira: "OPS-702".into(),
-                key: "SB-2".into(),
+                key: "AC-2".into(),
                 pull_requests: vec![]
             },
             Outcome::AlreadyThere {
                 jira: "OPS-703".into(),
-                key: "SB-3".into(),
+                key: "AC-3".into(),
                 pull_requests: vec![]
             },
             Outcome::Imported {
                 jira: "OPS-600".into(),
-                key: "SB-4".into(),
+                key: "AC-4".into(),
                 state: State::Close,
                 pull_requests: vec![]
             },
         ]
     );
 
-    assert_eq!(app.item("SB-4", &p.staff).await["outcome"], "done");
+    assert_eq!(app.item("AC-4", &p.staff).await["outcome"], "done");
 
     // Imported items move on like any other: staff run the plan of the one still in Jira's
     // triage.
     let (status, item) = app
-        .post("/items/SB-1/rerun", &p.staff, json!({ "station": "plan" }))
+        .post("/items/AC-1/rerun", &p.staff, json!({ "station": "plan" }))
         .await;
     assert_eq!(status, reqwest::StatusCode::OK, "{item}");
     assert_eq!(item["jobs"][0]["station"], "plan");
@@ -186,7 +186,7 @@ async fn open_pull_requests_carrying_the_jira_key_are_linked(pool: PgPool) {
     let p = org(&app).await;
     let (status, body) = app
         .post(
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             &p.staff,
             json!({ "name": "web", "url": "https://github.com/example/web",
                      "github_full_name": "example/web" }),
@@ -197,7 +197,7 @@ async fn open_pull_requests_carrying_the_jira_key_are_linked(pool: PgPool) {
         format!(
             "INSERT INTO forge_pull_requests (org_id, repository, number, url, title, state, draft, created_at, updated_at) \
              SELECT id, 'example/web', {number}, 'https://github.com/example/web/pull/{number}', '{title}', '{state}', false, now(), now() \
-             FROM orgs WHERE key = 'SB'"
+             FROM orgs WHERE key = 'AC'"
         )
     };
     for (number, title, state) in [
@@ -212,13 +212,13 @@ async fn open_pull_requests_carrying_the_jira_key_are_linked(pool: PgPool) {
     app.sql(
         "INSERT INTO forge_pull_requests (org_id, repository, number, url, title, state, draft, created_at, updated_at) \
          SELECT id, 'example/other', 9, 'https://github.com/example/other/pull/9', 'OPS-701 elsewhere', 'open', false, now(), now() \
-         FROM orgs WHERE key = 'SB'",
+         FROM orgs WHERE key = 'AC'",
     )
     .await;
 
     let issues = parse_issues(ISSUES).unwrap();
     let mut conn = app.state.db.acquire().await.unwrap();
-    let org_row = thrum_server::db::org_by_key(&mut conn, "SB")
+    let org_row = thrum_server::db::org_by_key(&mut conn, "AC")
         .await
         .unwrap()
         .unwrap();
@@ -263,19 +263,19 @@ async fn open_pull_requests_carrying_the_jira_key_are_linked(pool: PgPool) {
         [
             Outcome::Imported {
                 jira: "OPS-701".into(),
-                key: "SB-1".into(),
+                key: "AC-1".into(),
                 state: State::Plan,
                 pull_requests: vec![pr(239)]
             },
             Outcome::Imported {
                 jira: "OPS-702".into(),
-                key: "SB-2".into(),
+                key: "AC-2".into(),
                 state: State::Plan,
                 pull_requests: vec![]
             },
         ]
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     let links: Vec<(&str, &str)> = item["links"]
         .as_array()
         .unwrap()
@@ -300,12 +300,12 @@ async fn open_pull_requests_carrying_the_jira_key_are_linked(pool: PgPool) {
             [
                 Outcome::AlreadyThere {
                     jira: "OPS-701".into(),
-                    key: "SB-1".into(),
+                    key: "AC-1".into(),
                     pull_requests: vec![]
                 },
                 Outcome::AlreadyThere {
                     jira: "OPS-702".into(),
-                    key: "SB-2".into(),
+                    key: "AC-2".into(),
                     pull_requests: vec![pr(243)]
                 },
             ],

@@ -42,7 +42,7 @@ describe('Session', () => {
     const session = sessionOf(board);
     expect(await session.signIn('board.test/', 'ali@example.com', 'pw')).toBeNull();
     expect(session.isSignedIn).toBe(true);
-    expect(session.org?.key).toBe('SB');
+    expect(session.org?.key).toBe('AC');
     expect(session.isStaff).toBe(true);
     expect(board.sent('GET /orgs')[0].headers['Authorization']).toBe('Bearer t-1');
     expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'ali@example.com', password: 'pw' });
@@ -159,11 +159,11 @@ describe('Session', () => {
       .on('POST /auth/login', { user: userJson() })
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()])
-      .on('GET /orgs/SB/runners', new Reply(403, { error: 'enrol_required', message: 'set up a second factor' }));
+      .on('GET /orgs/AC/runners', new Reply(403, { error: 'enrol_required', message: 'set up a second factor' }));
     const session = sessionOf(board);
     await session.signIn(here(), 'a', 'b');
     expect(session.mustEnrol).toBe(false);
-    const error = await session.request((api) => api.listRunners('SB')).catch((e: unknown) => e);
+    const error = await session.request((api) => api.listRunners('AC')).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(session.mustEnrol).toBe(true);
     expect(session.isSignedIn).toBe(true);
@@ -225,11 +225,11 @@ describe('Session', () => {
     it('a late 401 for the old token signs nobody out', async () => {
       let answerLate: (r: Reply) => void = () => {};
       const late = new Promise<Reply>((resolve) => (answerLate = resolve));
-      const board = rotating().on('GET /orgs/SB/runners', () => late);
+      const board = rotating().on('GET /orgs/AC/runners', () => late);
       const session = sessionOf(board);
       await session.signIn('http://board.test', 'a', 'b');
-      const stale = session.request((api) => api.listRunners('SB'));
-      await waitFor(() => expect(board.sent('GET /orgs/SB/runners')).toHaveLength(1));
+      const stale = session.request((api) => api.listRunners('AC'));
+      await waitFor(() => expect(board.sent('GET /orgs/AC/runners')).toHaveLength(1));
       await session.request((api) => api.changePassword('old', 'new'));
       answerLate(unauthenticated);
       await expect(stale).rejects.toThrow('sign in first');
@@ -252,10 +252,10 @@ describe('Session', () => {
     });
 
     it("never takes another token in an answer for the session's own: a runner's is not", async () => {
-      const board = rotating().on('POST /orgs/SB/runners', { runner: runnerJson(), token: 'runner-token' });
+      const board = rotating().on('POST /orgs/AC/runners', { runner: runnerJson(), token: 'runner-token' });
       const session = sessionOf(board);
       await session.signIn('http://board.test', 'a', 'b');
-      await session.request((api) => api.createRunner('SB', 'r', 'device', []));
+      await session.request((api) => api.createRunner('AC', 'r', 'device', []));
       expect(session.api.token).toBe('t-1');
     });
   });
@@ -285,12 +285,12 @@ describe('Session', () => {
       .on('POST /auth/login', { token: 't-1', user: userJson() })
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()])
-      .on('GET /orgs/SB/runners', new Reply(401, { error: 'unauthenticated', message: 'gone' }));
+      .on('GET /orgs/AC/runners', new Reply(401, { error: 'unauthenticated', message: 'gone' }));
     const session = sessionOf(board);
     let cleared = false;
     session.onSignedOut = () => (cleared = true);
     await session.signIn('http://board.test', 'a', 'b');
-    await expect(session.request((api) => api.listRunners('SB'))).rejects.toThrow('gone');
+    await expect(session.request((api) => api.listRunners('AC'))).rejects.toThrow('gone');
     expect(session.isSignedIn).toBe(false);
     expect(cleared).toBe(true);
     expect(session.notice).toBe('Your session ended. Sign in again.');
@@ -340,8 +340,8 @@ describe('Session', () => {
 
 describe('helpers', () => {
   it('reads an org key from an item or part key', () => {
-    expect(orgOf('SB-12')).toBe('SB');
-    expect(orgOf('SB-12.1')).toBe('SB');
+    expect(orgOf('AC-12')).toBe('AC');
+    expect(orgOf('AC-12.1')).toBe('AC');
   });
 
   it('adds https to a bare host, and drops trailing slashes', () => {
