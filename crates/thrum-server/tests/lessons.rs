@@ -320,7 +320,7 @@ async fn a_stations_frontmatter_must_fit_it_and_never_reaches_the_agent(pool: Pg
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // A version without frontmatter, as before ADR-0040, stands.
+    // A version without frontmatter, as before definitions had one, stands.
     let (status, _) = app
         .put(
             "/orgs/SB/stations/spec",

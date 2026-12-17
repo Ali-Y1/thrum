@@ -538,8 +538,8 @@ enum EpicAction {
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Show these epics' members in the board's columns, tagged with their epic (the default;
-    /// ADR-0041). Your own board only; anyone who reads the epic.
+    /// Show these epics' members in the board's columns, tagged with their epic (the
+    /// default). Your own board only; anyone who reads the epic.
     Columns(EpicChoice),
     /// Keep these epics' members grouped on their epic's card, out of the columns.
     /// Your own board only; anyone who reads the epic.

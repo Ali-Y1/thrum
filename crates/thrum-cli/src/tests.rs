@@ -274,7 +274,7 @@ fn epic_items(sb4: Option<bool>, sb6: Option<bool>) -> Vec<serde_json::Value> {
 
 #[test]
 fn members_of_an_epic_in_the_columns_stand_in_them_tagged() {
-    // No choice sent (a board from before ADR-0041) reads as in the columns.
+    // No choice sent (a board from before the choice) reads as in the columns.
     for (sb4, sb6) in [(None, None), (Some(true), Some(true))] {
         assert_eq!(
             super::board_text(epic_items(sb4, sb6), false, &EpicFilter::All),
