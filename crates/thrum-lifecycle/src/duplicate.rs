@@ -136,27 +136,27 @@ mod tests {
 
     #[test]
     fn an_open_item_duplicates_another_item() {
-        let item = end("SB-9", Standing::open(State::Plan));
+        let item = end("AC-9", Standing::open(State::Plan));
         for original in [
             Standing::open(State::Build),
             Standing::closed(Outcome::Done),
             Standing::closed(Outcome::WontDo),
         ] {
-            assert_eq!(check_duplicate(&item, &end("SB-4", original)), Ok(()));
+            assert_eq!(check_duplicate(&item, &end("AC-4", original)), Ok(()));
         }
     }
 
     #[test]
     fn every_broken_rule_at_once() {
         let item = DuplicateEnd {
-            key: "SB-9.1",
+            key: "AC-9.1",
             epic: false,
-            part_of: Some("SB-9"),
+            part_of: Some("AC-9"),
             split: false,
             standing: Some(Standing::closed(Outcome::Done)),
         };
         let original = DuplicateEnd {
-            key: "SB-9.1",
+            key: "AC-9.1",
             epic: true,
             part_of: None,
             split: false,
@@ -167,41 +167,41 @@ mod tests {
             errors,
             [
                 DuplicateError::ItemPart {
-                    item: "SB-9.1".to_owned(),
-                    parent: "SB-9".to_owned(),
+                    item: "AC-9.1".to_owned(),
+                    parent: "AC-9".to_owned(),
                 },
                 DuplicateError::ItemClosed {
-                    item: "SB-9.1".to_owned()
+                    item: "AC-9.1".to_owned()
                 },
                 DuplicateError::Itself {
-                    item: "SB-9.1".to_owned()
+                    item: "AC-9.1".to_owned()
                 },
                 DuplicateError::OriginalEpic {
-                    original: "SB-9.1".to_owned()
+                    original: "AC-9.1".to_owned()
                 },
             ]
         );
         assert_eq!(
             errors[0].to_string(),
-            "SB-9.1 is a part of SB-9: rule on SB-9"
+            "AC-9.1 is a part of AC-9: rule on AC-9"
         );
         let split = DuplicateEnd {
             split: true,
-            ..end("SB-9", Standing::open(State::Build))
+            ..end("AC-9", Standing::open(State::Build))
         };
         let part = DuplicateEnd {
-            part_of: Some("SB-4"),
-            ..end("SB-4.2", Standing::open(State::Build))
+            part_of: Some("AC-4"),
+            ..end("AC-4.2", Standing::open(State::Build))
         };
         assert_eq!(
             check_duplicate(&split, &part).unwrap_err(),
             [
                 DuplicateError::ItemSplit {
-                    item: "SB-9".to_owned()
+                    item: "AC-9".to_owned()
                 },
                 DuplicateError::OriginalPart {
-                    original: "SB-4.2".to_owned(),
-                    parent: "SB-4".to_owned(),
+                    original: "AC-4.2".to_owned(),
+                    parent: "AC-4".to_owned(),
                 },
             ]
         );

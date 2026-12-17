@@ -10,7 +10,7 @@ use sqlx::PgPool;
 async fn add_repository(app: &TestApp, staff: &str, project: &str, name: &str) -> Value {
     let (status, repo) = app
         .post(
-            &format!("/orgs/SB/projects/{project}/repositories"),
+            &format!("/orgs/AC/projects/{project}/repositories"),
             staff,
             json!({ "name": name, "url": format!("https://github.com/example/{name}") }),
         )
@@ -22,7 +22,7 @@ async fn add_repository(app: &TestApp, staff: &str, project: &str, name: &str) -
 async fn new_project(app: &TestApp, staff: &str, slug: &str, name: &str) -> Value {
     let (status, project) = app
         .post(
-            "/orgs/SB/projects",
+            "/orgs/AC/projects",
             staff,
             json!({ "slug": slug, "name": name }),
         )
@@ -37,7 +37,7 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     let p = org(&app).await;
 
     // A new org starts with one project, named after it.
-    let (status, projects) = app.get("/orgs/SB/projects", &p.reporter).await;
+    let (status, projects) = app.get("/orgs/AC/projects", &p.reporter).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         projects,
@@ -53,7 +53,7 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     );
     let (status, refused) = app
         .post(
-            "/orgs/SB/projects",
+            "/orgs/AC/projects",
             &p.staff,
             json!({ "slug": "Gym App", "name": "" }),
         )
@@ -62,7 +62,7 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     assert_eq!(refused["details"].as_array().unwrap().len(), 2, "{refused}");
     let (status, _) = app
         .post(
-            "/orgs/SB/projects",
+            "/orgs/AC/projects",
             &p.staff,
             json!({ "slug": "gym", "name": "Again" }),
         )
@@ -70,7 +70,7 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = app
         .post(
-            "/orgs/SB/projects",
+            "/orgs/AC/projects",
             &p.reporter,
             json!({ "slug": "nope", "name": "Nope" }),
         )
@@ -80,7 +80,7 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     let (status, renamed) = app
         .call(
             Method::PATCH,
-            "/orgs/SB/projects/gym",
+            "/orgs/AC/projects/gym",
             &p.staff,
             Some(json!({ "name": "Gym" })),
         )
@@ -88,21 +88,21 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{renamed}");
     assert_eq!(renamed["name"], "Gym");
 
-    let repo = add_repository(&app, &p.staff, "gym", "gym-app").await;
+    let repo = add_repository(&app, &p.staff, "gym", "web-app").await;
     assert_eq!(repo["project"], "gym");
-    assert_eq!(repo["github_full_name"], "example/gym-app");
+    assert_eq!(repo["github_full_name"], "example/web-app");
     // Repository names stay unique in the org, across projects.
     let (status, _) = app
         .post(
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             &p.staff,
-            json!({ "name": "gym-app", "url": "https://github.com/example/other" }),
+            json!({ "name": "web-app", "url": "https://github.com/example/other" }),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = app
         .post(
-            "/orgs/SB/projects/nope/repositories",
+            "/orgs/AC/projects/nope/repositories",
             &p.staff,
             json!({ "name": "x", "url": "https://github.com/example/x" }),
         )
@@ -110,10 +110,10 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let (_, repos) = app
-        .get("/orgs/SB/projects/gym/repositories", &p.staff)
+        .get("/orgs/AC/projects/gym/repositories", &p.staff)
         .await;
     assert_eq!(repos.as_array().unwrap().len(), 1);
-    let (_, projects) = app.get("/orgs/SB/projects", &p.staff).await;
+    let (_, projects) = app.get("/orgs/AC/projects", &p.staff).await;
     let slugs: Vec<&str> = projects
         .as_array()
         .unwrap()
@@ -129,13 +129,13 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
     let p = org(&app).await;
     add_repository(&app, &p.staff, "main", "books-api").await;
     new_project(&app, &p.staff, "gym", "Gym").await;
-    add_repository(&app, &p.staff, "gym", "gym-app").await;
+    add_repository(&app, &p.staff, "gym", "web-app").await;
     add_repository(&app, &p.staff, "gym", "gym-watch").await;
 
     // With two projects, an item names its project.
     let (status, refused) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Where?", "kind": "task" }),
         )
@@ -143,7 +143,7 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let (status, _) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Nowhere", "kind": "task", "project": "nope" }),
         )
@@ -151,34 +151,34 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Log a set offline", "kind": "feature", "project": "gym" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
-    assert_eq!(item["key"], "SB-1");
+    assert_eq!(item["key"], "AC-1");
     assert_eq!(item["project"], json!({ "slug": "gym", "name": "Gym" }));
     let (status, other) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.reporter,
             json!({ "title": "Totals", "kind": "bug", "project": "main" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{other}");
-    assert_eq!(other["key"], "SB-2", "one sequence for the org");
+    assert_eq!(other["key"], "AC-2", "one sequence for the org");
 
     // The board filters by project.
-    let (_, gym) = app.get("/orgs/SB/items?project=gym", &p.staff).await;
+    let (_, gym) = app.get("/orgs/AC/items?project=gym", &p.staff).await;
     let keys: Vec<&str> = gym
         .as_array()
         .unwrap()
         .iter()
         .map(|i| i["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["SB-1"]);
-    let (status, _) = app.get("/orgs/SB/items?project=nope", &p.staff).await;
+    assert_eq!(keys, ["AC-1"]);
+    let (status, _) = app.get("/orgs/AC/items?project=nope", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // A job carries its item's project's repositories, never the others.
@@ -198,15 +198,15 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
         seen,
         [
             (
-                "SB-1".to_owned(),
-                vec!["gym-app".to_owned(), "gym-watch".to_owned()]
+                "AC-1".to_owned(),
+                vec!["gym-watch".to_owned(), "web-app".to_owned()]
             ),
-            ("SB-2".to_owned(), vec!["books-api".to_owned()]),
+            ("AC-2".to_owned(), vec!["books-api".to_owned()]),
         ]
     );
 
     // Insights narrow to one project.
-    let (status, insights) = app.get("/orgs/SB/insights?project=gym", &p.staff).await;
+    let (status, insights) = app.get("/orgs/AC/insights?project=gym", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{insights}");
     let open: i64 = insights["open"]
         .as_array()
@@ -223,7 +223,7 @@ async fn a_space_without_members_is_removed_and_its_items_become_internal(pool: 
     let p = org(&app).await;
     let (status, _) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "For Globex", "kind": "task", "space_id": p.globex }),
         )
@@ -231,32 +231,32 @@ async fn a_space_without_members_is_removed_and_its_items_become_internal(pool: 
     assert_eq!(status, StatusCode::OK);
 
     // Globex still has a reporter: refused.
-    let globex = format!("/orgs/SB/spaces/{}", p.globex);
+    let globex = format!("/orgs/AC/spaces/{}", p.globex);
     let (status, body) = app.call(Method::DELETE, &globex, &p.staff, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     // A space nobody belongs to goes; its items stay, internal.
     let (_, initech) = app
-        .post("/orgs/SB/spaces", &p.staff, json!({ "name": "Initech" }))
+        .post("/orgs/AC/spaces", &p.staff, json!({ "name": "Initech" }))
         .await;
     let initech_id = initech["id"].as_str().unwrap();
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "For Initech", "kind": "task", "space_id": initech_id }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
     let key = item["key"].as_str().unwrap().to_owned();
-    let path = format!("/orgs/SB/spaces/{initech_id}");
+    let path = format!("/orgs/AC/spaces/{initech_id}");
     let (status, _) = app.call(Method::DELETE, &path, &p.reporter, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = app.call(Method::DELETE, &path, &p.staff, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     let item = app.item(&key, &p.staff).await;
     assert_eq!(item["space"], Value::Null);
-    let (_, spaces) = app.get("/orgs/SB/spaces", &p.staff).await;
+    let (_, spaces) = app.get("/orgs/AC/spaces", &p.staff).await;
     let names: Vec<&str> = spaces
         .as_array()
         .unwrap()
@@ -276,7 +276,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     add_repository(&app, &p.staff, "main", "web").await;
     accepted(&app, &p).await;
     let (status, _) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK);
     new_project(&app, &p.staff, "other", "Other").await;
@@ -285,7 +285,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     let (status, body) = app
         .call(
             Method::PATCH,
-            "/items/SB-1",
+            "/items/AC-1",
             &p.staff,
             Some(json!({ "project": "other" })),
         )
@@ -294,7 +294,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
 
     let (status, body) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.staff,
             json!({ "parts": [
                 { "title": "api half", "repository": "api", "tasks": "- [ ] a" },
@@ -308,7 +308,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
 
     // An open part builds in web: web stays where it is.
     let (_, repos) = app
-        .get("/orgs/SB/projects/main/repositories", &p.staff)
+        .get("/orgs/AC/projects/main/repositories", &p.staff)
         .await;
     let web_id = repos
         .as_array()
@@ -322,14 +322,14 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     let (status, body) = app
         .call(
             Method::PATCH,
-            &format!("/orgs/SB/repositories/{web_id}"),
+            &format!("/orgs/AC/repositories/{web_id}"),
             &p.staff,
             Some(json!({ "project": "other" })),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
-        body["message"].as_str().unwrap().contains("SB-1.2"),
+        body["message"].as_str().unwrap().contains("AC-1.2"),
         "{body}"
     );
 
@@ -337,7 +337,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     let (status, body) = app
         .call(
             Method::PATCH,
-            "/items/SB-1",
+            "/items/AC-1",
             &p.staff,
             Some(json!({ "project": "other" })),
         )
@@ -347,7 +347,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     let (status, _) = app
         .call(
             Method::PATCH,
-            "/items/SB-1.1",
+            "/items/AC-1.1",
             &p.staff,
             Some(json!({ "project": "other" })),
         )
@@ -357,7 +357,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     // An item with nothing running moves; the timeline says so.
     let (_, filed) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Elsewhere", "kind": "task", "project": "main" }),
         )
@@ -396,7 +396,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     // A repository nobody's open part uses moves freely.
     let (_, repo) = app
         .post(
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             &p.staff,
             json!({ "name": "docs", "url": "https://github.com/example/docs" }),
         )
@@ -404,7 +404,7 @@ async fn repositories_and_items_move_between_projects_without_stranding_work(poo
     let (status, moved) = app
         .call(
             Method::PATCH,
-            &format!("/orgs/SB/repositories/{}", repo["id"].as_str().unwrap()),
+            &format!("/orgs/AC/repositories/{}", repo["id"].as_str().unwrap()),
             &p.staff,
             Some(json!({ "project": "other" })),
         )
@@ -421,19 +421,19 @@ async fn empty_projects_go_the_last_one_stays_and_orgs_are_renamed(pool: PgPool)
     add_repository(&app, &p.staff, "main", "api").await;
 
     let (status, body) = app
-        .call(Method::DELETE, "/orgs/SB/projects/main", &p.staff, None)
+        .call(Method::DELETE, "/orgs/AC/projects/main", &p.staff, None)
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let (status, _) = app
-        .call(Method::DELETE, "/orgs/SB/projects/spare", &p.reporter, None)
+        .call(Method::DELETE, "/orgs/AC/projects/spare", &p.reporter, None)
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app
-        .call(Method::DELETE, "/orgs/SB/projects/spare", &p.staff, None)
+        .call(Method::DELETE, "/orgs/AC/projects/spare", &p.staff, None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = app
-        .call(Method::DELETE, "/orgs/SB/projects/spare", &p.staff, None)
+        .call(Method::DELETE, "/orgs/AC/projects/spare", &p.staff, None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -450,7 +450,7 @@ async fn empty_projects_go_the_last_one_stays_and_orgs_are_renamed(pool: PgPool)
     let (status, renamed) = app
         .call(
             Method::PATCH,
-            "/orgs/SB",
+            "/orgs/AC",
             &p.staff,
             Some(json!({ "name": "Globex" })),
         )
@@ -458,12 +458,12 @@ async fn empty_projects_go_the_last_one_stays_and_orgs_are_renamed(pool: PgPool)
     assert_eq!(status, StatusCode::OK, "{renamed}");
     assert_eq!(
         (renamed["key"].as_str(), renamed["name"].as_str()),
-        (Some("SB"), Some("Globex"))
+        (Some("AC"), Some("Globex"))
     );
     let (status, _) = app
         .call(
             Method::PATCH,
-            "/orgs/SB",
+            "/orgs/AC",
             &p.reporter,
             Some(json!({ "name": "X" })),
         )
@@ -471,7 +471,7 @@ async fn empty_projects_go_the_last_one_stays_and_orgs_are_renamed(pool: PgPool)
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // A removed route is a 404, not the app's page.
-    let (status, body) = app.get("/projects/SB/runners", &p.staff).await;
+    let (status, body) = app.get("/projects/AC/runners", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], "not_found");
 }
@@ -480,10 +480,10 @@ async fn empty_projects_go_the_last_one_stays_and_orgs_are_renamed(pool: PgPool)
 async fn a_project_takes_a_new_slug_and_keeps_what_it_holds(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    add_repository(&app, &p.staff, "main", "gym-app").await;
+    add_repository(&app, &p.staff, "main", "web-app").await;
     let (_, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Log a set", "kind": "feature" }),
         )
@@ -496,7 +496,7 @@ async fn a_project_takes_a_new_slug_and_keeps_what_it_holds(pool: PgPool) {
         async move {
             app.call(
                 Method::PATCH,
-                &format!("/orgs/SB/projects/{slug}"),
+                &format!("/orgs/AC/projects/{slug}"),
                 &staff,
                 Some(body),
             )
@@ -513,13 +513,13 @@ async fn a_project_takes_a_new_slug_and_keeps_what_it_holds(pool: PgPool) {
     let (status, gym) = patch("main", json!({ "slug": "gym", "name": "Gym app" })).await;
     assert_eq!(status, StatusCode::OK, "{gym}");
     assert_eq!(gym["slug"], "gym");
-    assert_eq!(gym["repositories"][0]["name"], "gym-app");
+    assert_eq!(gym["repositories"][0]["name"], "web-app");
     assert_eq!(gym["repositories"][0]["project"], "gym");
     let key = item["key"].as_str().unwrap();
     assert_eq!(
         app.item(key, &p.staff).await["project"],
         json!({ "slug": "gym", "name": "Gym app" })
     );
-    let (status, _) = app.get("/orgs/SB/items?project=main", &p.staff).await;
+    let (status, _) = app.get("/orgs/AC/items?project=main", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

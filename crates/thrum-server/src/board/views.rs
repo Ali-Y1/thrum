@@ -177,7 +177,7 @@ pub struct ItemSummary {
     pub blocked_by: Vec<WaitView>,
     /// Some link still holds its build.
     pub blocked: bool,
-    /// The branch its build commits to: `thrum/sb-12`, `thrum/sb-12.1` (`cairn/…` for
+    /// The branch its build commits to: `thrum/ac-12`, `thrum/ac-12.1` (`cairn/…` for
     /// one filed by an earlier version).
     pub branch: String,
     /// Its decisions staff have not answered yet: 0 for reporters and testers.

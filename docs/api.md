@@ -10,7 +10,7 @@ snake_case names of `schemas/workflow.v1.json` and `schemas/artifact.v1.json`.
 Every error is
 
 ```json
-{ "error": "not_found", "message": "item SB-12 not found", "details": [] }
+{ "error": "not_found", "message": "item AC-12 not found", "details": [] }
 ```
 
 | Status | `error` |
@@ -189,7 +189,7 @@ by staff without one is *internal*.
 | POST | `/orgs/{key}/related/tune` | staff | `{}` | 202 `{ "tuning_id" }`: a run judges, scores and proposes in the background and ends as a `related_tuned` org event. 409 while one runs, or with embeddings off |
 | PATCH | `/orgs/{key}/related/tunings/{id}` | staff | `{ "status": "accepted" \| "rejected" }` | `RelatedTuning`. Accepting makes its floor and identifier rule the org's setting. 409 for a run that is not `proposed`, and for one proposed against another setting than the current one (it becomes `stale`). 422 for another status |
 | PATCH | `/orgs/{key}/sort/proposals/{id}` | staff | `{ "status": "accepted" \| "rejected", "note"?, "file"?: SortFile }` | `SortProposal`. Accepting saves the draft, or `file` (staff's edit, validated like any sort file: 422 lists every problem), as the org's next sort file version, created by the caller; `edited` says the file differed from the draft. 409 for a proposal that is not `proposed`, and for a `stale` one (the sort file changed since it was drafted). `file` with `rejected` is 422 |
-| PUT | `/orgs/{key}/dispatch` | staff | `{ "repo": "owner/name", "workflow": "thrum-station.yml", "ref": "main", "token_env": "THRUM_GITHUB_TOKEN" }` or `null` | the same: queued jobs labelled `github` start that workflow with input `job_id`; the token is the org secret named `token_env`, else that variable on the board's host (a `CAIRN_*` name reads its `THRUM_*` twin when it is unset, and the other way round) |
+| PUT | `/orgs/{key}/dispatch` | staff | `{ "repo": "owner/name", "workflow": "thrum-station.yml", "ref": "main", "token_env": "THRUM_GITHUB_TOKEN" }` or `null` | the same: queued jobs labelled `github` start that workflow with input `job_id`; the token is the org secret named `token_env`, else that variable on the board's host |
 | GET | `/orgs/{key}/secrets` | staff | — | `[Secret]`, by name: never a value. 409 without `THRUM_SECRETS_KEY` on the board's host |
 | PUT | `/orgs/{key}/secrets/{name}` | staff | query `project` (a slug: that project's secret, else the org's); `{ "value"?, "stations": [station kind], "sessions"?: bool, "connections"?: bool }` | `Secret`. With `value`: set it, or rotate it when it exists; without: change who receives it and keep the value (422 for a new one). `connections`: a connection may name it as `${NAME}`; left out, an existing secret keeps its mark and a new one has none. 422 lists every problem: the name (an environment variable, capitals, digits and `_`, at most 64; not `PATH`, `HOME`, `LD_*` …), neither stations nor `connections` for a station secret, stations, sessions or connections for a board's own one (`THRUM_…`), an empty value, one over 16 KiB or holding NUL. 409 without the key |
 | DELETE | `/orgs/{key}/secrets/{name}` | staff | query `project` | 204; 404 when there is none. 409 without the key |
@@ -215,7 +215,7 @@ Runner        { "id", "name", "kind", "labels": [string], "paused": bool,
                 "last_seen_at": time | null }
 Secret        { "name", "project": slug | null (every project), "stations": [station kind],
                 "sessions": bool, "connections": bool (a connection may name it),
-                "board_own": bool (a CAIRN_… name, never delivered),
+                "board_own": bool (a THRUM_… name, never delivered),
                 "key_matches": bool (sealed with the board's current key),
                 "opens": bool (current or previous key; false: held back until set again),
                 "set_by": string | null, "set_at": time, "created_at": time }
@@ -310,8 +310,8 @@ first, then from its host.
 
 | Method | Path | Who | Body | Returns |
 |---|---|---|---|---|
-| GET | `/orgs/{key}/items` | member | query `state`, `space_id`, `project` (a slug), `epic`, `label`, `priority`, `kind`, `q`, `sort` (all optional) | `[ItemSummary]`, for staff most urgent first, then newest first; for reporters and testers newest first. `q`: words separated by spaces, each in the key, title or body (any case, `%` `_` `\` literal, at most 10). `label` (comma-separated) keeps the items carrying every one (any case), `priority` (comma-separated) those at any one, `kind` (comma-separated `bug`, `feature`, `task`, `epic`) those of any one. `sort`: `priority`, `newest`, `oldest`, `updated` or `key`. Every refused value is listed in one 422; `label`, `priority` and `sort=priority` are staff only (403). Items only, for staff too: a part is a row of its item (`parts`), never a card; `GET /items/SB-11.1` reads one. Staff's lists include epics, a reporter's or tester's their space's epics; a member is listed on its own too. `state` leaves epics out (they stand in no column). `epic` is staff only (403): `epic=SB-25` lists that epic's members (404 for no such item, 422 for an item that is not an epic); `epic=none` the items that are not epics and belong to no epic |
-| GET | `/orgs/{key}/search` | member (a chat token too, as its owner) | query `q` (1–2,000 characters), `limit` (1–20, default 10) | `[{ "item": ItemSummary, "similarity": float \| null }]`, best first: the items the caller may see most like the text, ranked as a station's own search (`/runner/jobs/{id}/search`; "Related items by meaning"): those naming one of its identifiers (a key such as `SB-12`, a code such as `TI123456`, `api#351`) first, then by meaning (the text embedded by the board's model, at or above `THRUM_EMBEDDINGS_MIN_SIMILARITY`), else by its words when the board does not embed or the embedding call fails. `similarity` is `null` for an item found by an identifier or by words. Staff search every item of the org; a reporter or tester their own space's only, never an internal one, so a chat finds exactly what its owner may see. Items only, as in the list: no part (a row of its item), no epic, no item closed as a duplicate (its original stands for it). `item` is the list's `ItemSummary`, staff's fields empty for others. One embedding call per search, not counted in the org's spend (as a station's own search). Every refused value is listed in one 422 (`q` empty or longer than 2,000 characters, `limit` outside 1–20). By meaning at or above the question's floor and then by every word, as the org's chat file's `search` says (defaults when it has none, "Search by meaning") |
+| GET | `/orgs/{key}/items` | member | query `state`, `space_id`, `project` (a slug), `epic`, `label`, `priority`, `kind`, `q`, `sort` (all optional) | `[ItemSummary]`, for staff most urgent first, then newest first; for reporters and testers newest first. `q`: words separated by spaces, each in the key, title or body (any case, `%` `_` `\` literal, at most 10). `label` (comma-separated) keeps the items carrying every one (any case), `priority` (comma-separated) those at any one, `kind` (comma-separated `bug`, `feature`, `task`, `epic`) those of any one. `sort`: `priority`, `newest`, `oldest`, `updated` or `key`. Every refused value is listed in one 422; `label`, `priority` and `sort=priority` are staff only (403). Items only, for staff too: a part is a row of its item (`parts`), never a card; `GET /items/AC-11.1` reads one. Staff's lists include epics, a reporter's or tester's their space's epics; a member is listed on its own too. `state` leaves epics out (they stand in no column). `epic` is staff only (403): `epic=AC-25` lists that epic's members (404 for no such item, 422 for an item that is not an epic); `epic=none` the items that are not epics and belong to no epic |
+| GET | `/orgs/{key}/search` | member (a chat token too, as its owner) | query `q` (1–2,000 characters), `limit` (1–20, default 10) | `[{ "item": ItemSummary, "similarity": float \| null }]`, best first: the items the caller may see most like the text, ranked as a station's own search (`/runner/jobs/{id}/search`; "Related items by meaning"): those naming one of its identifiers (a key such as `AC-12`, a code such as `TI123456`, `api#351`) first, then by meaning (the text embedded by the board's model, at or above `THRUM_EMBEDDINGS_MIN_SIMILARITY`), else by its words when the board does not embed or the embedding call fails. `similarity` is `null` for an item found by an identifier or by words. Staff search every item of the org; a reporter or tester their own space's only, never an internal one, so a chat finds exactly what its owner may see. Items only, as in the list: no part (a row of its item), no epic, no item closed as a duplicate (its original stands for it). `item` is the list's `ItemSummary`, staff's fields empty for others. One embedding call per search, not counted in the org's spend (as a station's own search). Every refused value is listed in one 422 (`q` empty or longer than 2,000 characters, `limit` outside 1–20). By meaning at or above the question's floor and then by every word, as the org's chat file's `search` says (defaults when it has none, "Search by meaning") |
 | POST | `/orgs/{key}/items` | anyone the workflow lets file | `{ "title", "body", "kind": "bug" \| "feature" \| "task" \| "epic", "project"?, "space_id"?, "context"?: {string: string}, "files"?: [FileRef], "priority"?: Priority, "labels"?: [string] }` | `Item`. `priority` and `labels` are staff only (403), recorded as their own timeline entries. `project` is a slug, required unless the org has exactly one project. A reporter or tester files for their own space; staff may name one, or none for an internal item. `client_id`, the old name, is 422, never read as none. `files` (uploaded first) open the conversation, before any station reads it. `kind: "epic"` is staff only (403) and takes `title`, `body` (the goal), `project` and optionally `space_id` (none: internal): `files` or `context` is 422, each listed, and a `space_id` that is no space of the org is 422. Filing an epic queues no station ("Epics") |
 | GET | `/items/{item_key}` | who may see it | — | `Item` |
 | POST | `/items/{item_key}/follow-ups` | who may see it, and whom the workflow lets file | `{ "title", "body"?, "context"?: {string: string}, "files"?: [FileRef] }` | `Item` (the follow-up). Reports a problem with an item in Ship or closed as done: a new `bug` that follows it up (`follows_up`), filed by the caller in the item's project and space, never a part or an epic. It joins the item's epic unless that is closed as won't do (a done epic reopens, `epic_added` and `epic_reopened` as for any member); `follow_up` goes on both timelines; the item's conversation gets `<follow-up key> reports a problem with this after release <tag>` (`since it shipped` before a release) and the follow-up's opens with `Follow-up of <key>: <title> (released in <tag>)`, with the `files`, both in the caller's name. Then intake runs as for any item. A hidden item is 404; every broken rule is a 422 listing them all ("Follow-ups") |
@@ -335,7 +335,7 @@ first, then from its host.
 | POST | `/items/{item_key}/decisions/{id}/answer` | staff | `{ "choice"?: int, "other"?: string, "note"?: string, "lesson"?: bool }` | `Item`. Answers decision `id` of this item: exactly one of `choice` (an option's index, from 0) and `other` (a non-empty answer of one's own, only when the decision's `other` is true), else 422. 409 when the decision is not open; 404 when the item has no such decision. Answering the last open blocking decision of an artifact runs its station again at once, as a send back whose feedback lists that artifact's answers. `lesson: true` proposes a lesson for that station ("Decisions") |
 | PUT | `/items/{item_key}/contract` | staff | `{ "directive", "context", "verification" }` | `Item` |
 | PUT | `/items/{item_key}/thinking` | staff | `{ "station": StationKind, "model"?: string \| null, "effort"?: Effort \| null }` | `Item`. Staff choose what a station runs with on this item, not capped by its step. An absent field stays as it is, `null` clears it; a half staff did not set is the step's own. With both cleared, what an artifact asked applies again. The timeline says `thinking`. 422 when the station is not in the workflow or does not run on this item (build, check and review run on parts; the others on the item) |
-| POST | `/items/{item_key}/parts` | staff | `{ "parts": [{ "title", "repository", "tasks", "after"?: [int \| { "part", "wait": "stack" \| "merged" }], "pull_request"?: url }] }` | `Item` (the parent). Splits an item by hand, or adds parts to one already split. The parts are keyed `SB-11.1`, `SB-11.2` on. A bare number in `after` waits for that part to be merged. At least two parts for a first split. A part naming a pull request the item links takes it over; its build does not run again. 422 for an item that is a part, that is not in Build, or a part that stacks on two parts of its repository |
+| POST | `/items/{item_key}/parts` | staff | `{ "parts": [{ "title", "repository", "tasks", "after"?: [int \| { "part", "wait": "stack" \| "merged" }], "pull_request"?: url }] }` | `Item` (the parent). Splits an item by hand, or adds parts to one already split. The parts are keyed `AC-11.1`, `AC-11.2` on. A bare number in `after` waits for that part to be merged. At least two parts for a first split. A part naming a pull request the item links takes it over; its build does not run again. 422 for an item that is a part, that is not in Build, or a part that stacks on two parts of its repository |
 | POST | `/items/{item_key}/blockers` | staff | `{ "blocker": item key, "until": "stack" \| "merged" \| "verified" \| "released" }` | `Item`. The item's build waits until the blocker gets there, or for `stack` until the blocker's build passed; a link already there takes the new kind. A queued build no one took is cancelled while the link holds it, and the build is queued once it no longer does. Two parts of one item stack or wait for `merged` only; a stack is between parts of one item, on at most one part of its repository. 422 for a cycle, an item and its own part, or another org |
 | POST | `/items/{item_key}/unblock` | staff | `{ "blocker": item key, "reason" }` | `Item`. Drops the link, with the reason kept on the timeline; the build is queued when nothing else holds it |
 | GET | `/artifacts/{id}` | who may see its item | — | the `artifact/v2` or `artifact/v3` document, as the run wrote it; a reporter or tester gets it without its `decisions` |
@@ -343,7 +343,7 @@ first, then from its host.
 
 ```
 State       "plan" | "spec" | "build" | "review" | "test" | "ship" | "close"   // the columns, in order
-ItemSummary { "key": "SB-12", "title", "kind": "bug" | "feature" | "task" | "epic",
+ItemSummary { "key": "AC-12", "title", "kind": "bug" | "feature" | "task" | "epic",
               "state": State | EpicState,               // an epic's own state, never a column
               "outcome": "done" | "wont_do" | null,     // how a closed item ended; null for an epic
               "waiting": Waiting | null,                // null while a station works on it
@@ -361,7 +361,7 @@ ItemSummary { "key": "SB-12", "title", "kind": "bug" | "feature" | "task" | "epi
               "parts": [PartRow],       // staff only: the item's card shows its parts as rows
               "blocked_by": [{ "key", "title", "state", "until": Until, "reached": bool }],
               "blocked": bool,          // some link still holds its build
-              "branch": string,         // its build's branch: "thrum/sb-12", "thrum/sb-12.1"; "cairn/…" when filed by an earlier version
+              "branch": string,         // its build's branch: "thrum/ac-12", "thrum/ac-12.1"
               "decisions_open": int,    // its decisions not answered yet; 0 for reporters and testers
               "epic": { "key", "title" } | null,   // the epic it belongs to; null for a reporter or tester who cannot see it
               "progress": Progress | null,         // an epic's, derived from the members the caller sees; null for other items
@@ -376,7 +376,7 @@ Progress    { "total", "closed_done", "closed_wont_do",
               "held",                   // open members a station holds (needs_human, fail or error), or one of their parts
               "working",                // open members with a queued or leased job, on them or a part
               "needs_you" }             // open members whose Member.needs_you is true for the caller
-PartRow     { "key": "SB-12.1", "title", "number", "repository", "state", "outcome",
+PartRow     { "key": "AC-12.1", "title", "number", "repository", "state", "outcome",
               "after": [item key],      // the siblings it waits for: the graph
               "waits": [{ "key", "until": "stack" | "merged", "reached": bool }],   // the same edges, how
               "blocked": bool, "working": bool,
@@ -640,7 +640,7 @@ Refused: a tier or `default` naming a model not in `models`; a model priced abov
 an action a role could not take by hand (`move`, `priority`, `labels` for a reporter or tester;
 `follow_up` is anyone's who sees the shipped item); duplicate complexities; a
 `timezone` PostgreSQL does not know. `effort` is passed as Claude Code's `--effort`.
-`docs/examples/chat-example.json` is SB's; the default is `claude-sonnet-5-5` at `medium`.
+`docs/examples/chat-example.json` is AC's; the default is `claude-sonnet-5-5` at `medium`.
 
 ### A turn
 
@@ -721,7 +721,7 @@ cap `daily_usd_micros_per_user`. A member's null is the file's value; 0 is no li
 |---|---|---|---|
 | POST | `/forge/github/{org_key}` | `X-Hub-Signature-256: sha256=<hmac of the body with the webhook secret>` | a GitHub webhook (`push`, `pull_request`, `release`, `ping`) |
 | POST | `/forge/github-app` | `X-Hub-Signature-256` with the GitHub App's webhook secret (`THRUM_GITHUB_APP_WEBHOOK_SECRET`) | the app's webhook, for every installation: routed to the org that connected the event's `installation.id` and handled as that org's own webhook; `installation` (`deleted`, `suspend`, `unsuspend`) and `installation_repositories` (`added`, `removed`) keep the board's record of the installation. An installation no org connected answers 200 with `ignored`. Orgs without the app keep their own webhook |
-| POST | `/handoff/{org_key}/reports` | `X-Thrum-Signature: sha256=<hmac of the body with the handoff secret>` (**deprecated:** `X-Cairn-Signature` is still read, for one release) | see below |
+| POST | `/handoff/{org_key}/reports` | `X-Thrum-Signature: sha256=<hmac of the body with the handoff secret>` | see below |
 
 A product's *Report a problem* button posts
 
@@ -736,7 +736,7 @@ A product's *Report a problem* button posts
 }
 ```
 
-and gets `{ "key": "SB-12", "login_code": "…" | null, "url": "…" }` — `url` opens the item in the app, when the board knows its public address (`THRUM_PUBLIC_URL`). `login_code` is null, and `url` a plain link to the item, for anyone who can sign in another way (staff, an admin, or an account with a password or a second factor) and for anyone who also belongs to another org. A product vouches for its own reporters, never for the board's staff or another org's people. `issued_at` must be within five minutes;
+and gets `{ "key": "AC-12", "login_code": "…" | null, "url": "…" }` — `url` opens the item in the app, when the board knows its public address (`THRUM_PUBLIC_URL`). `login_code` is null, and `url` a plain link to the item, for anyone who can sign in another way (staff, an admin, or an account with a password or a second factor) and for anyone who also belongs to another org. A product vouches for its own reporters, never for the board's staff or another org's people. `issued_at` must be within five minutes;
 the same `report_id` returns the same item. `space` is the company the reporter works for,
 created on its first report and matched by `external_id` after that. **Deprecated:** the
 same object under its old key `client` is still read, for one release; a report
@@ -750,7 +750,7 @@ releases of the last 90 days) is matched by its commits, never by keys in its no
 
 - **What it contains.** The commits GitHub's compare gives between the previous published
   release's tag of the repository and this one (`GET /repos/{owner}/{name}/compare/{prev}...{tag}`),
-  or every commit of the tag for a first release, with `CAIRN_GITHUB_TOKEN`.
+  or every commit of the tag for a first release, with `THRUM_GITHUB_TOKEN`.
 - **What it matches.** The pull requests that items and parts link whose merge commit is among
   them. The board keeps a pull request's merge commit from the `pull_request` `closed` event
   (`merge_commit_sha`) or the sync's read; when it does not know one for an item that is not
@@ -807,7 +807,7 @@ for `reporter` on an item they filed; a reporter for `reporter`; a tester for `t
 | verify, pass | in a project with `ship_on_verify`, the item moves to Ship once nothing else runs in Test ("Ship on verify"); otherwise it waits for a tester |
 | any, needs_human, with `decisions` (v3) | the decisions are kept as *blocking*: the item is held until staff answer them, and answering the last one runs the station again with the answers ("Decisions") |
 | plan or spec, pass, with `decisions` (v3) | the decisions are kept as *open*: approving that plan or spec is 409 until each is answered |
-| spec, pass, with `parts` | approving it files the parts (`SB-11.1` on, each in Build) and queues the builds of those that wait for nothing; the parent builds nothing. Each part's build gets its `parts[].thinking`, else the spec's `next` |
+| spec, pass, with `parts` | approving it files the parts (`AC-11.1` on, each in Build) and queues the builds of those that wait for nothing; the parent builds nothing. Each part's build gets its `parts[].thinking`, else the spec's `next` |
 
 A move out of a column cancels that column's open runs. Close runs the close station only for
 an item that will not be done.
@@ -839,7 +839,7 @@ an item that will not be done.
   `auto_fix_exhausted` with those findings. Staff send the build or the review back (the count
   starts again), skip the review, or move the item.
 - **Off** (the default), a failing review holds the item in Review, and Build → Review waits for
-  the pull request's `ready_for_review` or staff, as before. On for org SB's acme project
+  the pull request's `ready_for_review` or staff, as before. On for org AC's acme project
   (migration 0019).
 
 ```
@@ -1088,14 +1088,14 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
 - **The sort's.** A passing sort asks an open decision for each label group it is
   unsure of. It waits for nothing; answering it sets the label as staff ("Sort").
 - **Parts.** A decision belongs to the item or part its station ran on: a part's build asks on
-  the part (`GET /items/SB-11.1`, answered at `/items/SB-11.1/decisions/{id}/answer`), and the
+  the part (`GET /items/AC-11.1`, answered at `/items/AC-11.1/decisions/{id}/answer`), and the
   org's list names the part's key.
 
 ### Epics
 
 - **What an epic is.** An item of kind `epic`, filed by staff in one project, with a title and a
   body (the goal, the scope, what "done" means). It takes a number from the org's sequence
-  (`SB-25`), runs **no stations** (no job is ever queued for it, a runner never leases one,
+  (`AC-25`), runs **no stations** (no job is ever queued for it, a runner never leases one,
   insights and the cap never count it), has no conversation, no contract, no thinking and no
   links, and stands in no column. The forge ignores its key. Asking it for anything a column
   needs (a station, a send back, a claim, a message, a contract, a blocker) is 422.
@@ -1136,10 +1136,10 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
   by-hand `epic_reopened` show on an epic they read, and `space` never shows.
 - **On the board.** Each reader chooses per epic whether its members stand in the
   columns (the default) or stay grouped on its card: `ItemSummary.in_columns`, set with
-  `PUT /me/epic-board` `{ "in_columns": { "SB-25": false } }` (1 to 200 keys; every key must be
+  `PUT /me/epic-board` `{ "in_columns": { "AC-25": false } }` (1 to 200 keys; every key must be
   an epic the caller reads, else 422 listing each bad key as `"<key>: no epic you can read"`, in
   the order sent, and nothing is stored). It is a view preference: no timeline entry, no event.
-  The apps filter the board to one epic (`?epic=SB-25` in their address) or to items in no
+  The apps filter the board to one epic (`?epic=AC-25` in their address) or to items in no
   epic from the list they hold, and colour each epic by its key's number modulo six slots.
 - **Jobs.** Every job on a member carries the epic in `job/v3` `epic`: `{ key, title, goal,
   members: [{ key, title, state }] }`, `goal` being the epic's body and `members` the other
@@ -1184,7 +1184,7 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
 - **By the original's standing.** Open (Ship included) or closed as won't do, with `fail` or by
   staff: the item moves to Close as won't do with `duplicate_of_id` set, no close station runs,
   `duplicate` goes on both timelines, and the item's conversation gets the assistant's line
-  ("Closed as a duplicate of SB-4: …", or the won't do ruling and its reason). Closed as done:
+  ("Closed as a duplicate of AC-4: …", or the won't do ruling and its reason). Closed as done:
   never closed; the item follows the original up (`follows_up`) unless it already follows an
   item up, `follow_up` with `possible_regression` goes on both timelines, and the original's
   conversation says `<key> reports what may be a regression of this after release <tag>`.
@@ -1202,18 +1202,18 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
   a space's item, the spaces' ones for an internal item) by meaning, at a similarity of 0.85 or
   more (nothing without a vector), and
   asks staff an open, non-blocking decision on the triage's artifact for each of the best two
-  not asked before (key `duplicate-of-<key>`; a dropped one is asked again): "SB-9 may
-  duplicate SB-4 (internal): <title>. Is it the same problem?", options "Same problem: close
-  SB-9 as its duplicate" (as the `PUT`) and "Different problem" (nothing). It proposes no
+  not asked before (key `duplicate-of-<key>`; a dropped one is asked again): "AC-9 may
+  duplicate AC-4 (internal): <title>. Is it the same problem?", options "Same problem: close
+  AC-9 as its duplicate" (as the `PUT`) and "Different problem" (nothing). It proposes no
   lesson (422 with `lesson`). A station's own blocking decisions rerun it once they are
   answered, whatever board decisions stay open.
 
 ### Parts
 
-- **Parts are rows.** A part's key is its item's key and its number, `SB-11.1`; it never takes
-  a number from the org's counter, so the next item is still `SB-12`. Lists show items only;
+- **Parts are rows.** A part's key is its item's key and its number, `AC-11.1`; it never takes
+  a number from the org's counter, so the next item is still `AC-12`. Lists show items only;
   the parent's `parts` are its rows. A part keeps its own state, pull request, build, check and
-  review, and `GET /items/SB-11.1` reads it. Its branch is `thrum/sb-11.1` (a part filed by an earlier version keeps the one it was built on, `cairn/sb-14`, and one filed by an earlier version `cairn/sb-11.1`); the job says it (`item.branch`).
+  review, and `GET /items/AC-11.1` reads it. Its branch is `thrum/ac-11.1`; the job says it (`item.branch`).
 - **Stacks.** A `stack` wait between two parts in one repository holds the upper part's build
   until the lower part's build passed; its job's repository `base` is then the lower part's
   branch, until that part is merged. In another repository a stack holds nothing. A part stacks
@@ -1247,7 +1247,7 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
   carries `item.part_of`. A job on a parent carries `item.parts`. A job on an item that waits
   carries `item.blocked_by`.
 - **How the forge finds a part.** A `pull_request` event also moves the items that link that
-  pull request, so a build's branch (`thrum/sb-11.1`) needs no key the case-exact scan reads.
+  pull request, so a build's branch (`thrum/ac-11.1`) needs no key the case-exact scan reads.
 
 ### Thinking
 
@@ -1267,7 +1267,7 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
 
 - **The sort file** (`GET|PUT /orgs/{key}/sort`, staff only, a new version per save; `thrumctl
   sort show|set`). An org without one is never sorted. Parsing is strict; every problem is
-  listed in one 422. `docs/examples/sort-example.json` is SB's.
+  listed in one 422. `docs/examples/sort-example.json` is AC's.
 
   ```
   SortFile   { "model"?: string (default "typesafe/jev-1.13"),
@@ -1313,7 +1313,7 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
   once). Before a plan, spec, build or review job can be leased: the job waits for its item's
   sort at most the file's `timeout_seconds` + 10 s (30 s by default), then goes with what the
   item has (`/runner/lease` and the GitHub dispatch
-  skip it meanwhile). By hand: `POST /items/{key}/sort`, `thrumctl sort run SB-12`. Epics and
+  skip it meanwhile). By hand: `POST /items/{key}/sort`, `thrumctl sort run AC-12`. Epics and
   parts are never sorted; a part's jobs read its parent's sort.
 - **Staff only.** Sort artifacts, their decisions and the `by: "sort"` entries; a reporter or
   tester sees none (an artifact is 404 to them).
@@ -1361,7 +1361,7 @@ Connections { "servers": { name: server (its ${NAME}s kept) }, "tools": [Claude 
 `artifact/v3` and `job/v3` (`schemas/*.v3.json`) sit beside the frozen `v2` files; both
 versions parse strictly, by their `schema`, and a `v2` document never carries a `v3` field.
 
-- **Part keys.** A part's key is its item's key and its number, `SB-11.1`; `v3` documents carry
+- **Part keys.** A part's key is its item's key and its number, `AC-11.1`; `v3` documents carry
   it wherever a key appears (`item`, `part_of`, `parts`, `blocked_by`, `related`). `v2` keys are
   plain.
 - **`artifact/v3`.** `next: { model?, effort? }`, on a passing artifact only: what it asks of the

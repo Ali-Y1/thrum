@@ -4,7 +4,7 @@ use std::io::Read as _;
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use thrum_cli::{Answer, Api, Config};
 use thrum_protocol::{Effort, Thinking, Verdict};
 
@@ -430,7 +430,7 @@ enum ChatCommand {
     },
     /// Propose a write in a chat turn, as its agent does with the chat token in THRUM_TOKEN:
     /// ACTION is one ChatAction as JSON (`-` reads standard input), e.g.
-    /// '{"kind":"say","item":"SB-12","body":"…"}'. It is done only once the person confirms it.
+    /// '{"kind":"say","item":"AC-12","body":"…"}'. It is done only once the person confirms it.
     Propose { turn: uuid::Uuid, action: String },
     /// A member's chat limits: messages per chat, cost per chat, cost per day,
     /// over the chat file's defaults. Without a flag, shows them. A value is a number (0: no
@@ -538,8 +538,8 @@ enum EpicAction {
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Show these epics' members in the board's columns, tagged with their epic (the default;
-    /// ADR-0041). Your own board only; anyone who reads the epic.
+    /// Show these epics' members in the board's columns, tagged with their epic (the
+    /// default). Your own board only; anyone who reads the epic.
     Columns(EpicChoice),
     /// Keep these epics' members grouped on their epic's card, out of the columns.
     /// Your own board only; anyone who reads the epic.
@@ -657,7 +657,7 @@ enum SecretAction {
     /// piped, else from a prompt.
     Set {
         org: String,
-        /// An environment variable name, e.g. STAGE_TOKEN; THRUM_… and CAIRN_… names are the board's own.
+        /// An environment variable name, e.g. STAGE_TOKEN; THRUM_… names are the board's own.
         name: String,
         /// The station kinds whose jobs receive it (verify, build, …); repeat it.
         #[arg(long = "station")]
@@ -851,9 +851,7 @@ fn open_browser(url: &str) {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // A setup from before the rename reads its CAIRN_* variables.
-    let cli = Cli::from_arg_matches(&thrum_runner::legacy_env::adopt(Cli::command()).get_matches())
-        .unwrap_or_else(|e| e.exit());
+    let cli = Cli::parse();
     match cli.command {
         Command::Login {
             server,
@@ -1546,7 +1544,7 @@ async fn main() -> anyhow::Result<()> {
                     };
                     let action: serde_json::Value = serde_json::from_str(&text).context(
                         "the action is not JSON: one object such as \
-                         {\"kind\":\"say\",\"item\":\"SB-12\",\"body\":\"…\"}",
+                         {\"kind\":\"say\",\"item\":\"AC-12\",\"body\":\"…\"}",
                     )?;
                     let proposal = thrum_cli::chat_propose(&api, turn, action).await?;
                     print!("{}", thrum_cli::proposal_text(&proposal));

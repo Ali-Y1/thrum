@@ -162,7 +162,7 @@ impl TestApp {
     }
 }
 
-/// Org SB with two spaces, a reporter and a tester at Acme, a reporter
+/// Org AC with two spaces, a reporter and a tester at Acme, a reporter
 /// at Globex, a staff member, and two runners: one with any label (`device`) and one that
 /// builds (`build`).
 pub struct Org {
@@ -180,7 +180,7 @@ pub struct Org {
 }
 
 pub async fn org(app: &TestApp) -> Org {
-    org_with(app, json!({ "key": "SB", "name": "Sample books" })).await
+    org_with(app, json!({ "key": "AC", "name": "Sample books" })).await
 }
 
 pub async fn org_with(app: &TestApp, body: Value) -> Org {
@@ -369,15 +369,15 @@ pub async fn answer(
     leased
 }
 
-/// File SB-1; the conversation validates it, its plan passes, staff approve the plan, its
-/// spec passes. SB-1 then waits in Spec for its approval, with no job open.
+/// File AC-1; the conversation validates it, its plan passes, staff approve the plan, its
+/// spec passes. AC-1 then waits in Spec for its approval, with no job open.
 pub async fn accepted(app: &TestApp, p: &Org) {
     use thrum_protocol::StationKind::{Plan, Spec, Triage};
     file(app, p, &p.reporter, "Totals outside the box").await;
     answer(app, &p.runner, Triage, Verdict::Pass, TRIAGE_PASS).await;
     answer(app, &p.runner, Plan, Verdict::Pass, PLAN_PASS).await;
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     answer(app, &p.runner, Spec, Verdict::Pass, SPEC_PASS).await;

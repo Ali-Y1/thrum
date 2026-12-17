@@ -77,11 +77,8 @@ pub async fn report(
     let org = db::org_by_key(&mut tx, &key)
         .await?
         .ok_or_else(|| AppError::not_found("no such org"))?;
-    // Deprecated: a product made before the rename signs with X-Cairn-Signature, read for
-    // one release.
     let signature = headers
         .get("x-thrum-signature")
-        .or_else(|| headers.get("x-cairn-signature"))
         .and_then(|v| v.to_str().ok());
     if !signature_matches(&org.handoff_secret, &body, signature) {
         return Err(AppError {

@@ -38,7 +38,7 @@ const proposalJson = (over: Record<string, unknown> = {}) => ({
       draft: { agree: 35, auto_set: 32, auto_set_agree: 31 },
     },
   ],
-  regressions: [{ item: 'SB-9', question: 'label:type', source: 'confirmed', truth: 'error', draft: 'feature' }],
+  regressions: [{ item: 'AC-9', question: 'label:type', source: 'confirmed', truth: 'error', draft: 'feature' }],
   reasons: [{ change: 'threshold', reason: 'Fewer wrong labels set by themselves.' }],
   examples: 40,
   cost_usd_micros: 81000,
@@ -53,11 +53,11 @@ const proposalJson = (over: Record<string, unknown> = {}) => ({
 
 describe('sort tuning', () => {
   it('shows a proposal with its scores, regressions, reasons and changes, and accepts it edited', async () => {
-    let proposals = [proposalJson(), proposalJson({ id: 'p-0', status: 'rejected', decided_by: 'Ali' })];
+    let proposals = [proposalJson(), proposalJson({ id: 'p-0', status: 'rejected', decided_by: 'Kim' })];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/sort', () => sortJson(proposals.filter((p) => p.status === 'proposed').length))
-      .on('GET /orgs/SB/sort/proposals', () => proposals)
-      .on('PATCH /orgs/SB/sort/proposals/p-1', () => {
+      .on('GET /orgs/AC/sort', () => sortJson(proposals.filter((p) => p.status === 'proposed').length))
+      .on('GET /orgs/AC/sort/proposals', () => proposals)
+      .on('PATCH /orgs/AC/sort/proposals/p-1', () => {
         proposals = [proposalJson({ status: 'accepted', edited: true, accepted_version: 4 }), proposals[1]!];
         return proposals[0];
       });
@@ -66,11 +66,11 @@ describe('sort tuning', () => {
     expect(within(screen.getByTestId('tab.sort')).getByText('1')).toBeInTheDocument();
     const scores = screen.getByTestId('sort.scores');
     expect(scores).toHaveTextContent('label:type4030/40 · 75%36/40 · 90%29/36 · 81%35/40 · 88%32/40 · 80%');
-    expect(screen.getByTestId('sort.regressions')).toHaveTextContent('SB-9 · label:type (confirmed): error → feature');
+    expect(screen.getByTestId('sort.regressions')).toHaveTextContent('AC-9 · label:type (confirmed): error → feature');
     expect(screen.getByTestId('sort.reasons')).toHaveTextContent('threshold: Fewer wrong labels set by themselves.');
     expect(screen.getByTestId('sort.diff')).toHaveTextContent('- "threshold": 0.85,');
     expect(screen.getByTestId('sort.diff')).toHaveTextContent('+ "threshold": 0.9,');
-    expect(screen.getByTestId('sort.proposals.closed')).toHaveTextContent('rejected by Ali');
+    expect(screen.getByTestId('sort.proposals.closed')).toHaveTextContent('rejected by Kim');
 
     await user.click(screen.getByTestId('sort.proposal.edit'));
     const threshold = screen.getByTestId('sort.proposal.form.threshold');
@@ -79,8 +79,8 @@ describe('sort tuning', () => {
     await user.type(threshold, '0.8');
     await user.type(screen.getByTestId('sort.proposal.note'), 'A bit lower');
     await user.click(screen.getByTestId('sort.proposal.accept'));
-    await waitFor(() => expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')).toHaveLength(1));
-    expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')[0]!.body).toEqual({
+    await waitFor(() => expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')).toHaveLength(1));
+    expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')[0]!.body).toEqual({
       status: 'accepted',
       note: 'A bit lower',
       file: { ...draft, threshold: 0.8 },
@@ -90,11 +90,11 @@ describe('sort tuning', () => {
 
   it('rejects a proposal, tunes by hand, and says why a stale one cannot be accepted', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/sort', sortJson(1))
-      .on('GET /orgs/SB/sort/proposals', [proposalJson()])
-      .on('POST /orgs/SB/sort/tune', new Reply(202, { started: true }))
+      .on('GET /orgs/AC/sort', sortJson(1))
+      .on('GET /orgs/AC/sort/proposals', [proposalJson()])
+      .on('POST /orgs/AC/sort/tune', new Reply(202, { started: true }))
       .on(
-        'PATCH /orgs/SB/sort/proposals/p-1',
+        'PATCH /orgs/AC/sort/proposals/p-1',
         new Reply(409, {
           error: 'conflict',
           message: 'the sort file changed since this proposal was drafted: it is stale',
@@ -103,19 +103,19 @@ describe('sort tuning', () => {
       );
     const { user } = await renderApp(board, '/settings/sort');
     await user.click(await screen.findByTestId('sort.tune'));
-    await waitFor(() => expect(board.sent('POST /orgs/SB/sort/tune')).toHaveLength(1));
+    await waitFor(() => expect(board.sent('POST /orgs/AC/sort/tune')).toHaveLength(1));
     await user.click(screen.getByTestId('sort.proposal.reject'));
     await user.click(screen.getByText('Reject', { selector: 'button:not([data-testid])' }));
-    await waitFor(() => expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')).toHaveLength(1));
-    expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')[0]!.body).toEqual({ status: 'rejected' });
+    await waitFor(() => expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')).toHaveLength(1));
+    expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')[0]!.body).toEqual({ status: 'rejected' });
     expect(await screen.findByText(/it is stale/)).toBeInTheDocument();
   });
 
   it('accepts an edited draft uploaded as JSON', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/sort', sortJson(1))
-      .on('GET /orgs/SB/sort/proposals', [proposalJson()])
-      .on('PATCH /orgs/SB/sort/proposals/p-1', proposalJson({ status: 'accepted', edited: true, accepted_version: 4 }));
+      .on('GET /orgs/AC/sort', sortJson(1))
+      .on('GET /orgs/AC/sort/proposals', [proposalJson()])
+      .on('PATCH /orgs/AC/sort/proposals/p-1', proposalJson({ status: 'accepted', edited: true, accepted_version: 4 }));
     const { user } = await renderApp(board, '/settings/sort');
     await user.click(await screen.findByTestId('sort.proposal.edit'));
     const uploaded = { ...draft, threshold: 0.7, tuning: false };
@@ -126,20 +126,20 @@ describe('sort tuning', () => {
     expect(screen.getByTestId('sort.proposal.form.threshold')).toHaveValue('0.7');
     expect(screen.getByTestId('sort.proposal.form.tuning')).not.toBeChecked();
     await user.click(screen.getByTestId('sort.proposal.accept'));
-    await waitFor(() => expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')).toHaveLength(1));
-    expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')[0]!.body).toEqual({ status: 'accepted', file: uploaded });
+    await waitFor(() => expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')).toHaveLength(1));
+    expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')[0]!.body).toEqual({ status: 'accepted', file: uploaded });
   });
 
   it('accepts a draft unedited when the form is opened but nothing changes', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/sort', sortJson(1))
-      .on('GET /orgs/SB/sort/proposals', [proposalJson()])
-      .on('PATCH /orgs/SB/sort/proposals/p-1', proposalJson({ status: 'accepted', accepted_version: 4 }));
+      .on('GET /orgs/AC/sort', sortJson(1))
+      .on('GET /orgs/AC/sort/proposals', [proposalJson()])
+      .on('PATCH /orgs/AC/sort/proposals/p-1', proposalJson({ status: 'accepted', accepted_version: 4 }));
     const { user } = await renderApp(board, '/settings/sort');
     await user.click(await screen.findByTestId('sort.proposal.edit'));
     await user.click(screen.getByTestId('sort.proposal.accept'));
-    await waitFor(() => expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')).toHaveLength(1));
-    expect(board.sent('PATCH /orgs/SB/sort/proposals/p-1')[0]!.body).toEqual({ status: 'accepted' });
+    await waitFor(() => expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')).toHaveLength(1));
+    expect(board.sent('PATCH /orgs/AC/sort/proposals/p-1')[0]!.body).toEqual({ status: 'accepted' });
   });
 
   it('diffs lines as kept, removed and added', () => {
@@ -166,9 +166,9 @@ describe('the sort file form', () => {
   it('edits the file in the form and saves it with every field it did not show', async () => {
     const file = { ...base, priority: { instructions: 'How urgent?', criteria: { urgent: 'a', high: 'b', normal: 'c', low: 'd' } } };
     const board = new FakeBoard()
-      .on('GET /orgs/SB/sort', settings(file))
-      .on('GET /orgs/SB/sort/proposals', [])
-      .on('PUT /orgs/SB/sort', (r: Recorded) => settings(r.body, 4));
+      .on('GET /orgs/AC/sort', settings(file))
+      .on('GET /orgs/AC/sort/proposals', [])
+      .on('PUT /orgs/AC/sort', (r: Recorded) => settings(r.body, 4));
     const { user } = await renderApp(board, '/settings/sort');
     expect(await screen.findByTestId('sort.form.labels.0.name')).toHaveValue('type');
     expect(screen.getByTestId('sort.save')).toBeDisabled();
@@ -184,8 +184,8 @@ describe('the sort file form', () => {
     await user.type(screen.getByTestId('sort.form.thinking.levels.0.plan.model'), 'haiku');
     await user.selectOptions(screen.getByTestId('sort.form.thinking.levels.1.build.effort'), 'xhigh');
     await user.click(screen.getByTestId('sort.save'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/sort')).toHaveLength(1));
-    expect(board.sent('PUT /orgs/SB/sort')[0]!.body).toEqual({
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/sort')).toHaveLength(1));
+    expect(board.sent('PUT /orgs/AC/sort')[0]!.body).toEqual({
       ...file,
       labels: [{ name: 'type', instructions: 'What kind?', options: [{ label: 'error', criteria: 'Something is broken' }] }],
       priority: { instructions: 'How urgent?', criteria: { urgent: 'a', high: 'b', normal: 'c', low: 'd!' } },
@@ -210,8 +210,8 @@ describe('the sort file form', () => {
       ],
     };
     const board = new FakeBoard()
-      .on('GET /orgs/SB/sort', { version: null, file: null, key: false, open_proposals: 0 })
-      .on('PUT /orgs/SB/sort', (r: Recorded) => settings(r.body, 1));
+      .on('GET /orgs/AC/sort', { version: null, file: null, key: false, open_proposals: 0 })
+      .on('PUT /orgs/AC/sort', (r: Recorded) => settings(r.body, 1));
     const { user } = await renderApp(board, '/settings/sort');
     expect(await screen.findByText('No sort file: items are not sorted')).toBeInTheDocument();
     expect(screen.getByTestId('sort.save')).toBeDisabled();
@@ -239,8 +239,8 @@ describe('the sort file form', () => {
     }
 
     await user.click(screen.getByTestId('sort.save'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/sort')).toHaveLength(1));
-    expect(board.sent('PUT /orgs/SB/sort')[0]!.body).toEqual(uploaded);
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/sort')).toHaveLength(1));
+    expect(board.sent('PUT /orgs/AC/sort')[0]!.body).toEqual(uploaded);
     expect(await screen.findByText(/Version 1 by Sam/)).toBeInTheDocument();
   });
 });

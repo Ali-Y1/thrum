@@ -40,7 +40,7 @@ fn asking(job: &Leased, verdict: Verdict, body: &str, decisions: Vec<Decision>) 
 async fn pusher(app: &TestApp, p: &Org) -> String {
     let (status, r) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &p.staff,
             json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] }),
         )
@@ -49,11 +49,11 @@ async fn pusher(app: &TestApp, p: &Org) -> String {
     r["token"].as_str().unwrap().to_owned()
 }
 
-/// SB-1 in Build, its build leased by a runner that may push.
+/// AC-1 in Build, its build leased by a runner that may push.
 async fn building(app: &TestApp, p: &Org) -> (String, Leased) {
     accepted(app, p).await;
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     let runner = pusher(app, p).await;
@@ -87,7 +87,7 @@ fn id_of(item: &Value, key: &str) -> String {
 }
 
 async fn answer_it(app: &TestApp, token: &str, id: &str, body: Value) -> (StatusCode, Value) {
-    app.post(&format!("/items/SB-1/decisions/{id}/answer"), token, body)
+    app.post(&format!("/items/AC-1/decisions/{id}/answer"), token, body)
         .await
 }
 
@@ -116,7 +116,7 @@ async fn a_held_build_runs_again_once_its_last_decision_is_answered(pool: PgPool
     let (status, body) = submit(&app, &build, &asked).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["waiting"]["kind"], "held");
     assert_eq!(item["decisions_open"], 2);
     assert_eq!(open_ids(&item), ["migration", "adr-number"], "newest first");
@@ -238,10 +238,10 @@ async fn a_held_build_runs_again_once_its_last_decision_is_answered(pool: PgPool
     );
 
     // Answered decisions are history; the org lists them newest answer first.
-    let (_, open) = app.get("/orgs/SB/decisions", &p.staff).await;
+    let (_, open) = app.get("/orgs/AC/decisions", &p.staff).await;
     assert_eq!(open, json!([]));
     let (status, history) = app
-        .get("/orgs/SB/decisions?status=answered", &p.staff)
+        .get("/orgs/AC/decisions?status=answered", &p.staff)
         .await;
     assert_eq!(status, StatusCode::OK, "{history}");
     let keys: Vec<&str> = history
@@ -253,7 +253,7 @@ async fn a_held_build_runs_again_once_its_last_decision_is_answered(pool: PgPool
     assert_eq!(keys, ["migration", "adr-number"]);
     assert_eq!(
         history[0]["item"],
-        json!({ "key": "SB-1", "title": "Totals outside the box", "state": "build" })
+        json!({ "key": "AC-1", "title": "Totals outside the box", "state": "build" })
     );
     assert_eq!(history[0]["answer"]["other"], "Only on a copy of stage");
 }
@@ -284,12 +284,12 @@ async fn an_open_decision_on_a_passing_plan_waits_for_its_answer_before_approval
     );
     let (status, body) = submit(&app, &plan, &asked).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["waiting"]["kind"], "approval");
     assert_eq!(item["decisions"][0]["blocking"], false);
 
     let (status, refused) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert!(
@@ -307,7 +307,7 @@ async fn an_open_decision_on_a_passing_plan_waits_for_its_answer_before_approval
     assert_eq!(item["jobs"], json!([]));
     assert!(!kinds(&item).contains(&"sent_back".to_owned()));
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
 
@@ -340,22 +340,22 @@ async fn reporters_and_testers_never_see_or_answer_decisions(pool: PgPool) {
         vec![decision("scope", "Fix the PDF header too?", &["Yes", "No"])],
     );
     submit(&app, &plan, &asked).await;
-    let id = id_of(&app.item("SB-1", &p.staff).await, "scope");
+    let id = id_of(&app.item("AC-1", &p.staff).await, "scope");
 
     for token in [&p.reporter, &p.tester] {
-        let item = app.item("SB-1", token).await;
+        let item = app.item("AC-1", token).await;
         assert_eq!(item["decisions"], json!([]));
         assert_eq!(item["decisions_open"], 0);
         assert!(
             !kinds(&item).iter().any(|k| k.starts_with("decision_")),
             "{item}"
         );
-        let (_, listed) = app.get("/orgs/SB/items", token).await;
+        let (_, listed) = app.get("/orgs/AC/items", token).await;
         assert_eq!(listed[0]["decisions_open"], 0);
         let (status, artifact) = app.get(&format!("/artifacts/{}", asked.id), token).await;
         assert_eq!(status, StatusCode::OK);
         assert!(artifact.get("decisions").is_none(), "{artifact}");
-        let (status, _) = app.get("/orgs/SB/decisions", token).await;
+        let (status, _) = app.get("/orgs/AC/decisions", token).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _) = answer_it(&app, token, &id, json!({ "choice": 0 })).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -366,7 +366,7 @@ async fn reporters_and_testers_never_see_or_answer_decisions(pool: PgPool) {
     // Staff read the artifact whole, and the decision is still open.
     let (_, artifact) = app.get(&format!("/artifacts/{}", asked.id), &p.staff).await;
     assert_eq!(artifact["decisions"][0]["id"], "scope");
-    assert_eq!(app.item("SB-1", &p.staff).await["decisions_open"], 1);
+    assert_eq!(app.item("AC-1", &p.staff).await["decisions_open"], 1);
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -385,7 +385,7 @@ async fn an_answer_may_propose_a_lesson(pool: PgPool) {
         )],
     );
     submit(&app, &build, &asked).await;
-    let id = id_of(&app.item("SB-1", &p.staff).await, "adr-number");
+    let id = id_of(&app.item("AC-1", &p.staff).await, "adr-number");
     let (status, item) = answer_it(
         &app,
         &p.staff,
@@ -395,7 +395,7 @@ async fn an_answer_may_propose_a_lesson(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert!(kinds(&item).contains(&"lesson_proposed".to_owned()));
-    let (_, proposed) = app.get("/orgs/SB/lessons?status=proposed", &p.staff).await;
+    let (_, proposed) = app.get("/orgs/AC/lessons?status=proposed", &p.staff).await;
     assert_eq!(proposed.as_array().unwrap().len(), 1, "{proposed}");
     assert_eq!(proposed[0]["station"], "build");
     assert_eq!(
@@ -403,7 +403,7 @@ async fn an_answer_may_propose_a_lesson(pool: PgPool) {
         "When asked \"ADR-0037 is taken: which number?\", choose: Take the next free one. \
          Check open pull requests too."
     );
-    assert_eq!(proposed[0]["item_key"], "SB-1");
+    assert_eq!(proposed[0]["item_key"], "AC-1");
     assert_eq!(proposed[0]["artifact_id"], json!(asked.id));
     let lesson: Option<uuid::Uuid> =
         sqlx::query_scalar("SELECT lesson_id FROM decisions WHERE key = 'adr-number'")
@@ -428,14 +428,14 @@ async fn a_new_run_of_the_station_drops_its_open_decisions(pool: PgPool) {
         ],
     );
     submit(&app, &build, &asked).await;
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     let one = id_of(&item, "one");
     answer_it(&app, &p.staff, &one, json!({ "choice": 1 })).await;
 
     // Staff send the build back by hand: the decision still open is moot.
     let (status, item) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.staff,
             json!({ "station": "build", "feedback": "Start over." }),
         )
@@ -449,7 +449,7 @@ async fn a_new_run_of_the_station_drops_its_open_decisions(pool: PgPool) {
         .map(|d| (d["key"].as_str().unwrap(), d["status"].as_str().unwrap()))
         .collect();
     assert_eq!(statuses, [("two", "dropped"), ("one", "answered")]);
-    let (_, dropped) = app.get("/orgs/SB/decisions?status=dropped", &p.staff).await;
+    let (_, dropped) = app.get("/orgs/AC/decisions?status=dropped", &p.staff).await;
     assert_eq!(dropped.as_array().unwrap().len(), 1);
     assert_eq!(dropped[0]["key"], "two");
     let two = id_of(&item, "two");
@@ -465,7 +465,7 @@ async fn a_new_run_of_the_station_drops_its_open_decisions(pool: PgPool) {
 async fn the_org_lists_its_decisions_by_status_newest_first(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    // SB-1 and SB-2 each ask at their plan; SB-2's is newer.
+    // AC-1 and AC-2 each ask at their plan; AC-2's is newer.
     for title in ["First item", "Second item"] {
         file(&app, &p, &p.reporter, title).await;
         answer(
@@ -490,7 +490,7 @@ async fn the_org_lists_its_decisions_by_status_newest_first(pool: PgPool) {
         let (status, body) = submit(&app, &plan, &asked).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    let (status, open) = app.get("/orgs/SB/decisions?status=open", &p.staff).await;
+    let (status, open) = app.get("/orgs/AC/decisions?status=open", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{open}");
     let items: Vec<&str> = open
         .as_array()
@@ -498,16 +498,16 @@ async fn the_org_lists_its_decisions_by_status_newest_first(pool: PgPool) {
         .iter()
         .map(|d| d["item"]["key"].as_str().unwrap())
         .collect();
-    assert_eq!(items, ["SB-2", "SB-1"]);
+    assert_eq!(items, ["AC-2", "AC-1"]);
     assert_eq!(open[0]["question"], "Scope of Second item?");
     assert_eq!(open[0]["station"], "plan");
     assert_eq!(open[0]["item"]["state"], "plan");
     let (_, answered) = app
-        .get("/orgs/SB/decisions?status=answered", &p.staff)
+        .get("/orgs/AC/decisions?status=answered", &p.staff)
         .await;
     assert_eq!(answered, json!([]));
-    let (status, _) = app.get("/orgs/SB/decisions?status=banana", &p.staff).await;
+    let (status, _) = app.get("/orgs/AC/decisions?status=banana", &p.staff).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (_, summaries) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, summaries) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(summaries[0]["decisions_open"], 1);
 }

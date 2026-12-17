@@ -83,15 +83,15 @@ fn entries(item: &Value, kind: &str) -> Vec<Value> {
 async fn a_reporter_reports_a_problem_with_a_released_item(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Totals outside the box").await; // SB-1
-    stand(&app, "SB-1", "done").await;
-    let origin = app.item("SB-1", &p.reporter).await;
+    file(&app, &p, &p.reporter, "Totals outside the box").await; // AC-1
+    stand(&app, "AC-1", "done").await;
+    let origin = app.item("AC-1", &p.reporter).await;
     assert_eq!(origin["can_follow_up"], true);
     assert_eq!(origin["follow_ups"], json!([]));
     assert_eq!(origin["follows_up"], Value::Null);
 
-    let item = filed(&app, &p.reporter, "SB-1").await;
-    assert_eq!(item["key"], "SB-2");
+    let item = filed(&app, &p.reporter, "AC-1").await;
+    assert_eq!(item["key"], "AC-2");
     assert_eq!(item["kind"], "bug");
     assert_eq!(item["state"], "plan");
     assert_eq!(item["space"]["name"], "Acme");
@@ -99,37 +99,37 @@ async fn a_reporter_reports_a_problem_with_a_released_item(pool: PgPool) {
     assert_eq!(item["reporter"]["name"], "ana@acme.example");
     assert_eq!(
         item["follows_up"],
-        json!({ "key": "SB-1", "title": "Totals outside the box", "state": "close",
+        json!({ "key": "AC-1", "title": "Totals outside the box", "state": "close",
                 "outcome": "done", "released_version": "v1.5.0" })
     );
     // A follow-up in Plan is not followed up itself.
     assert_eq!(item["can_follow_up"], false);
-    let data = json!({ "origin": "SB-1", "follow_up": "SB-2", "released_version": "v1.5.0" });
+    let data = json!({ "origin": "AC-1", "follow_up": "AC-2", "released_version": "v1.5.0" });
     assert_eq!(entries(&item, "follow_up"), std::slice::from_ref(&data));
 
-    let origin = app.item("SB-1", &p.reporter).await;
+    let origin = app.item("AC-1", &p.reporter).await;
     assert_eq!(
         origin["follow_ups"],
-        json!([{ "key": "SB-2", "title": "Problem after release: Totals outside the box",
+        json!([{ "key": "AC-2", "title": "Problem after release: Totals outside the box",
                  "state": "plan", "outcome": null, "released_version": null }])
     );
     assert_eq!(entries(&origin, "follow_up"), [data]);
     // Both conversations say so, in the reporter's name.
     assert_eq!(
-        said(&app, &p, "SB-1").await.last().unwrap(),
-        "SB-2 reports a problem with this after release v1.5.0: Problem after release: Totals \
+        said(&app, &p, "AC-1").await.last().unwrap(),
+        "AC-2 reports a problem with this after release v1.5.0: Problem after release: Totals \
          outside the box"
     );
     assert_eq!(
-        said(&app, &p, "SB-2").await,
-        ["Follow-up of SB-1: Totals outside the box (released in v1.5.0)"]
+        said(&app, &p, "AC-2").await,
+        ["Follow-up of AC-1: Totals outside the box (released in v1.5.0)"]
     );
 
-    // Intake runs, and its job carries what SB-1 shipped as.
+    // Intake runs, and its job carries what AC-1 shipped as.
     let triage = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(triage.job.item.key.to_string(), "SB-2");
-    let origin = triage.job.follows_up.expect("the job follows SB-1 up");
-    assert_eq!(origin.key.to_string(), "SB-1");
+    assert_eq!(triage.job.item.key.to_string(), "AC-2");
+    let origin = triage.job.follows_up.expect("the job follows AC-1 up");
+    assert_eq!(origin.key.to_string(), "AC-1");
     assert_eq!(origin.title, "Totals outside the box");
     assert_eq!(origin.state, State::Close);
     assert_eq!(origin.outcome, Some(Outcome::Done));
@@ -164,31 +164,31 @@ async fn only_an_item_in_ship_or_closed_as_done_is_followed_up(pool: PgPool) {
         .enumerate()
     {
         file(&app, &p, &p.reporter, &format!("Item {n}")).await;
-        stand(&app, &format!("SB-{}", n + 1), at).await;
+        stand(&app, &format!("AC-{}", n + 1), at).await;
     }
     // In Ship, before a release: the line says it shipped.
-    filed(&app, &p.tester, "SB-1").await; // SB-6
+    filed(&app, &p.tester, "AC-1").await; // AC-6
     assert_eq!(
-        said(&app, &p, "SB-1").await.last().unwrap(),
-        "SB-6 reports a problem with this since it shipped: Problem after release: Totals \
+        said(&app, &p, "AC-1").await.last().unwrap(),
+        "AC-6 reports a problem with this since it shipped: Problem after release: Totals \
          outside the box"
     );
-    assert_eq!(said(&app, &p, "SB-6").await, ["Follow-up of SB-1: Item 0"]);
-    filed(&app, &p.staff, "SB-2").await; // SB-7
+    assert_eq!(said(&app, &p, "AC-6").await, ["Follow-up of AC-1: Item 0"]);
+    filed(&app, &p.staff, "AC-2").await; // AC-7
     for (key, detail) in [
         (
-            "SB-3",
-            "SB-3 is in plan: a problem is reported this way once an item is in Ship or closed \
+            "AC-3",
+            "AC-3 is in plan: a problem is reported this way once an item is in Ship or closed \
              as done; until then, say what is wrong in its conversation",
         ),
         (
-            "SB-4",
-            "SB-4 is in test: a problem is reported this way once an item is in Ship or closed \
+            "AC-4",
+            "AC-4 is in test: a problem is reported this way once an item is in Ship or closed \
              as done; until then, say what is wrong in its conversation",
         ),
         (
-            "SB-5",
-            "SB-5 was closed as won't do: nothing of it shipped; file a new item instead",
+            "AC-5",
+            "AC-5 was closed as won't do: nothing of it shipped; file a new item instead",
         ),
     ] {
         assert_eq!(app.item(key, &p.reporter).await["can_follow_up"], false);
@@ -199,7 +199,7 @@ async fn only_an_item_in_ship_or_closed_as_done_is_followed_up(pool: PgPool) {
     // An epic is never an origin.
     let (status, epic) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Phones", "body": "Goal.", "kind": "epic" }),
         )
@@ -210,21 +210,21 @@ async fn only_an_item_in_ship_or_closed_as_done_is_followed_up(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         body["details"],
-        json!(["SB-8 is an epic: report the problem on the member it is about"])
+        json!(["AC-8 is an epic: report the problem on the member it is about"])
     );
     // A title is required, and nothing else is read.
-    let (status, _) = follow_up(&app, &p.reporter, "SB-1", json!({ "title": " " })).await;
+    let (status, _) = follow_up(&app, &p.reporter, "AC-1", json!({ "title": " " })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = follow_up(
         &app,
         &p.reporter,
-        "SB-1",
+        "AC-1",
         json!({ "title": "t", "kind": "feature" }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     // Nothing was filed by the refusals.
-    let origin = app.item("SB-1", &p.staff).await;
+    let origin = app.item("AC-1", &p.staff).await;
     assert_eq!(origin["follow_ups"].as_array().unwrap().len(), 1);
 }
 
@@ -232,60 +232,60 @@ async fn only_an_item_in_ship_or_closed_as_done_is_followed_up(pool: PgPool) {
 async fn another_space_never_learns_of_an_item_or_its_follow_ups(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Acme's item").await; // SB-1
-    stand(&app, "SB-1", "ship").await;
-    let (status, body) = follow_up(&app, &p.other_reporter, "SB-1", report()).await;
+    file(&app, &p, &p.reporter, "Acme's item").await; // AC-1
+    stand(&app, "AC-1", "ship").await;
+    let (status, body) = follow_up(&app, &p.other_reporter, "AC-1", report()).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    let (status, _) = follow_up(&app, &p.other_reporter, "SB-99", report()).await;
+    let (status, _) = follow_up(&app, &p.other_reporter, "AC-99", report()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Staff's follow-up of an internal item is internal; of Acme's item, Acme's.
     let (status, internal) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Internal", "body": "b", "kind": "task" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{internal}");
-    stand(&app, "SB-2", "done").await;
-    let staffs = filed(&app, &p.staff, "SB-2").await; // SB-3
+    stand(&app, "AC-2", "done").await;
+    let staffs = filed(&app, &p.staff, "AC-2").await; // AC-3
     assert_eq!(staffs["space"], Value::Null);
-    let acmes = filed(&app, &p.staff, "SB-1").await; // SB-4
+    let acmes = filed(&app, &p.staff, "AC-1").await; // AC-4
     assert_eq!(acmes["space"]["name"], "Acme");
-    // Acme's reporter reads SB-4 and its link to SB-1; never SB-3.
-    let (status, _) = app.get("/items/SB-3", &p.reporter).await;
+    // Acme's reporter reads AC-4 and its link to AC-1; never AC-3.
+    let (status, _) = app.get("/items/AC-3", &p.reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let seen = app.item("SB-4", &p.reporter).await;
-    assert_eq!(seen["follows_up"]["key"], "SB-1");
+    let seen = app.item("AC-4", &p.reporter).await;
+    assert_eq!(seen["follows_up"]["key"], "AC-1");
 
-    // Staff move the follow-up to Globex: Acme no longer sees it from SB-1, Globex never sees
-    // SB-1 from it, and its jobs no longer carry SB-1.
+    // Staff move the follow-up to Globex: Acme no longer sees it from AC-1, Globex never sees
+    // AC-1 from it, and its jobs no longer carry AC-1.
     let (status, body) = app
         .put(
-            "/items/SB-4/space",
+            "/items/AC-4/space",
             &p.staff,
             json!({ "space_id": p.globex, "reason": "Globex's after all" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let origin = app.item("SB-1", &p.reporter).await;
+    let origin = app.item("AC-1", &p.reporter).await;
     assert_eq!(origin["follow_ups"], json!([]));
     assert!(entries(&origin, "follow_up").is_empty(), "{origin}");
-    let moved = app.item("SB-4", &p.other_reporter).await;
+    let moved = app.item("AC-4", &p.other_reporter).await;
     assert_eq!(moved["follows_up"], Value::Null);
     assert!(entries(&moved, "follow_up").is_empty(), "{moved}");
     app.sql("UPDATE jobs SET status = 'cancelled'").await;
     let (status, body) = app
         .post(
-            "/items/SB-4/rerun",
+            "/items/AC-4/rerun",
             &p.staff,
             json!({ "station": "triage" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let triage = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(triage.job.item.key.to_string(), "SB-4");
+    assert_eq!(triage.job.item.key.to_string(), "AC-4");
     assert_eq!(triage.job.follows_up, None);
 }
 
@@ -295,7 +295,7 @@ async fn a_follow_up_takes_its_origins_project_and_joins_its_epic(pool: PgPool) 
     let p = org(&app).await;
     let (status, body) = app
         .post(
-            "/orgs/SB/projects",
+            "/orgs/AC/projects",
             &p.staff,
             json!({ "slug": "gym", "name": "Gym app" }),
         )
@@ -303,7 +303,7 @@ async fn a_follow_up_takes_its_origins_project_and_joins_its_epic(pool: PgPool) 
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Gym bookings", "body": "b", "kind": "task", "project": "gym",
                     "space_id": p.acme }),
@@ -312,53 +312,53 @@ async fn a_follow_up_takes_its_origins_project_and_joins_its_epic(pool: PgPool) 
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Bookings", "body": "Goal.", "kind": "epic", "project": "gym" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = app
-        .put("/items/SB-1/epic", &p.staff, json!({ "epic": "SB-2" }))
+        .put("/items/AC-1/epic", &p.staff, json!({ "epic": "AC-2" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    stand(&app, "SB-1", "done").await;
-    assert_eq!(app.item("SB-2", &p.staff).await["state"], "done");
+    stand(&app, "AC-1", "done").await;
+    assert_eq!(app.item("AC-2", &p.staff).await["state"], "done");
 
     // The reporter names no project: the follow-up is gym's, and the done epic reopens.
-    let item = filed(&app, &p.reporter, "SB-1").await; // SB-3
+    let item = filed(&app, &p.reporter, "AC-1").await; // AC-3
     assert_eq!(item["project"]["slug"], "gym");
     // An internal epic: its key is staff's to read.
     assert_eq!(item["epic"], Value::Null);
-    assert_eq!(app.item("SB-3", &p.staff).await["epic"]["key"], "SB-2");
-    let epic = app.item("SB-2", &p.staff).await;
+    assert_eq!(app.item("AC-3", &p.staff).await["epic"]["key"], "AC-2");
+    let epic = app.item("AC-2", &p.staff).await;
     assert_eq!(epic["state"], "open");
     assert_eq!(
         entries(&epic, "epic_added").last().unwrap(),
-        &json!({ "epic": "SB-2", "member": "SB-3" })
+        &json!({ "epic": "AC-2", "member": "AC-3" })
     );
     assert_eq!(
         entries(&epic, "epic_reopened"),
         [json!({ "because": "member_added" })]
     );
     let triage = lease(&app, &p.runner).await.unwrap();
-    assert_eq!(triage.job.item.key.to_string(), "SB-3");
+    assert_eq!(triage.job.item.key.to_string(), "AC-3");
     assert_eq!(
         triage.job.epic.map(|e| e.key.to_string()).as_deref(),
-        Some("SB-2")
+        Some("AC-2")
     );
 
     // An epic closed as won't do is not joined.
     let (status, body) = app
         .post(
-            "/items/SB-2/moves",
+            "/items/AC-2/moves",
             &p.staff,
             json!({ "to": "close", "reason": "Dropped" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    filed(&app, &p.reporter, "SB-1").await; // SB-4
-    let item = app.item("SB-4", &p.staff).await;
+    filed(&app, &p.reporter, "AC-1").await; // AC-4
+    let item = app.item("AC-4", &p.staff).await;
     assert_eq!(item["epic"], Value::Null);
     assert_eq!(item["project"]["slug"], "gym");
 }

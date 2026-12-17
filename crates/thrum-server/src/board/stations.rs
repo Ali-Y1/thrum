@@ -308,7 +308,7 @@ pub fn check_skill(kind: StationKind, skill: &Skill) -> Vec<String> {
 }
 
 /// The problems with an org's definition `text` of `kind`: none without frontmatter (a version
-/// saved before ADR-0040), else its frontmatter's, all at once.
+/// saved before definitions had one), else its frontmatter's, all at once.
 pub fn definition_problems(kind: StationKind, text: &str) -> Vec<String> {
     match split_frontmatter(text) {
         (None, _) => Vec::new(),
@@ -481,7 +481,7 @@ mod tests {
                 "unknown field colour",
             ]
         );
-        // A version saved before ADR-0040 has none, and stands.
+        // A version saved before definitions had frontmatter has none, and stands.
         assert!(definition_problems(StationKind::Plan, "You plan.").is_empty());
         let front = split_frontmatter(builtin(StationKind::Plan)).0.unwrap();
         assert_eq!(

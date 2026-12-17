@@ -92,7 +92,7 @@
 .column-body > p {
   padding: 8px 4px 0;
 }
-/* Grouped members of this column: "+2 in SB-25, SB-60"; pressing it puts them in the columns. */
+/* Grouped members of this column: "+2 in AC-25, AC-60"; pressing it puts them in the columns. */
 .column-foot {
   align-self: flex-start;
   padding: 4px 8px;

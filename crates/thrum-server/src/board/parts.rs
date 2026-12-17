@@ -1,6 +1,6 @@
 //! Items split into parts, and items that wait for each other.
 //!
-//! A part is a row of its item, keyed by the item's key and its number (`SB-11.1`), with its
+//! A part is a row of its item, keyed by the item's key and its number (`AC-11.1`), with its
 //! own state and one pull request, filed in Build when staff approve a spec that splits its
 //! item, or when they split it by hand. A "blocked by" link holds an item's build until its
 //! blocker gets to where the link says; a `stack` link between two parts in one repository
@@ -523,7 +523,7 @@ impl NewPart {
 }
 
 /// File `plans` as parts of `parent`, numbered after the `existing` parts it has and keyed
-/// by it (`SB-11.1`), and link each to the parts it waits for. Each part's build starts from
+/// by it (`AC-11.1`), and link each to the parts it waits for. Each part's build starts from
 /// the thinking `spec_id` asked for it. Starts nothing.
 async fn file_parts(
     conn: &mut PgConnection,

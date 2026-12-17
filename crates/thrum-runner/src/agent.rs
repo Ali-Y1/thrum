@@ -2,8 +2,7 @@
 //!
 //! The agent is any command. It gets the prompt on standard input and, in its environment,
 //! `THRUM_JOB_FILE` (the job document, `job/v2` or `job/v3`), `THRUM_OUT_DIR` (files to attach go here),
-//! `THRUM_WORKDIR` (the checkouts), `THRUM_ITEM_KEY` and `THRUM_STATION`, each also under its
-//! `CAIRN_*` name for station files written before the rename. It answers with
+//! `THRUM_WORKDIR` (the checkouts), `THRUM_ITEM_KEY` and `THRUM_STATION`. It answers with
 //! one JSON object: the [`StationOutput`], or in a conversation `{"reply": …}` to say
 //! something and wait for the person ([`Answer`]). Directly on standard output (`plain`),
 //! or as the `result` of Claude Code's `--output-format json` (`claude`), whose usage and
@@ -300,7 +299,7 @@ pub struct Run<'a> {
 
 /// What an isolated agent keeps of the runner's environment: the shell's basics, the locale,
 /// proxies and certificates, and Claude Code's own sign-in and settings (`ANTHROPIC_*`,
-/// `CLAUDE_*`). Never a `THRUM_*`, `CAIRN_*` or `GITHUB_*` variable.
+/// `CLAUDE_*`). Never a `THRUM_*` or `GITHUB_*` variable.
 pub const PASSED_ENV: [&str; 26] = [
     "PATH",
     "HOME",
@@ -402,10 +401,7 @@ pub async fn execute(spec: &AgentSpec, run: Run<'_>) -> Result<Finished, String>
         .args(args)
         .args(&run.args)
         .current_dir(run.cwd)
-        .envs(run.env.iter().flat_map(|(k, v)| {
-            std::iter::once((k.clone(), v.as_str()))
-                .chain(thrum_protocol::env::twin(k).map(|t| (t, v.as_str())))
-        }))
+        .envs(run.env.iter().map(|(k, v)| (k, v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -770,7 +766,6 @@ mod tests {
         }
         for dropped in [
             "THRUM_RUNNER_TOKEN",
-            "CAIRN_RUNNER_TOKEN",
             "THRUM_GITHUB_TOKEN",
             "GITHUB_TOKEN",
             "THRUM_SERVER",

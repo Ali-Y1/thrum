@@ -19,7 +19,7 @@ async fn ceilings(app: &TestApp, p: &Org) {
     w["stations"]["plan"][1]["effort"] = json!("medium");
     w["stations"]["spec"][0]["model"] = json!("opus");
     w["stations"]["spec"][0]["effort"] = json!("high");
-    let (status, body) = app.put("/orgs/SB/workflow", &p.staff, w).await;
+    let (status, body) = app.put("/orgs/AC/workflow", &p.staff, w).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
@@ -97,7 +97,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
             true
         )
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     let asked: Vec<&Value> = item["timeline"]
         .as_array()
         .unwrap()
@@ -114,7 +114,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
 
     // The plan asked a light spec: a lower ask applies as asked.
     let (status, moved) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     let spec = lease(&app, &p.runner).await.expect("the spec");
@@ -127,7 +127,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
             false
         )
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(
         thinking_of(&item, "spec")["ask"],
         json!({ "model": "claude-haiku-4-5", "effort": "low" })
@@ -137,7 +137,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
     // Staff override the spec, above its ceiling: not capped.
     let (status, _) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.reporter,
             json!({ "station": "spec", "model": "opus" }),
         )
@@ -145,7 +145,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, refused) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.staff,
             json!({ "station": "spec", "model": " " }),
         )
@@ -153,7 +153,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let (status, item) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.staff,
             json!({ "station": "spec", "model": "opus", "effort": "max" }),
         )
@@ -171,7 +171,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
     );
     let (status, _) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.staff,
             json!({ "station": "spec", "feedback": "Think harder." }),
         )
@@ -192,7 +192,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
     // clearing both brings the plan's ask back, for the next run too.
     let (_, item) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.staff,
             json!({ "station": "spec", "effort": null }),
         )
@@ -204,7 +204,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
     );
     let (_, item) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.staff,
             json!({ "station": "spec", "model": null }),
         )
@@ -226,7 +226,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
         .count();
     assert_eq!(by_staff, 3);
     app.post(
-        "/items/SB-1/rerun",
+        "/items/AC-1/rerun",
         &p.staff,
         json!({ "station": "spec", "feedback": "Again." }),
     )
@@ -246,7 +246,7 @@ async fn each_station_sets_the_next_ones_thinking_under_its_ceiling(pool: PgPool
 
 /// The step caps the sort's choice too: the submit that queues such a job is
 /// accepted, and the job says the sort chose and the step capped it. Before, the board built
-/// the job, refused it as malformed and answered the submit 500 (SB-12 on 2026-11-06).
+/// the job, refused it as malformed and answered the submit 500 (AC-12 on 2026-11-06).
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_sort_choice_over_the_ceiling_is_capped_and_its_job_queued(pool: PgPool) {
     let app = spawn(pool).await;
@@ -254,7 +254,7 @@ async fn a_sort_choice_over_the_ceiling_is_capped_and_its_job_queued(pool: PgPoo
     ceilings(&app, &p).await;
     file(&app, &p, &p.reporter, "Totals outside the box").await;
     // What a sort chose for the plan, above the plan step's sonnet/medium.
-    sqlx::query("UPDATE items SET thinking = $1 WHERE key = 'SB-1'")
+    sqlx::query("UPDATE items SET thinking = $1 WHERE key = 'AC-1'")
         .bind(json!({ "plan": { "sort": { "model": "opus", "effort": "max" } } }))
         .execute(&app.state.db)
         .await
@@ -273,7 +273,7 @@ async fn a_sort_choice_over_the_ceiling_is_capped_and_its_job_queued(pool: PgPoo
             true
         )
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     let view = thinking_of(&item, "plan");
     assert_eq!(
         (view["chosen_by"].clone(), view["capped"].clone()),
@@ -288,7 +288,7 @@ async fn a_model_of_no_known_family_is_neither_chosen_nor_capped(pool: PgPool) {
     let mut w = serde_json::to_value(thrum_lifecycle::Workflow::standard()).unwrap();
     w["stations"]["plan"][1]["model"] = json!("fable");
     w["stations"]["plan"][1]["effort"] = json!("medium");
-    let (status, body) = app.put("/orgs/SB/workflow", &p.staff, w).await;
+    let (status, body) = app.put("/orgs/AC/workflow", &p.staff, w).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     file(&app, &p, &p.reporter, "Totals outside the box").await;
     pass(

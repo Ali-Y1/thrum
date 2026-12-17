@@ -259,10 +259,10 @@ mod tests {
     #[test]
     fn an_answer_reads_as_verdicts() {
         let fenced =
-            "```json\n{\"verdicts\": [{\"item\": \"SB-1\", \"related\": [\"SB-2\"]}]}\n```";
+            "```json\n{\"verdicts\": [{\"item\": \"AC-1\", \"related\": [\"AC-2\"]}]}\n```";
         assert_eq!(
             verdicts(fenced).unwrap(),
-            json!([{ "item": "SB-1", "related": ["SB-2"] }])
+            json!([{ "item": "AC-1", "related": ["AC-2"] }])
         );
         assert!(verdicts("none").is_err());
         assert!(verdicts("{\"related\": []}").is_err());
@@ -277,9 +277,9 @@ mod tests {
         assert!(joined.ends_with("--max-budget-usd 0.4"));
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
         assert!(!joined.contains("dangerously"));
-        let p = prompt("Judge.", &[json!({ "key": "SB-1", "candidates": [] })]);
+        let p = prompt("Judge.", &[json!({ "key": "AC-1", "candidates": [] })]);
         assert!(p.starts_with("Judge.\n"));
         assert!(p.contains("Below are 1 items"));
-        assert!(p.contains("\"key\":\"SB-1\""));
+        assert!(p.contains("\"key\":\"AC-1\""));
     }
 }

@@ -37,8 +37,8 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut BoardConfig)) -> (Strin
     let mut conn = state.db.acquire().await.unwrap();
     thrum_server::http::create_user(
         &mut conn,
-        "ali@example.com",
-        "Ali",
+        "kim@example.com",
+        "Kim",
         Some("admin-password"),
         true,
     )
@@ -53,23 +53,23 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut BoardConfig)) -> (Strin
 async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     let (url, dir) = board(pool).await;
     assert!(
-        thrum_cli::login(&url, "ali@example.com", "wrong")
+        thrum_cli::login(&url, "kim@example.com", "wrong")
             .await
             .is_err()
     );
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     let space = api
-        .post("/orgs/SB/spaces", json!({ "name": "Acme" }))
+        .post("/orgs/AC/spaces", json!({ "name": "Acme" }))
         .await
         .unwrap();
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Totals overflow", "body": "On the statement.", "kind": "bug",
                 "space_id": space["id"] }),
     )
@@ -79,7 +79,7 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     // Talk on it, with a screenshot.
     let shot = dir.join("totals.png");
     std::fs::write(&shot, b"\x89PNG").unwrap();
-    thrum_cli::say(&api, "SB-1", "Here is how it looks.", &[shot])
+    thrum_cli::say(&api, "AC-1", "Here is how it looks.", &[shot])
         .await
         .unwrap();
 
@@ -98,19 +98,19 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
 
     // The plan, in this session.
     let plan_dir = dir.join("plan");
-    let prompt = thrum_cli::claim(&config, "SB-1", "plan", &plan_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
         .await
         .unwrap();
     let brief = std::fs::read_to_string(&prompt).unwrap();
-    assert!(brief.contains("You are the plan station of thrum, working on item SB-1"));
+    assert!(brief.contains("You are the plan station of thrum, working on item AC-1"));
     assert!(brief.contains("Here is how it looks."));
     assert!(brief.contains("thrumctl submit"));
     assert!(plan_dir.join("attachments").read_dir().unwrap().count() == 1);
-    let shown = thrum_cli::board(&api, Some("sb"), false, &Default::default())
+    let shown = thrum_cli::board(&api, Some("ac"), false, &Default::default())
         .await
         .unwrap();
     assert!(
-        shown.contains("plan running in Ali's Claude Code"),
+        shown.contains("plan running in Kim's Claude Code"),
         "{shown}"
     );
     // A malformed answer never leaves.
@@ -133,11 +133,11 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert!(thrum_cli::approve(&api, "SB-1").await.unwrap()["state"] == "spec");
+    assert!(thrum_cli::approve(&api, "AC-1").await.unwrap()["state"] == "spec");
 
     // The spec the board queued on approval, then the build.
     let spec_dir = dir.join("spec");
-    thrum_cli::claim(&config, "SB-1", "spec", &spec_dir)
+    thrum_cli::claim(&config, "AC-1", "spec", &spec_dir)
         .await
         .unwrap();
     thrum_cli::submit(
@@ -151,9 +151,9 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert!(thrum_cli::approve(&api, "SB-1").await.unwrap()["state"] == "build");
+    assert!(thrum_cli::approve(&api, "AC-1").await.unwrap()["state"] == "build");
     let build_dir = dir.join("build");
-    thrum_cli::claim(&config, "SB-1", "build", &build_dir)
+    thrum_cli::claim(&config, "AC-1", "build", &build_dir)
         .await
         .unwrap();
     assert!(
@@ -181,13 +181,13 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
         "the token goes with the answer"
     );
 
-    let item: Value = api.get("/items/SB-1").await.unwrap();
+    let item: Value = api.get("/items/AC-1").await.unwrap();
     assert_eq!(item["state"], "build");
     assert_eq!(
         item["links"][0]["url"],
         "https://github.com/acme/app/pull/4"
     );
-    let text = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let text = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(text.contains("- State: Build"), "{text}");
     assert!(text.contains("attached totals.png (image/png)"), "{text}");
     let build = item["stations"]
@@ -204,33 +204,33 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(artifact["runner"]["kind"], "session");
-    assert_eq!(artifact["runner"]["id"], "ali@example.com");
+    assert_eq!(artifact["runner"]["id"], "kim@example.com");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     for name in ["api", "web"] {
         api.post(
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             json!({ "name": name, "url": format!("https://github.com/acme/{name}") }),
         )
         .await
         .unwrap();
     }
     let space = api
-        .post("/orgs/SB/spaces", json!({ "name": "Acme" }))
+        .post("/orgs/AC/spaces", json!({ "name": "Acme" }))
         .await
         .unwrap();
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Profit in XOF", "body": "Both sides are XOF.", "kind": "bug",
                 "space_id": space["id"] }),
     )
@@ -249,7 +249,7 @@ async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPo
         duplicate_of: None,
     };
     let plan_dir = dir.join("plan");
-    thrum_cli::claim(&config, "SB-1", "plan", &plan_dir)
+    thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
         .await
         .unwrap();
     thrum_cli::submit(
@@ -262,11 +262,11 @@ async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPo
     )
     .await
     .unwrap();
-    thrum_cli::approve(&api, "SB-1").await.unwrap();
+    thrum_cli::approve(&api, "AC-1").await.unwrap();
 
     // The spec's brief offers the parts file; the parts come from one.
     let spec_dir = dir.join("spec");
-    let prompt = thrum_cli::claim(&config, "SB-1", "spec", &spec_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1", "spec", &spec_dir)
         .await
         .unwrap();
     assert!(
@@ -293,56 +293,56 @@ async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPo
     )
     .await
     .unwrap();
-    thrum_cli::approve(&api, "SB-1").await.unwrap();
+    thrum_cli::approve(&api, "AC-1").await.unwrap();
 
-    let parent = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let parent = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(parent.contains("## Parts"), "{parent}");
     assert!(
-        parent.contains("- SB-1.2 [web 1/1] invoice table · Build · waits for SB-1.1 (merged)"),
+        parent.contains("- AC-1.2 [web 1/1] invoice table · Build · waits for AC-1.1 (merged)"),
         "{parent}"
     );
-    let shown = thrum_cli::board(&api, Some("SB"), false, &Default::default())
+    let shown = thrum_cli::board(&api, Some("AC"), false, &Default::default())
         .await
         .unwrap();
     assert!(
-        shown.contains("- SB-1 Profit in XOF [bug · main]\n"),
+        shown.contains("- AC-1 Profit in XOF [bug · main]\n"),
         "{shown}"
     );
     // Parts are rows of their item, not cards of the board.
     assert!(
         shown
-            .contains("\n  - SB-1.2 [web 1/1] invoice table · Build · waits for SB-1.1 (merged)\n"),
+            .contains("\n  - AC-1.2 [web 1/1] invoice table · Build · waits for AC-1.1 (merged)\n"),
         "{shown}"
     );
-    assert!(!shown.contains("\n- SB-1.2"), "{shown}");
-    let web = thrum_cli::show(&api, "SB-1.2").await.unwrap();
+    assert!(!shown.contains("\n- AC-1.2"), "{shown}");
+    let web = thrum_cli::show(&api, "AC-1.2").await.unwrap();
     assert!(
-        web.contains("- Part 2 of SB-1 (Profit in XOF), in web"),
+        web.contains("- Part 2 of AC-1 (Profit in XOF), in web"),
         "{web}"
     );
     assert!(
-        web.contains("- Waits for SB-1.1 to be merged: it is Build"),
+        web.contains("- Waits for AC-1.1 to be merged: it is Build"),
         "{web}"
     );
 
     // Its build waits; once staff drop the link, the session takes it.
     let build_dir = dir.join("build");
-    let err = thrum_cli::claim(&config, "SB-1.2", "build", &build_dir)
+    let err = thrum_cli::claim(&config, "AC-1.2", "build", &build_dir)
         .await
         .unwrap_err();
     assert!(
-        err.to_string().contains("waits for SB-1.1 to be merged"),
+        err.to_string().contains("waits for AC-1.1 to be merged"),
         "{err}"
     );
-    let item = thrum_cli::unblock(&api, "SB-1.2", "SB-1.1", "api#5 is merged")
+    let item = thrum_cli::unblock(&api, "AC-1.2", "AC-1.1", "api#5 is merged")
         .await
         .unwrap();
     assert_eq!(item["blocked"], false);
-    let prompt = thrum_cli::claim(&config, "SB-1.2", "build", &build_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1.2", "build", &build_dir)
         .await
         .unwrap();
     let brief = std::fs::read_to_string(prompt).unwrap();
-    assert!(brief.contains("This item is part 2 of SB-1"), "{brief}");
+    assert!(brief.contains("This item is part 2 of AC-1"), "{brief}");
     assert!(brief.contains("in the repository web only"), "{brief}");
     assert!(
         std::fs::read_to_string(build_dir.join("spec.md"))
@@ -355,23 +355,23 @@ async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPo
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
     let (url, _dir) = board(pool).await;
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
 
     assert_eq!(
-        thrum_cli::lessons(&api, "SB", None, None).await.unwrap(),
+        thrum_cli::lessons(&api, "AC", None, None).await.unwrap(),
         "No lessons.\n"
     );
-    let written = thrum_cli::add_lesson(&api, "SB", "spec", "Check ADR numbers on open PRs.")
+    let written = thrum_cli::add_lesson(&api, "AC", "spec", "Check ADR numbers on open PRs.")
         .await
         .unwrap();
     let id = written["id"].as_str().unwrap();
-    let listed = thrum_cli::lessons(&api, "SB", Some("spec"), Some("active"))
+    let listed = thrum_cli::lessons(&api, "AC", Some("spec"), Some("active"))
         .await
         .unwrap();
     assert!(
@@ -381,32 +381,32 @@ async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
         )),
         "{listed}"
     );
-    let retired = thrum_cli::decide_lesson(&api, "SB", &id[..8], "retired", None)
+    let retired = thrum_cli::decide_lesson(&api, "AC", &id[..8], "retired", None)
         .await
         .unwrap();
     assert_eq!(retired["status"], "retired");
-    let err = thrum_cli::decide_lesson(&api, "SB", "zzz", "retired", None)
+    let err = thrum_cli::decide_lesson(&api, "AC", "zzz", "retired", None)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("no lesson of SB"), "{err}");
+    assert!(err.to_string().contains("no lesson of AC"), "{err}");
 
-    let shown = thrum_cli::station(&api, "SB", "plan").await.unwrap();
+    let shown = thrum_cli::station(&api, "AC", "plan").await.unwrap();
     assert!(shown.starts_with("# plan (version 1, built in)"), "{shown}");
-    let set = thrum_cli::set_station(&api, "SB", "plan", Some("You plan carefully."))
+    let set = thrum_cli::set_station(&api, "AC", "plan", Some("You plan carefully."))
         .await
         .unwrap();
     assert_eq!(set["definition"]["version"], "custom-1");
     assert!(
-        thrum_cli::station(&api, "SB", "plan")
+        thrum_cli::station(&api, "AC", "plan")
             .await
             .unwrap()
             .contains("You plan carefully.")
     );
-    thrum_cli::set_station(&api, "SB", "plan", None)
+    thrum_cli::set_station(&api, "AC", "plan", None)
         .await
         .unwrap();
     assert!(
-        thrum_cli::station(&api, "SB", "plan")
+        thrum_cli::station(&api, "AC", "plan")
             .await
             .unwrap()
             .contains("(version 1, built in)")
@@ -416,23 +416,23 @@ async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     for name in ["api", "web"] {
         api.post(
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             json!({ "name": name, "url": format!("https://github.com/acme/{name}") }),
         )
         .await
         .unwrap();
     }
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Journal import", "body": "Import the vouchers.", "kind": "feature" }),
     )
     .await
@@ -450,7 +450,7 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
         duplicate_of: None,
     };
     let plan_dir = dir.join("plan");
-    thrum_cli::claim(&config, "SB-1", "plan", &plan_dir)
+    thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
         .await
         .unwrap();
     thrum_cli::submit(
@@ -464,11 +464,11 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
     )
     .await
     .unwrap();
-    thrum_cli::approve(&api, "SB-1").await.unwrap();
+    thrum_cli::approve(&api, "AC-1").await.unwrap();
 
     // A v3 spec's brief asks for the v3 parts and the next station's thinking.
     let spec_dir = dir.join("spec");
-    let prompt = thrum_cli::claim(&config, "SB-1", "spec", &spec_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1", "spec", &spec_dir)
         .await
         .unwrap();
     let brief = std::fs::read_to_string(prompt).unwrap();
@@ -500,31 +500,31 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
     )
     .await
     .unwrap();
-    thrum_cli::approve(&api, "SB-1").await.unwrap();
+    thrum_cli::approve(&api, "AC-1").await.unwrap();
 
     // The parts are rows under their item, each with its stack place and what it waits for.
-    let shown = thrum_cli::board(&api, Some("SB"), false, &Default::default())
+    let shown = thrum_cli::board(&api, Some("AC"), false, &Default::default())
         .await
         .unwrap();
     for row in [
-        "  - SB-1.1 [api 1/2] import function · Build · build waiting for a runner\n",
-        "  - SB-1.2 [api 2/2] import route · Build · waits for SB-1.1 (stack)\n",
-        "  - SB-1.3 [web 1/1] import page · Build · waits for SB-1.1 (merged)\n",
+        "  - AC-1.1 [api 1/2] import function · Build · build waiting for a runner\n",
+        "  - AC-1.2 [api 2/2] import route · Build · waits for AC-1.1 (stack)\n",
+        "  - AC-1.3 [web 1/1] import page · Build · waits for AC-1.1 (merged)\n",
     ] {
         assert!(shown.contains(row), "{row}\n{shown}");
     }
-    let parent = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let parent = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(
-        parent.contains("- SB-1.2 [api 2/2] import route · Build · waits for SB-1.1 (stack)"),
+        parent.contains("- AC-1.2 [api 2/2] import route · Build · waits for AC-1.1 (stack)"),
         "{parent}"
     );
-    let route = thrum_cli::show(&api, "SB-1.2").await.unwrap();
+    let route = thrum_cli::show(&api, "AC-1.2").await.unwrap();
     assert!(
-        route.contains("- Part 2 of SB-1 (Journal import), in api, [api 2/2]"),
+        route.contains("- Part 2 of AC-1 (Journal import), in api, [api 2/2]"),
         "{route}"
     );
     assert!(
-        route.contains("- Waits for SB-1.1 to pass its build (it stacks on it): it is Build"),
+        route.contains("- Waits for AC-1.1 to pass its build (it stacks on it): it is Build"),
         "{route}"
     );
     // The spec chose each part's build: its own thinking, else the spec's next.
@@ -532,7 +532,7 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
         route.contains("- build: opus · high (chosen by artifact)"),
         "{route}"
     );
-    let function = thrum_cli::show(&api, "SB-1.1").await.unwrap();
+    let function = thrum_cli::show(&api, "AC-1.1").await.unwrap();
     assert!(
         function.contains("- build: the step's model · low (chosen by artifact)"),
         "{function}"
@@ -541,7 +541,7 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
     // Staff override one half; the other is the step's. Clearing gives the spec's back.
     let item = thrum_cli::think(
         &api,
-        "SB-1.2",
+        "AC-1.2",
         "build",
         thrum_cli::half(Some("sonnet".to_owned()), false),
         thrum_cli::half(None, false),
@@ -554,7 +554,7 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
     );
     let item = thrum_cli::think(
         &api,
-        "SB-1.2",
+        "AC-1.2",
         "build",
         thrum_cli::half(None, true),
         thrum_cli::half(None, true),
@@ -568,15 +568,15 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
 
     // The web part need not wait for the merge after all: it stacks, across repositories,
     // so it starts at once.
-    let item = thrum_cli::block(&api, "SB-1.3", "SB-1.1", "stack")
+    let item = thrum_cli::block(&api, "AC-1.3", "AC-1.1", "stack")
         .await
         .unwrap();
     assert_eq!(item["blocked"], false, "{item}");
-    let shown = thrum_cli::board(&api, Some("SB"), false, &Default::default())
+    let shown = thrum_cli::board(&api, Some("AC"), false, &Default::default())
         .await
         .unwrap();
     assert!(
-        shown.contains("  - SB-1.3 [web 1/1] import page · Build · build waiting for a runner\n"),
+        shown.contains("  - AC-1.3 [web 1/1] import page · Build · build waiting for a runner\n"),
         "{shown}"
     );
 
@@ -588,27 +588,27 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
              "after": [{"part": 3}], "thinking": {"effort": "max"}}]"#,
     )
     .unwrap();
-    let parent = thrum_cli::split(&api, "SB-1", thrum_cli::read_parts(&extra).unwrap())
+    let parent = thrum_cli::split(&api, "AC-1", thrum_cli::read_parts(&extra).unwrap())
         .await
         .unwrap();
     assert_eq!(parent["parts"].as_array().unwrap().len(), 4);
-    let docs = thrum_cli::show(&api, "SB-1.4").await.unwrap();
+    let docs = thrum_cli::show(&api, "AC-1.4").await.unwrap();
     assert!(
         docs.contains("- build: the step's model · max (chosen by staff)"),
         "{docs}"
     );
     assert!(
-        docs.contains("- Waits for SB-1.3 to pass its build (it stacks on it): it is Build"),
+        docs.contains("- Waits for AC-1.3 to pass its build (it stacks on it): it is Build"),
         "{docs}"
     );
 
     // A session builds the lower part, then the upper one on its branch.
     let lower_dir = dir.join("build-1");
-    let prompt = thrum_cli::claim(&config, "SB-1.1", "build", &lower_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1.1", "build", &lower_dir)
         .await
         .unwrap();
     let brief = std::fs::read_to_string(prompt).unwrap();
-    assert!(brief.contains("Commit on `thrum/sb-1.1`"), "{brief}");
+    assert!(brief.contains("Commit on `thrum/ac-1.1`"), "{brief}");
     assert!(
         brief.contains("- api: build on the up-to-date default branch"),
         "{brief}"
@@ -634,16 +634,16 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
     .await
     .unwrap();
     let upper_dir = dir.join("build-2");
-    let prompt = thrum_cli::claim(&config, "SB-1.2", "build", &upper_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1.2", "build", &upper_dir)
         .await
         .unwrap();
     let brief = std::fs::read_to_string(prompt).unwrap();
     assert!(
-        brief.contains("- api: build on `thrum/sb-1.1`, the branch of the part below this one"),
+        brief.contains("- api: build on `thrum/ac-1.1`, the branch of the part below this one"),
         "{brief}"
     );
     assert!(
-        brief.contains("It builds on `thrum/sb-1.1`, the branch of the part below it in api"),
+        brief.contains("It builds on `thrum/ac-1.1`, the branch of the part below it in api"),
         "{brief}"
     );
     assert!(brief.contains("Never rebase"), "{brief}");
@@ -652,15 +652,15 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Totals overflow", "body": "On the statement.", "kind": "bug" }),
     )
     .await
@@ -668,7 +668,7 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
 
     // The plan, in a session, stops for staff with two decisions from a file.
     let plan_dir = dir.join("plan");
-    let prompt = thrum_cli::claim(&config, "SB-1", "plan", &plan_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
         .await
         .unwrap();
     let brief = std::fs::read_to_string(&prompt).unwrap();
@@ -732,7 +732,7 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
     let lines: Vec<&str> = listed.lines().collect();
     assert_eq!(lines.len(), 2, "{listed}");
     assert!(
-        lines[1].starts_with("- SB-1 plan [header-scope · "),
+        lines[1].starts_with("- AC-1 plan [header-scope · "),
         "{listed}"
     );
     assert!(
@@ -748,13 +748,13 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
         ),
         "{listed}"
     );
-    let shown = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(shown.contains("## Decisions"), "{shown}");
     assert!(shown.contains("- plan [width · "), "{shown}");
 
     let err = thrum_cli::decide(
         &api,
-        "SB-1",
+        "AC-1",
         "width",
         thrum_cli::Decide {
             other: Some("Mine".to_owned()),
@@ -766,7 +766,7 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
     assert!(err.to_string().contains("422"), "{err}");
     let item = thrum_cli::decide(
         &api,
-        "SB-1",
+        "AC-1",
         "width",
         thrum_cli::Decide {
             choice: Some(1),
@@ -795,11 +795,11 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
         .to_owned();
     let item = thrum_cli::decide(
         &api,
-        "SB-1",
+        "AC-1",
         &id[..8],
         thrum_cli::Decide {
             choice: Some(2),
-            note: Some("The PDF is SB-2.".to_owned()),
+            note: Some("The PDF is AC-2.".to_owned()),
             lesson: true,
             ..Default::default()
         },
@@ -809,36 +809,36 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
     // The last one runs the plan again, and a lesson waits for staff.
     assert_eq!(item["decisions_open"], 0);
     assert_eq!(item["jobs"][0]["station"], "plan");
-    let proposed = thrum_cli::lessons(&api, "SB", None, Some("proposed"))
+    let proposed = thrum_cli::lessons(&api, "AC", None, Some("proposed"))
         .await
         .unwrap();
     assert!(
         proposed.contains(
-            "When asked \"Fix the PDF header too?\", choose: Screen only. The PDF is SB-2."
+            "When asked \"Fix the PDF header too?\", choose: Screen only. The PDF is AC-2."
         ),
         "{proposed}"
     );
-    let history = thrum_cli::decisions(&api, Some("sb"), "answered")
+    let history = thrum_cli::decisions(&api, Some("ac"), "answered")
         .await
         .unwrap();
     assert!(
-        history.contains("· answered: Screen only (The PDF is SB-2.), by Ali"),
+        history.contains("· answered: Screen only (The PDF is AC-2.), by Kim"),
         "{history}"
     );
     assert_eq!(
-        thrum_cli::decisions(&api, Some("SB"), "open")
+        thrum_cli::decisions(&api, Some("AC"), "open")
             .await
             .unwrap(),
         "No open decisions.\n"
     );
 
     // The next plan's brief lists what was decided.
-    let again = thrum_cli::claim(&config, "SB-1", "plan", &dir.join("again"))
+    let again = thrum_cli::claim(&config, "AC-1", "plan", &dir.join("again"))
         .await
         .unwrap();
     let brief = std::fs::read_to_string(&again).unwrap();
     assert!(
-        brief.contains("- (plan) Fix the PDF header too? → Screen only (The PDF is SB-2.)"),
+        brief.contains("- (plan) Fix the PDF header too? → Screen only (The PDF is AC-2.)"),
         "{brief}"
     );
 }
@@ -846,16 +846,16 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     for title in ["Paginate lists", "Filter by date", "Loose one"] {
         api.post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             json!({ "title": title, "body": "b", "kind": "task" }),
         )
         .await
@@ -872,67 +872,67 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert_eq!(epic["key"], "SB-4");
-    let added = thrum_cli::epic_add(&api, "SB-4", &["sb1".to_owned(), "SB-2".to_owned()], None)
+    assert_eq!(epic["key"], "AC-4");
+    let added = thrum_cli::epic_add(&api, "AC-4", &["ac1".to_owned(), "AC-2".to_owned()], None)
         .await
         .unwrap();
-    assert_eq!(added, ["SB-1", "SB-2"]);
-    let refused = thrum_cli::epic_add(&api, "SB-4", &["SB-4".to_owned(), "SB-3".to_owned()], None)
+    assert_eq!(added, ["AC-1", "AC-2"]);
+    let refused = thrum_cli::epic_add(&api, "AC-4", &["AC-4".to_owned(), "AC-3".to_owned()], None)
         .await
         .unwrap_err()
         .to_string();
     assert!(
-        refused.starts_with("added SB-3; refused:\nSB-4: "),
+        refused.starts_with("added AC-3; refused:\nAC-4: "),
         "{refused}"
     );
     assert!(
-        refused.contains("SB-4 is an epic: an epic does not belong to another"),
+        refused.contains("AC-4 is an epic: an epic does not belong to another"),
         "{refused}"
     );
-    thrum_cli::epic_remove(&api, "SB-4", "SB-3", "Not this goal's")
+    thrum_cli::epic_remove(&api, "AC-4", "AC-3", "Not this goal's")
         .await
         .unwrap();
 
     // The board: by default an epic's members stand in their columns, tagged with
     // it, and its card counts them.
-    let text = thrum_cli::board(&api, Some("SB"), false, &Default::default())
+    let text = thrum_cli::board(&api, Some("AC"), false, &Default::default())
         .await
         .unwrap();
     for line in [
-        "## Epics (1)\n- SB-4 ERP integration [epic · main] · Open · 0 of 2 closed, 2 in Plan, \
+        "## Epics (1)\n- AC-4 ERP integration [epic · main] · Open · 0 of 2 closed, 2 in Plan, \
          2 working\n  2 cards in the columns\n\n## Plan (3)\n",
-        "- SB-1 [SB-4] Paginate lists [task · main] · triage waiting for a runner\n",
-        "- SB-2 [SB-4] Filter by date [task · main] · triage waiting for a runner\n",
-        "- SB-3 Loose one [task · main] · triage waiting for a runner\n",
+        "- AC-1 [AC-4] Paginate lists [task · main] · triage waiting for a runner\n",
+        "- AC-2 [AC-4] Filter by date [task · main] · triage waiting for a runner\n",
+        "- AC-3 Loose one [task · main] · triage waiting for a runner\n",
     ] {
         assert!(text.contains(line), "{line:?} in\n{text}");
     }
     // One epic: its card and its members, untagged; none: the items in no epic.
     let one = thrum_cli::Find {
-        epic: thrum_cli::EpicFilter::parse("sb4"),
+        epic: thrum_cli::EpicFilter::parse("ac4"),
         ..Default::default()
     };
     let text = thrum_cli::board(&api, None, false, &one).await.unwrap();
     assert!(
-        text.contains("- SB-1 Paginate lists [task · main] · triage waiting for a runner\n"),
+        text.contains("- AC-1 Paginate lists [task · main] · triage waiting for a runner\n"),
         "{text}"
     );
-    assert!(!text.contains("SB-3"), "{text}");
+    assert!(!text.contains("AC-3"), "{text}");
     let none = thrum_cli::Find {
         epic: thrum_cli::EpicFilter::None,
         ..Default::default()
     };
     assert_eq!(
-        thrum_cli::board(&api, Some("SB"), false, &none)
+        thrum_cli::board(&api, Some("AC"), false, &none)
             .await
             .unwrap(),
-        "# SB Sample (staff)\n\n## Plan (1)\n- SB-3 Loose one [task · main] · triage waiting for \
+        "# AC Sample (staff)\n\n## Plan (1)\n- AC-3 Loose one [task · main] · triage waiting for \
          a runner\n\n"
     );
     // A key that names no epic the reader reads refuses the whole request, every key named.
     let err = thrum_cli::set_epic_board(
         &api,
-        &["SB-4".to_owned(), "sb3".to_owned(), "SB-99".to_owned()],
+        &["AC-4".to_owned(), "ac3".to_owned(), "AC-99".to_owned()],
         false,
     )
     .await
@@ -940,50 +940,50 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
     .to_string();
     assert!(
         err.starts_with("422 ")
-            && err.ends_with("\n- SB-3: no epic you can read\n- SB-99: no epic you can read"),
+            && err.ends_with("\n- AC-3: no epic you can read\n- AC-99: no epic you can read"),
         "{err}"
     );
     // Grouped: an epic card with its members as rows, and the members not listed again.
-    let stored = thrum_cli::set_epic_board(&api, &["sb4".to_owned()], false)
+    let stored = thrum_cli::set_epic_board(&api, &["ac4".to_owned()], false)
         .await
         .unwrap();
-    assert_eq!(stored, [("SB-4".to_owned(), false)]);
-    let text = thrum_cli::board(&api, Some("SB"), false, &Default::default())
+    assert_eq!(stored, [("AC-4".to_owned(), false)]);
+    let text = thrum_cli::board(&api, Some("AC"), false, &Default::default())
         .await
         .unwrap();
     assert!(
         text.contains(
-            "## Epics (1)\n- SB-4 ERP integration [epic · main] · Open · 0 of 2 closed, 2 in Plan, \
-             2 working\n  - SB-2 Filter by date [task · main] · Plan · triage waiting for a runner\n  \
-             - SB-1 Paginate lists [task · main] · Plan · triage waiting for a runner\n"
+            "## Epics (1)\n- AC-4 ERP integration [epic · main] · Open · 0 of 2 closed, 2 in Plan, \
+             2 working\n  - AC-2 Filter by date [task · main] · Plan · triage waiting for a runner\n  \
+             - AC-1 Paginate lists [task · main] · Plan · triage waiting for a runner\n"
         ),
         "{text}"
     );
     assert!(
         text.contains(
-            "## Plan (1)\n- SB-3 Loose one [task · main] · triage waiting for a runner\n"
+            "## Plan (1)\n- AC-3 Loose one [task · main] · triage waiting for a runner\n"
         ),
         "{text}"
     );
-    assert_eq!(text.matches("SB-1 ").count(), 1, "{text}");
+    assert_eq!(text.matches("AC-1 ").count(), 1, "{text}");
     // The one epic's board shows its members in the columns whatever the choice.
     let text = thrum_cli::board(&api, None, false, &one).await.unwrap();
     assert!(text.contains("  2 cards in the columns\n"), "{text}");
     // --all: every epic of the only org, back in the columns.
     let all = thrum_cli::org_epics(&api, None).await.unwrap();
-    assert_eq!(all, ["SB-4"]);
+    assert_eq!(all, ["AC-4"]);
     let stored = thrum_cli::set_epic_board(&api, &all, true).await.unwrap();
-    assert_eq!(stored, [("SB-4".to_owned(), true)]);
+    assert_eq!(stored, [("AC-4".to_owned(), true)]);
     // Nothing waits for staff while the chats are queued.
     assert_eq!(
-        thrum_cli::board(&api, Some("SB"), true, &Default::default())
+        thrum_cli::board(&api, Some("AC"), true, &Default::default())
             .await
             .unwrap(),
-        "# SB Sample (staff)\n\nNothing waits for you.\n\n"
+        "# AC Sample (staff)\n\nNothing waits for you.\n\n"
     );
-    // The chat asks about SB-3, which Ali filed: he is its reporter, so it waits for him.
+    // The chat asks about AC-3, which Kim filed: Kim is its reporter, so it waits for Kim.
     let triage = dir.join("triage");
-    thrum_cli::claim(&config, "SB-3", "triage", &triage)
+    thrum_cli::claim(&config, "AC-3", "triage", &triage)
         .await
         .unwrap();
     thrum_cli::submit(
@@ -1005,72 +1005,72 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(
-        thrum_cli::board(&api, Some("SB"), true, &Default::default())
+        thrum_cli::board(&api, Some("AC"), true, &Default::default())
             .await
             .unwrap(),
-        "# SB Sample (staff)\n\n## Plan (1)\n- ▶ SB-3 Loose one [task · main] · waits for your answer\n\n"
+        "# AC Sample (staff)\n\n## Plan (1)\n- ▶ AC-3 Loose one [task · main] · waits for your answer\n\n"
     );
     assert!(
-        thrum_cli::board(&api, Some("SB"), false, &Default::default())
+        thrum_cli::board(&api, Some("AC"), false, &Default::default())
             .await
             .unwrap()
-            .contains("- ▶ SB-3 Loose one [task · main] · waits for your answer\n")
+            .contains("- ▶ AC-3 Loose one [task · main] · waits for your answer\n")
     );
 
     // show EPIC: the goal, the progress, the members with their waits.
     api.post(
-        "/items/SB-1/blockers",
-        json!({ "blocker": "SB-2", "until": "merged" }),
+        "/items/AC-1/blockers",
+        json!({ "blocker": "AC-2", "until": "merged" }),
     )
     .await
     .unwrap();
-    let shown = thrum_cli::show(&api, "SB-4").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-4").await.unwrap();
     for line in [
-        "# SB-4 ERP integration\n",
+        "# AC-4 ERP integration\n",
         "- State: Open · epic · project: Sample · space: internal\n- Progress: 0 of 2 closed, 2 in Plan, \
          2 working\n",
         "- Moves you may make: close (with a reason)\n",
         "## Goal\n\nThe API is fit for outside clients.\n",
-        "- SB-1 Paginate lists [task] · Plan · waits for SB-2 to be merged · triage waiting for a runner\n",
-        "- SB-2 Filter by date [task] · Plan · triage waiting for a runner\n",
-        "SB-1 added by Ali",
-        "SB-3 removed by Ali: Not this goal's",
+        "- AC-1 Paginate lists [task] · Plan · waits for AC-2 to be merged · triage waiting for a runner\n",
+        "- AC-2 Filter by date [task] · Plan · triage waiting for a runner\n",
+        "AC-1 added by Kim",
+        "AC-3 removed by Kim: Not this goal's",
     ] {
         assert!(shown.contains(line), "{line:?} in\n{shown}");
     }
-    let member = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let member = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(
-        member.contains("- Epic: SB-4 ERP integration\n"),
+        member.contains("- Epic: AC-4 ERP integration\n"),
         "{member}"
     );
 
     // Close as won't do, and reopen.
-    thrum_cli::move_to(&api, "SB-4", "close", Some("Client paused"))
+    thrum_cli::move_to(&api, "AC-4", "close", Some("Client paused"))
         .await
         .unwrap();
-    let shown = thrum_cli::show(&api, "SB-4").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-4").await.unwrap();
     assert!(shown.contains("- State: Wont do · epic"), "{shown}");
     assert!(
-        shown.contains("closed as won't do by Ali: Client paused"),
+        shown.contains("closed as won't do by Kim: Client paused"),
         "{shown}"
     );
     assert!(shown.contains("- Moves you may make: open\n"), "{shown}");
-    let reopened = thrum_cli::move_to(&api, "SB-4", "open", None)
+    let reopened = thrum_cli::move_to(&api, "AC-4", "open", None)
         .await
         .unwrap();
     assert_eq!(reopened["state"], "open");
     // Removing checks the epic it names.
-    let err = thrum_cli::epic_remove(&api, "SB-9", "SB-1", "x")
+    let err = thrum_cli::epic_remove(&api, "AC-9", "AC-1", "x")
         .await
         .unwrap_err()
         .to_string();
-    assert_eq!(err, "SB-1 is not in SB-9: it is in SB-4");
+    assert_eq!(err, "AC-1 is not in AC-9: it is in AC-4");
 
     // Spaces by name: an epic filed for one, an item moved to it and back.
-    api.post("/orgs/SB/spaces", json!({ "name": "Acme" }))
+    api.post("/orgs/AC/spaces", json!({ "name": "Acme" }))
         .await
         .unwrap();
-    let acme = thrum_cli::new_epic(&api, Some("sb"), "Acme's goal", "g", None, Some("acme"))
+    let acme = thrum_cli::new_epic(&api, Some("ac"), "Acme's goal", "g", None, Some("acme"))
         .await
         .unwrap();
     assert_eq!(acme["space"]["name"], "Acme");
@@ -1078,19 +1078,19 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
         .await
         .unwrap();
     assert!(shown.contains("· space: Acme\n"), "{shown}");
-    let moved = thrum_cli::set_space(&api, "SB-3", "ACME", Some("Acme asked"))
+    let moved = thrum_cli::set_space(&api, "AC-3", "ACME", Some("Acme asked"))
         .await
         .unwrap();
     assert_eq!(moved["space"]["name"], "Acme");
-    let back = thrum_cli::set_space(&api, "SB-3", "internal", None)
+    let back = thrum_cli::set_space(&api, "AC-3", "internal", None)
         .await
         .unwrap();
     assert_eq!(back["space"], Value::Null);
-    let err = thrum_cli::set_space(&api, "SB-3", "Globex", None)
+    let err = thrum_cli::set_space(&api, "AC-3", "Globex", None)
         .await
         .unwrap_err()
         .to_string();
-    assert_eq!(err, "SB has no space \"Globex\"; its spaces: Acme");
+    assert_eq!(err, "AC has no space \"Globex\"; its spaces: Acme");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -1105,16 +1105,16 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
     })
     .await;
     const VALUE: &str = "it's-a-session-token";
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     thrum_cli::set_secret(
         &api,
-        "SB",
+        "AC",
         "SESSION_TOKEN",
         None,
         &["triage".to_owned()],
@@ -1126,7 +1126,7 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
     .unwrap();
     thrum_cli::set_secret(
         &api,
-        "SB",
+        "AC",
         "RUNNER_TOKEN",
         None,
         &["triage".to_owned()],
@@ -1136,21 +1136,21 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
     )
     .await
     .unwrap();
-    let listed = thrum_cli::secrets(&api, "SB").await.unwrap();
+    let listed = thrum_cli::secrets(&api, "AC").await.unwrap();
     assert!(
         listed.contains("SESSION_TOKEN") && listed.contains("+sessions"),
         "{listed}"
     );
     assert!(!listed.contains(VALUE));
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Totals overflow", "body": "On the statement.", "kind": "bug" }),
     )
     .await
     .unwrap();
 
     let triage_dir = dir.join("triage");
-    let prompt = thrum_cli::claim(&config, "SB-1", "triage", &triage_dir)
+    let prompt = thrum_cli::claim(&config, "AC-1", "triage", &triage_dir)
         .await
         .unwrap();
     let secrets_file = triage_dir.join(thrum_cli::SECRETS_FILE);
@@ -1211,14 +1211,14 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
         !secrets_file.exists(),
         "the answer takes the secrets file with it"
     );
-    let item = api.get("/items/SB-1").await.unwrap();
+    let item = api.get("/items/AC-1").await.unwrap();
     let text = item.to_string();
     assert!(!text.contains(VALUE), "{text}");
     assert!(
         text.contains("Checked on stage with [secret SESSION_TOKEN]."),
         "{text}"
     );
-    let log = thrum_cli::org_events(&api, "SB", Some("secrets_delivered"))
+    let log = thrum_cli::org_events(&api, "AC", Some("secrets_delivered"))
         .await
         .unwrap();
     assert!(
@@ -1227,16 +1227,16 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
     );
     // Rekey with one key: nothing to seal again. Rotate the handoff secret; it is shown
     // this once, and never again by `reveal`.
-    let rekeyed = thrum_cli::rekey(&api, "SB").await.unwrap();
+    let rekeyed = thrum_cli::rekey(&api, "AC").await.unwrap();
     assert_eq!(
         rekeyed,
-        "SB: 0 sealed again under the current key, 2 already under it.\n"
+        "AC: 0 sealed again under the current key, 2 already under it.\n"
     );
-    let handoff = thrum_cli::org_hmac(&api, "SB", "handoff", true)
+    let handoff = thrum_cli::org_hmac(&api, "AC", "handoff", true)
         .await
         .unwrap();
     assert_eq!(handoff.len(), 64);
-    let err = thrum_cli::org_hmac(&api, "SB", "handoff", false)
+    let err = thrum_cli::org_hmac(&api, "AC", "handoff", false)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("shown already"), "{err}");
@@ -1247,37 +1247,37 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_follow_up_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool.clone()).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Totals overflow", "body": "On the statement.", "kind": "bug" }),
     )
     .await
     .unwrap();
-    let shown = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(!shown.contains("thrumctl followup"), "{shown}");
     // A refusal says why.
-    let err = thrum_cli::follow_up(&api, "SB-1", "Again", "Still.", &[])
+    let err = thrum_cli::follow_up(&api, "AC-1", "Again", "Still.", &[])
         .await
         .unwrap_err()
         .to_string();
-    assert!(err.contains("SB-1 is in plan"), "{err}");
+    assert!(err.contains("AC-1 is in plan"), "{err}");
     for sql in [
         "UPDATE jobs SET status = 'cancelled'",
         "UPDATE items SET state = 'close', outcome = 'done', released_version = 'v1.5.0'",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
-    let shown = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(
         shown.contains(
-            "- A problem with it since it shipped: thrumctl followup SB-1 \"TITLE\" --body-file F"
+            "- A problem with it since it shipped: thrumctl followup AC-1 \"TITLE\" --body-file F"
         ),
         "{shown}"
     );
@@ -1285,55 +1285,55 @@ async fn a_follow_up_from_the_terminal(pool: PgPool) {
     std::fs::write(&shot, b"\x89PNG").unwrap();
     let item = thrum_cli::follow_up(
         &api,
-        "SB-1",
+        "AC-1",
         "Problem after release: Totals overflow",
         "The closing total is cut off.",
         &[shot],
     )
     .await
     .unwrap();
-    assert_eq!(item["key"], "SB-2");
-    let shown = thrum_cli::show(&api, "SB-2").await.unwrap();
+    assert_eq!(item["key"], "AC-2");
+    let shown = thrum_cli::show(&api, "AC-2").await.unwrap();
     assert!(
-        shown.contains("- Follows up: SB-1 Totals overflow (Close, Done, released in v1.5.0)"),
+        shown.contains("- Follows up: AC-1 Totals overflow (Close, Done, released in v1.5.0)"),
         "{shown}"
     );
     assert!(
-        shown.contains("Follow-up of SB-1: Totals overflow (released in v1.5.0)"),
+        shown.contains("Follow-up of AC-1: Totals overflow (released in v1.5.0)"),
         "{shown}"
     );
     assert!(shown.contains("cut-off.png"), "{shown}");
-    let shown = thrum_cli::show(&api, "SB-1").await.unwrap();
-    assert!(shown.contains("- Follow-ups: SB-2 (Plan)"), "{shown}");
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
+    assert!(shown.contains("- Follow-ups: AC-2 (Plan)"), "{shown}");
 
     // A duplicate and what it duplicates.
     sqlx::query(
-        "UPDATE items SET duplicate_of_id = (SELECT id FROM items WHERE key = 'SB-1') \
-         WHERE key = 'SB-2'",
+        "UPDATE items SET duplicate_of_id = (SELECT id FROM items WHERE key = 'AC-1') \
+         WHERE key = 'AC-2'",
     )
     .execute(&pool)
     .await
     .unwrap();
-    let shown = thrum_cli::show(&api, "SB-2").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-2").await.unwrap();
     assert!(
-        shown.contains("- Duplicate of: SB-1 Totals overflow (Close, Done, released in v1.5.0)"),
+        shown.contains("- Duplicate of: AC-1 Totals overflow (Close, Done, released in v1.5.0)"),
         "{shown}"
     );
-    let shown = thrum_cli::show(&api, "SB-1").await.unwrap();
-    assert!(shown.contains("- Also reported by 1: SB-2 ("), "{shown}");
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
+    assert!(shown.contains("- Also reported by 1: AC-2 ("), "{shown}");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool.clone()).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
-    api.post("/orgs/SB/spaces", json!({ "name": "Acme" }))
+    api.post("/orgs/AC/spaces", json!({ "name": "Acme" }))
         .await
         .unwrap();
 
@@ -1354,22 +1354,22 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
     let shot = dir.join("totals.png");
     std::fs::write(&shot, b"\x89PNG").unwrap();
     item.kind = "Bug".to_owned();
-    item.org = Some("sb".to_owned());
+    item.org = Some("ac".to_owned());
     item.priority = Some("High".to_owned());
     item.labels = vec!["money".to_owned()];
     item.context = [("page".to_owned(), "/statement".to_owned())].into();
     item.files = vec![shot];
     let filed = thrum_cli::new_item(&api, &item).await.unwrap();
-    assert_eq!(filed["key"], "SB-1");
+    assert_eq!(filed["key"], "AC-1");
     assert_eq!(filed["kind"], "bug");
     assert_eq!(filed["priority"], "high");
     assert_eq!(filed["labels"], json!(["money"]));
     assert!(filed["space"].is_null(), "{filed}");
-    let shown = thrum_cli::show(&api, "SB-1").await.unwrap();
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(shown.contains("totals.png"), "{shown}");
 
     // A task for a space; with two projects, it names one.
-    api.post("/orgs/SB/projects", json!({ "slug": "api", "name": "API" }))
+    api.post("/orgs/AC/projects", json!({ "slug": "api", "name": "API" }))
         .await
         .unwrap();
     let task = thrum_cli::NewItem {
@@ -1381,12 +1381,12 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
         ..Default::default()
     };
     let filed = thrum_cli::new_item(&api, &task).await.unwrap();
-    assert_eq!(filed["key"], "SB-2");
+    assert_eq!(filed["key"], "AC-2");
     assert_eq!(filed["project"]["slug"], "api");
     assert_eq!(filed["space"]["name"], "Acme");
 
     // Editing: something to change, and a first contract whole.
-    let err = thrum_cli::edit_item(&api, "SB-1", &Default::default())
+    let err = thrum_cli::edit_item(&api, "AC-1", &Default::default())
         .await
         .unwrap_err();
     assert!(err.to_string().contains("nothing to change"), "{err}");
@@ -1394,14 +1394,14 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
         directive: Some("The total fits.".to_owned()),
         ..Default::default()
     };
-    let err = thrum_cli::edit_item(&api, "SB-1", &edit).await.unwrap_err();
+    let err = thrum_cli::edit_item(&api, "AC-1", &edit).await.unwrap_err();
     assert_eq!(
         err.to_string(),
-        "SB-1 has no contract yet: give --context-file and --verification-file too"
+        "AC-1 has no contract yet: give --context-file and --verification-file too"
     );
     edit.context = Some("statement.rs".to_owned());
     edit.verification = Some("Print a long statement.".to_owned());
-    let edited = thrum_cli::edit_item(&api, "SB-1", &edit).await.unwrap();
+    let edited = thrum_cli::edit_item(&api, "AC-1", &edit).await.unwrap();
     assert_eq!(
         edited["contract"],
         json!({ "directive": "The total fits.", "context": "statement.rs",
@@ -1412,7 +1412,7 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
         verification: Some("Print a statement of 40 lines.".to_owned()),
         ..Default::default()
     };
-    let edited = thrum_cli::edit_item(&api, "SB-1", &edit).await.unwrap();
+    let edited = thrum_cli::edit_item(&api, "AC-1", &edit).await.unwrap();
     assert_eq!(edited["contract"]["directive"], "The total fits.");
     assert_eq!(
         edited["contract"]["verification"],
@@ -1424,13 +1424,13 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
         project: Some("api".to_owned()),
         ..Default::default()
     };
-    let err = thrum_cli::edit_item(&api, "SB-1", &edit).await.unwrap_err();
+    let err = thrum_cli::edit_item(&api, "AC-1", &edit).await.unwrap_err();
     assert!(err.to_string().contains("a station is queued"), "{err}");
     sqlx::query("UPDATE jobs SET status = 'cancelled'")
         .execute(&pool)
         .await
         .unwrap();
-    let edited = thrum_cli::edit_item(&api, "SB-1", &edit).await.unwrap();
+    let edited = thrum_cli::edit_item(&api, "AC-1", &edit).await.unwrap();
     assert_eq!(edited["project"]["slug"], "api");
 }
 
@@ -1440,19 +1440,19 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let staff = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let staff = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&staff);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     let space = api
-        .post("/orgs/SB/spaces", json!({ "name": "Acme" }))
+        .post("/orgs/AC/spaces", json!({ "name": "Acme" }))
         .await
         .unwrap();
     api.post(
-        "/orgs/SB/members",
+        "/orgs/AC/members",
         json!({ "email": "ana@acme.example", "name": "Ana", "password": "long-enough-password-123",
                 "role": "reporter", "space_id": space["id"] }),
     )
@@ -1460,7 +1460,7 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
     .unwrap();
     let runner = api
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             json!({ "name": "laptop", "kind": "device", "labels": [] }),
         )
         .await
@@ -1471,41 +1471,41 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
             .unwrap(),
     );
     ana.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Refund totals", "body": "They do not add up.", "kind": "bug" }),
     )
     .await
     .unwrap();
     api.post(
-        "/orgs/SB/items",
+        "/orgs/AC/items",
         json!({ "title": "Internal clean-up", "body": "Staff only.", "kind": "task" }),
     )
     .await
     .unwrap();
 
     // The chat file, staff's.
-    assert!(thrum_cli::chat_show(&api, "SB").await.unwrap().is_none());
+    assert!(thrum_cli::chat_show(&api, "AC").await.unwrap().is_none());
     assert_eq!(
-        thrum_cli::chat_text("SB", None),
-        "SB has no chat file: its members have no chat.\n"
+        thrum_cli::chat_text("AC", None),
+        "AC has no chat file: its members have no chat.\n"
     );
     let file: Value =
         serde_json::from_str(include_str!("../../../docs/examples/chat-example.json")).unwrap();
-    let saved = thrum_cli::chat_set(&api, "SB", file).await.unwrap();
+    let saved = thrum_cli::chat_set(&api, "AC", file).await.unwrap();
     assert_eq!(saved["version"], 1);
-    let shown = thrum_cli::chat_show(&api, "SB").await.unwrap();
-    let text = thrum_cli::chat_text("SB", shown.as_ref());
+    let shown = thrum_cli::chat_show(&api, "AC").await.unwrap();
+    let text = thrum_cli::chat_text("AC", shown.as_ref());
     assert!(
-        text.starts_with("SB chat file, version 1 by Ali (the board holds no THRUM_OPENROUTER_KEY"),
+        text.starts_with("AC chat file, version 1 by Kim (the board holds no THRUM_OPENROUTER_KEY"),
         "{text}"
     );
     assert!(text.contains("\"claude-sonnet-5-5\""));
-    let err = thrum_cli::chat_show(&ana, "SB").await.unwrap_err();
+    let err = thrum_cli::chat_show(&ana, "AC").await.unwrap_err();
     assert!(err.to_string().starts_with("403"), "{err}");
 
     // A member's chat limits: what is not given keeps its value.
     use thrum_cli::{LimitValue, LimitsChange};
-    let shown = thrum_cli::chat_limits(&api, "SB", "ANA@acme.example", LimitsChange::default())
+    let shown = thrum_cli::chat_limits(&api, "AC", "ANA@acme.example", LimitsChange::default())
         .await
         .unwrap();
     assert_eq!(shown["effective"]["max_messages_per_chat"], 30);
@@ -1517,20 +1517,20 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
     };
     thrum_cli::chat_limits(
         &api,
-        "SB",
+        "AC",
         "ana@acme.example",
         set(Some(LimitValue::Set(200)), Some(LimitValue::Set(0))),
     )
     .await
     .unwrap();
-    let kept = thrum_cli::chat_limits(&api, "SB", "ana@acme.example", set(None, None))
+    let kept = thrum_cli::chat_limits(&api, "AC", "ana@acme.example", set(None, None))
         .await
         .unwrap();
     assert_eq!(kept["max_messages_per_chat"], 200);
     assert_eq!(kept["daily_usd_micros"], 0);
     let changed = thrum_cli::chat_limits(
         &api,
-        "SB",
+        "AC",
         "ana@acme.example",
         set(Some(LimitValue::Default), None),
     )
@@ -1542,18 +1542,18 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
         reset: true,
         ..LimitsChange::default()
     };
-    let back = thrum_cli::chat_limits(&api, "SB", "ana@acme.example", reset)
+    let back = thrum_cli::chat_limits(&api, "AC", "ana@acme.example", reset)
         .await
         .unwrap();
     assert_eq!(back["daily_usd_micros"], Value::Null);
     assert_eq!(back["effective"]["daily_usd_micros"], 5_000_000);
-    let err = thrum_cli::chat_limits(&api, "SB", "nobody@x.example", LimitsChange::default())
+    let err = thrum_cli::chat_limits(&api, "AC", "nobody@x.example", LimitsChange::default())
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "nobody@x.example is not a member of SB");
+    assert_eq!(err.to_string(), "nobody@x.example is not a member of AC");
 
     // Ana writes; the runner leases her turn.
-    let chat = ana.post("/orgs/SB/chats", json!({})).await.unwrap();
+    let chat = ana.post("/orgs/AC/chats", json!({})).await.unwrap();
     let chat_id = chat["id"].as_str().unwrap().to_owned();
     ana.post(
         &format!("/chats/{chat_id}/messages"),
@@ -1581,9 +1581,6 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
         // Not a blocking wait: the board answers on this test's runtime.
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrumctl"));
         cmd.args(args)
-            .env_remove("CAIRN_URL")
-            .env_remove("CAIRN_TOKEN")
-            .env_remove("CAIRN_CONFIG")
             .env("HOME", &home)
             .env("THRUM_CONFIG", home.join("none.json"))
             .env("THRUM_URL", &url)
@@ -1597,36 +1594,36 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
             )
         }
     };
-    let (ok, shown, err) = thrumctl(&["show", "SB-1"], &token).await;
+    let (ok, shown, err) = thrumctl(&["show", "AC-1"], &token).await;
     assert!(ok, "{err}");
-    assert!(shown.starts_with("# SB-1 Refund totals"), "{shown}");
-    let (ok, _, err) = thrumctl(&["show", "SB-2"], &token).await;
+    assert!(shown.starts_with("# AC-1 Refund totals"), "{shown}");
+    let (ok, _, err) = thrumctl(&["show", "AC-2"], &token).await;
     assert!(
         !ok && err.contains("404"),
         "an internal item is not there: {err}"
     );
-    let (ok, listed, err) = thrumctl(&["board", "SB"], &token).await;
+    let (ok, listed, err) = thrumctl(&["board", "AC"], &token).await;
     assert!(ok, "{err}");
     assert!(
-        listed.contains("SB-1 Refund totals") && !listed.contains("SB-2"),
+        listed.contains("AC-1 Refund totals") && !listed.contains("AC-2"),
         "{listed}"
     );
-    let (ok, found, _) = thrumctl(&["board", "SB", "-q", "refund"], &token).await;
-    assert!(ok && found.contains("SB-1"), "{found}");
-    let (ok, projects, err) = thrumctl(&["projects", "SB"], &token).await;
+    let (ok, found, _) = thrumctl(&["board", "AC", "-q", "refund"], &token).await;
+    assert!(ok && found.contains("AC-1"), "{found}");
+    let (ok, projects, err) = thrumctl(&["projects", "AC"], &token).await;
     assert!(ok, "{err}");
     assert!(projects.starts_with("- "), "{projects}");
 
     let say =
-        json!({ "kind": "say", "item": "SB-1", "body": format!("Ana is waiting ({token}).") });
+        json!({ "kind": "say", "item": "AC-1", "body": format!("Ana is waiting ({token}).") });
     let (ok, proposed, err) = thrumctl(&["chat", "propose", &turn, &say.to_string()], &token).await;
     assert!(ok, "{err}");
     assert!(
-        proposed.starts_with("Proposed say on SB-1 (proposal ")
+        proposed.starts_with("Proposed say on AC-1 (proposal ")
             && proposed.contains("only once the person confirms it"),
         "{proposed}"
     );
-    let moved = json!({ "kind": "move", "item": "SB-1", "to": "build" }).to_string();
+    let moved = json!({ "kind": "move", "item": "AC-1", "to": "build" }).to_string();
     let (ok, _, err) = thrumctl(&["chat", "propose", &turn, &moved], &token).await;
     assert!(!ok);
     assert!(
@@ -1636,14 +1633,14 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
     );
     let (ok, _, err) = thrumctl(&["chat", "propose", &turn, "not json"], &token).await;
     assert!(!ok && err.contains("the action is not JSON"), "{err}");
-    let (ok, _, err) = thrumctl(&["say", "SB-1", "hi"], &token).await;
+    let (ok, _, err) = thrumctl(&["say", "AC-1", "hi"], &token).await;
     assert!(!ok && err.contains("the chat may only propose"), "{err}");
 
     // The turn ends; its token with it.
     let reply: Value = reqwest::Client::new()
         .post(format!("{url}/api/v1/runner/chat-turns/{turn}/reply"))
         .bearer_auth(&token)
-        .json(&json!({ "body": "I proposed a message on SB-1; confirm it below." }))
+        .json(&json!({ "body": "I proposed a message on AC-1; confirm it below." }))
         .send()
         .await
         .unwrap()
@@ -1654,7 +1651,7 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
         reply["proposals"][0]["action"]["body"], "Ana is waiting ([secret THRUM_TOKEN]).",
         "the token never reaches the person"
     );
-    let (ok, _, err) = thrumctl(&["show", "SB-1"], &token).await;
+    let (ok, _, err) = thrumctl(&["show", "AC-1"], &token).await;
     assert!(!ok);
     assert!(
         err.contains("the board refused the token in THRUM_TOKEN"),
@@ -1670,7 +1667,7 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
         c.secrets_key = Some(thrum_server::vault::SecretsKey::parse(&"ab".repeat(32)).unwrap());
     })
     .await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let http = reqwest::Client::new();
@@ -1687,6 +1684,12 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
     let seed = data_encoding::BASE32_NOPAD
         .decode(begun["secret"].as_str().unwrap().as_bytes())
         .unwrap();
+    // A step about to end is waited out: should it end before the board checks, the code
+    // would be two steps old and refused.
+    let left = 30 - chrono::Utc::now().timestamp() % 30;
+    if left <= 3 {
+        tokio::time::sleep(std::time::Duration::from_secs(left as u64)).await;
+    }
     let step = chrono::Utc::now().timestamp() / 30;
     let done: Value = http
         .post(format!("{url}/api/v1/me/mfa/totp/confirm"))
@@ -1701,12 +1704,12 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
     assert!(done["recovery_codes"].is_array(), "{done}");
 
     // Without a way to ask, it says what to do rather than failing on a missing token.
-    let refused = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let refused = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("second factor"), "{refused}");
 
-    let wrong = thrum_cli::login_with_factor(&url, "ali@example.com", "admin-password", |_| {
+    let wrong = thrum_cli::login_with_factor(&url, "kim@example.com", "admin-password", |_| {
         Ok("000000".to_owned())
     })
     .await
@@ -1714,11 +1717,11 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
     assert_eq!(wrong.to_string(), "that code is not right");
 
     let signed_in =
-        thrum_cli::login_with_factor(&url, "ali@example.com", "admin-password", |ways| {
+        thrum_cli::login_with_factor(&url, "kim@example.com", "admin-password", |ways| {
             assert_eq!(ways, ["totp", "recovery_code"]);
             Ok(format!(
                 " {} ",
-                thrum_server::identity::mfa::totp_code(&seed, step)
+                thrum_server::identity::mfa::totp_code(&seed, chrono::Utc::now().timestamp() / 30)
             ))
         })
         .await
@@ -1737,7 +1740,7 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_terminal_signs_in_once_approved_in_the_app_and_out_again(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let app = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let app = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let (shown, mut prompt) = tokio::sync::mpsc::unbounded_channel();
@@ -1766,10 +1769,10 @@ async fn a_terminal_signs_in_once_approved_in_the_app_and_out_again(pool: PgPool
     assert_eq!(approved.status(), reqwest::StatusCode::NO_CONTENT);
 
     let device = waiting.await.unwrap().unwrap();
-    assert_eq!(device.email, "ali@example.com");
+    assert_eq!(device.email, "kim@example.com");
     let api = Api::from(&device);
     let me = api.get("/me").await.unwrap();
-    assert_eq!(me["user"]["email"], "ali@example.com");
+    assert_eq!(me["user"]["email"], "kim@example.com");
     // What guards the account is the app's business, and thrumctl says where to go.
     let refused = api.get("/me/sessions").await.unwrap_err().to_string();
     assert!(refused.contains("thrumctl login --password"), "{refused}");
@@ -1793,16 +1796,16 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
         );
     })
     .await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
-    api.post("/orgs", json!({ "key": "SB", "name": "Sample" }))
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
         .await
         .unwrap();
     assert_eq!(
-        thrum_cli::routines(&api, "SB").await.unwrap(),
-        "SB has no routines: `thrumctl routine set SB NAME FILE` adds one.\n"
+        thrum_cli::routines(&api, "AC").await.unwrap(),
+        "AC has no routines: `thrumctl routine set AC NAME FILE` adds one.\n"
     );
     let body = json!({
         "title": "Production errors", "project": "main",
@@ -1810,7 +1813,7 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
         "max_usd_micros": 1_000_000,
         "connections": [{ "connection": "grafana" }]
     });
-    let refused = thrum_cli::routine_set(&api, "SB", "prod-errors", body.clone())
+    let refused = thrum_cli::routine_set(&api, "AC", "prod-errors", body.clone())
         .await
         .unwrap_err()
         .to_string();
@@ -1822,7 +1825,7 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
         "url": "https://grafana.example/mcp",
         "headers": { "Authorization": "Bearer ${GRAFANA_TOKEN}" } },
         "grants": { "stations": [{ "station": "triage" }] } });
-    let refused = thrum_cli::connection_set(&api, "SB", "grafana", grafana.clone())
+    let refused = thrum_cli::connection_set(&api, "AC", "grafana", grafana.clone())
         .await
         .unwrap_err()
         .to_string();
@@ -1832,7 +1835,7 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
     );
     thrum_cli::set_secret(
         &api,
-        "SB",
+        "AC",
         "GRAFANA_TOKEN",
         None,
         &[],
@@ -1843,31 +1846,31 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
     .await
     .unwrap();
     assert!(
-        thrum_cli::secrets(&api, "SB")
+        thrum_cli::secrets(&api, "AC")
             .await
             .unwrap()
             .contains("+connections")
     );
-    thrum_cli::connection_set(&api, "SB", "grafana", grafana)
+    thrum_cli::connection_set(&api, "AC", "grafana", grafana)
         .await
         .unwrap();
-    let listed = thrum_cli::connections(&api, "SB").await.unwrap();
+    let listed = thrum_cli::connections(&api, "AC").await.unwrap();
     assert!(
         listed.starts_with("grafana") && listed.contains("used by triage"),
         "{listed}"
     );
-    let saved = thrum_cli::routine_set(&api, "SB", "prod-errors", body)
+    let saved = thrum_cli::routine_set(&api, "AC", "prod-errors", body)
         .await
         .unwrap();
     assert!(saved["next_run_at"].is_string());
-    let listed = thrum_cli::routines(&api, "SB").await.unwrap();
+    let listed = thrum_cli::routines(&api, "AC").await.unwrap();
     assert!(listed.starts_with("prod-errors"), "{listed}");
     assert!(
         listed.contains("At 06:30.") && listed.contains("last none"),
         "{listed}"
     );
 
-    let run = thrum_cli::routine_run(&api, "SB", "prod-errors")
+    let run = thrum_cli::routine_run(&api, "AC", "prod-errors")
         .await
         .unwrap();
     let report = thrum_cli::routine_report(&api, run["id"].as_str().unwrap())
@@ -1877,7 +1880,7 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
         report.starts_with("manual run of prod-errors (Production errors), queued on"),
         "{report}"
     );
-    let shown = thrum_cli::routine_show(&api, "SB", "prod-errors")
+    let shown = thrum_cli::routine_show(&api, "AC", "prod-errors")
         .await
         .unwrap();
     assert!(
@@ -1886,23 +1889,23 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
     );
     assert!(shown.contains("queued   manual"), "{shown}");
 
-    let paused = thrum_cli::routine_enable(&api, "SB", "prod-errors", false)
+    let paused = thrum_cli::routine_enable(&api, "AC", "prod-errors", false)
         .await
         .unwrap();
     assert_eq!(paused["next_run_at"], Value::Null);
     assert!(
-        thrum_cli::routines(&api, "SB")
+        thrum_cli::routines(&api, "AC")
             .await
             .unwrap()
             .contains("paused")
     );
     assert_eq!(
-        thrum_cli::routine_findings(&api, "SB", Some("proposed"))
+        thrum_cli::routine_findings(&api, "AC", Some("proposed"))
             .await
             .unwrap(),
-        "SB has no proposed findings.\n"
+        "AC has no proposed findings.\n"
     );
-    thrum_cli::routine_delete(&api, "SB", "prod-errors")
+    thrum_cli::routine_delete(&api, "AC", "prod-errors")
         .await
         .unwrap();
 }

@@ -24,7 +24,7 @@ pub(super) fn waiting_text(waiting: &Value, needs_you: bool) -> Option<String> {
     Some(text)
 }
 
-/// The links that still hold an item: `SB-2 to be merged`, `SB-1.1 to pass its build`.
+/// The links that still hold an item: `AC-2 to be merged`, `AC-1.1 to pass its build`.
 pub(super) fn waiting_for(blocked_by: &Value) -> String {
     blocked_by
         .as_array()
@@ -51,7 +51,7 @@ pub(super) fn until_text(until: &str) -> String {
 }
 
 /// A split item's parts (`PartRow`s), one line each, in number order:
-/// `SB-11.1 [api 1/2] title · Build · <pull request> · waits for … · behind · build running`.
+/// `AC-11.1 [api 1/2] title · Build · <pull request> · waits for … · behind · build running`.
 pub fn part_rows(parts: &Value) -> Vec<String> {
     let mut rows: Vec<&Value> = parts.as_array().into_iter().flatten().collect();
     rows.sort_by_key(|p| p["number"].as_u64().unwrap_or(0));

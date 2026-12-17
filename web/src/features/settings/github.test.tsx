@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 const boardWith = (github: unknown) =>
-  new FakeBoard().on('GET /orgs/SB/projects', [projectJson()]).on('GET /orgs/SB/github', github);
+  new FakeBoard().on('GET /orgs/AC/projects', [projectJson()]).on('GET /orgs/AC/github', github);
 
 describe('settings, GitHub', () => {
   it('shows the app, each installation and how each repository is read', async () => {
@@ -21,7 +21,7 @@ describe('settings, GitHub', () => {
           installationJson(),
           installationJson({
             installation_id: 42,
-            account_login: 'ali-y',
+            account_login: 'kim',
             account_type: 'User',
             repository_selection: 'all',
             repositories: [],
@@ -39,7 +39,7 @@ describe('settings, GitHub', () => {
     expect(org).toHaveTextContent('acme');
     expect(org).toHaveTextContent('organization');
     expect(org).toHaveTextContent('acme/acme-api');
-    expect(org).toHaveTextContent('Connected by Ali');
+    expect(org).toHaveTextContent('Connected by Kim');
     expect(within(org).queryByText('SUSPENDED')).toBeNull();
     const person = screen.getByTestId('github.installation.42');
     expect(person).toHaveTextContent('person');
@@ -70,20 +70,20 @@ describe('settings, GitHub', () => {
 
   it('connects: asks the board for the install page and goes there', async () => {
     const assign = vi.spyOn(browser, 'assign').mockImplementation(() => {});
-    const board = boardWith(githubJson()).on('POST /orgs/SB/github/connect', {
+    const board = boardWith(githubJson()).on('POST /orgs/AC/github/connect', {
       url: 'https://github.com/apps/thrum-board/installations/new?state=s1',
       expires_at: '2026-10-26T09:15:00Z',
     });
     const { user } = await renderApp(board, '/settings/github');
     await user.click(await screen.findByTestId('github.connect'));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://github.com/apps/thrum-board/installations/new?state=s1'));
-    expect(board.sent('POST /orgs/SB/github/connect')).toHaveLength(1);
+    expect(board.sent('POST /orgs/AC/github/connect')).toHaveLength(1);
   });
 
   it('says why when the board refuses to connect, and stays', async () => {
     const assign = vi.spyOn(browser, 'assign').mockImplementation(() => {});
     const board = boardWith(githubJson()).on(
-      'POST /orgs/SB/github/connect',
+      'POST /orgs/AC/github/connect',
       new Reply(409, { error: 'conflict', message: 'THRUM_PUBLIC_URL is not set', details: [] }),
     );
     const { user } = await renderApp(board, '/settings/github');
@@ -95,9 +95,9 @@ describe('settings, GitHub', () => {
   it('disconnects after asking, and says to uninstall the app on GitHub too', async () => {
     let installations = [installationJson()];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/github', () => githubJson({ installations }))
-      .on('DELETE /orgs/SB/github/installations/41', () => {
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/github', () => githubJson({ installations }))
+      .on('DELETE /orgs/AC/github/installations/41', () => {
         installations = [];
         return {
           installation_id: 41,
@@ -116,29 +116,29 @@ describe('settings, GitHub', () => {
       'href',
       'https://github.com/organizations/acme/settings/installations/41',
     );
-    expect(board.sent('DELETE /orgs/SB/github/installations/41')).toHaveLength(1);
+    expect(board.sent('DELETE /orgs/AC/github/installations/41')).toHaveLength(1);
     await user.click(screen.getByTestId('github.disconnected.done'));
     await waitFor(() => expect(screen.queryByTestId('github.installation.41')).toBeNull());
   });
 
   it('reads the repositories now, says what came of it, and shows the view again', async () => {
-    const board = boardWith(githubJson()).on('POST /orgs/SB/history/sync', {
+    const board = boardWith(githubJson()).on('POST /orgs/AC/history/sync', {
       repositories: 1,
       failed: [{ repository: 'acme/acme-web', error: 'GitHub answered 404' }],
-      without_credentials: ['ali-y/notes'],
+      without_credentials: ['kim/notes'],
     });
     const { user } = await renderApp(board, '/settings/github');
     await user.click(await screen.findByTestId('github.readNow'));
     expect(await screen.findByTestId('github.synced.count')).toHaveTextContent('1 repository read.');
     expect(screen.getByTestId('github.synced.failed')).toHaveTextContent('acme/acme-web: GitHub answered 404');
-    expect(screen.getByTestId('github.synced.withoutCredentials')).toHaveTextContent('ali-y/notes');
-    expect(board.sent('POST /orgs/SB/history/sync')).toHaveLength(1);
-    await waitFor(() => expect(board.sent('GET /orgs/SB/github')).toHaveLength(2));
+    expect(screen.getByTestId('github.synced.withoutCredentials')).toHaveTextContent('kim/notes');
+    expect(board.sent('POST /orgs/AC/history/sync')).toHaveLength(1);
+    await waitFor(() => expect(board.sent('GET /orgs/AC/github')).toHaveLength(2));
   });
 
   it('says why when nothing can be read', async () => {
     const board = boardWith(githubJson()).on(
-      'POST /orgs/SB/history/sync',
+      'POST /orgs/AC/history/sync',
       new Reply(409, { error: 'conflict', message: 'No repository can be read', details: [] }),
     );
     const { user } = await renderApp(board, '/settings/github');
@@ -149,7 +149,7 @@ describe('settings, GitHub', () => {
 
   it("says GitHub is connected on GitHub's return, in the org it names, then drops the query", async () => {
     const board = new FakeBoard()
-      .on('GET /orgs', [orgJson('SB'), orgJson('AD', 'ledgerly')])
+      .on('GET /orgs', [orgJson('AC'), orgJson('AD', 'ledgerly')])
       .on('GET /orgs/AD/projects', [projectJson()])
       .on('GET /orgs/AD/github', githubJson());
     const { session } = await renderApp(board, '/settings/github?org=AD&github=connected');
@@ -157,12 +157,12 @@ describe('settings, GitHub', () => {
     expect(session.org?.key).toBe('AD');
     await waitFor(() => expect(window.location.hash).toBe('#/settings/github'));
     expect(await screen.findByTestId('github.app')).toBeInTheDocument();
-    expect(board.sent('GET /orgs/SB/github')).toHaveLength(0);
+    expect(board.sent('GET /orgs/AC/github')).toHaveLength(0);
   });
 
   it("says it failed on a refusal's back link", async () => {
     const board = boardWith(githubJson());
-    await renderApp(board, '/settings/github?org=SB&github=failed');
+    await renderApp(board, '/settings/github?org=AC&github=failed');
     expect(await screen.findByTestId('github.failed')).toHaveTextContent('GitHub was not connected');
     expect(screen.queryByTestId('github.connected')).toBeNull();
   });

@@ -78,7 +78,7 @@ mod tests {
 
     fn item(standing: Standing) -> FollowUpOrigin<'static> {
         FollowUpOrigin {
-            key: "SB-12",
+            key: "AC-12",
             epic: false,
             part_of: None,
             standing: Some(standing),
@@ -103,7 +103,7 @@ mod tests {
             assert_eq!(
                 check_follow_up(&item(Standing::open(state))),
                 Err(vec![FollowUpError::NotShipped {
-                    origin: "SB-12".to_owned(),
+                    origin: "AC-12".to_owned(),
                     state,
                 }])
             );
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(
             check_follow_up(&item(Standing::closed(Outcome::WontDo))),
             Err(vec![FollowUpError::WontDo {
-                origin: "SB-12".to_owned()
+                origin: "AC-12".to_owned()
             }])
         );
     }
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn an_epic_or_a_part_is_never_an_origin() {
         let epic = FollowUpOrigin {
-            key: "SB-30",
+            key: "AC-30",
             epic: true,
             part_of: None,
             standing: None,
@@ -128,13 +128,13 @@ mod tests {
         assert_eq!(
             check_follow_up(&epic),
             Err(vec![FollowUpError::Epic {
-                origin: "SB-30".to_owned()
+                origin: "AC-30".to_owned()
             }])
         );
         let part = FollowUpOrigin {
-            key: "SB-12.1",
+            key: "AC-12.1",
             epic: false,
-            part_of: Some("SB-12"),
+            part_of: Some("AC-12"),
             standing: Some(Standing::open(State::Build)),
         };
         let errors = check_follow_up(&part).unwrap_err();
@@ -142,18 +142,18 @@ mod tests {
             errors,
             [
                 FollowUpError::Part {
-                    origin: "SB-12.1".to_owned(),
-                    parent: "SB-12".to_owned(),
+                    origin: "AC-12.1".to_owned(),
+                    parent: "AC-12".to_owned(),
                 },
                 FollowUpError::NotShipped {
-                    origin: "SB-12.1".to_owned(),
+                    origin: "AC-12.1".to_owned(),
                     state: State::Build,
                 },
             ]
         );
         assert_eq!(
             errors[0].to_string(),
-            "SB-12.1 is a part of SB-12: report the problem on SB-12"
+            "AC-12.1 is a part of AC-12: report the problem on AC-12"
         );
     }
 }

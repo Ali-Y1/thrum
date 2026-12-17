@@ -188,7 +188,7 @@ pub async fn file_item(
     db::item_by_id(conn, id, false).await
 }
 
-/// The org's next item number, taken: items and epics share one sequence (`SB-25`).
+/// The org's next item number, taken: items and epics share one sequence (`AC-25`).
 pub(crate) async fn next_number(conn: &mut PgConnection, org: &OrgRow) -> AppResult<i64> {
     Ok(sqlx::query_scalar(
         "UPDATE orgs SET next_number = next_number + 1 WHERE id = $1 RETURNING next_number - 1",
@@ -1688,8 +1688,8 @@ mod tests {
 
     #[test]
     fn keys_in_keeps_the_orgs_own_once() {
-        let keys = keys_in("SB", &["fix/SB-3-x", "SB-3 and OPS-2 and SB-4"]);
+        let keys = keys_in("AC", &["fix/AC-3-x", "AC-3 and OPS-2 and AC-4"]);
         let keys: Vec<String> = keys.iter().map(ToString::to_string).collect();
-        assert_eq!(keys, ["SB-3", "SB-4"]);
+        assert_eq!(keys, ["AC-3", "AC-4"]);
     }
 }

@@ -420,12 +420,12 @@ mod tests {
         let may = |method: Method, path: &str| device_may(&method, path);
         for (method, path) in [
             (Method::GET, "/api/v1/me"),
-            (Method::GET, "/api/v1/orgs/SB/members"),
-            (Method::GET, "/api/v1/orgs/SB/runners"),
-            (Method::POST, "/api/v1/items/SB-1/moves"),
-            (Method::POST, "/api/v1/items/SB-1/claim"),
-            (Method::PUT, "/api/v1/orgs/SB/secrets/OPENROUTER_API_KEY"),
-            (Method::DELETE, "/api/v1/orgs/SB/members/1"),
+            (Method::GET, "/api/v1/orgs/AC/members"),
+            (Method::GET, "/api/v1/orgs/AC/runners"),
+            (Method::POST, "/api/v1/items/AC-1/moves"),
+            (Method::POST, "/api/v1/items/AC-1/claim"),
+            (Method::PUT, "/api/v1/orgs/AC/secrets/OPENROUTER_API_KEY"),
+            (Method::DELETE, "/api/v1/orgs/AC/members/1"),
             (Method::POST, "/api/v1/auth/logout"),
             (Method::PUT, "/api/v1/me/epic-board"),
         ] {
@@ -441,12 +441,12 @@ mod tests {
             (Method::POST, "/api/v1/me/mfa/totp/remove"),
             (Method::GET, "/api/v1/auth/device/BCDFGHJK"),
             (Method::POST, "/api/v1/auth/device/BCDFGHJK/approve"),
-            (Method::POST, "/api/v1/orgs/SB/members"),
-            (Method::POST, "/api/v1/orgs/SB/runners"),
-            (Method::POST, "/api/v1/orgs/SB/runners/1/token"),
-            (Method::POST, "/api/v1/orgs/SB/webhook-secret/reveal"),
-            (Method::POST, "/api/v1/orgs/SB/handoff-secret/rotate"),
-            (Method::POST, "/api/v1/orgs/SB/github/connect"),
+            (Method::POST, "/api/v1/orgs/AC/members"),
+            (Method::POST, "/api/v1/orgs/AC/runners"),
+            (Method::POST, "/api/v1/orgs/AC/runners/1/token"),
+            (Method::POST, "/api/v1/orgs/AC/webhook-secret/reveal"),
+            (Method::POST, "/api/v1/orgs/AC/handoff-secret/rotate"),
+            (Method::POST, "/api/v1/orgs/AC/github/connect"),
         ] {
             assert!(!may(method.clone(), path), "{method} {path}");
         }

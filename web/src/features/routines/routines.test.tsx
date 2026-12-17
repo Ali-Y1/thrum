@@ -57,7 +57,7 @@ const routineJson = (o: Record<string, unknown> = {}) => ({
   ],
   proposed: 1,
   body,
-  updated_by: 'Ali',
+  updated_by: 'Kim',
   updated_at: '2026-11-05T06:00:00Z',
   ...o,
 });
@@ -75,7 +75,7 @@ const findingJson = (o: Record<string, unknown> = {}) => ({
   seen: 1,
   last_seen_at: '2026-11-05T07:04:00Z',
   item: null,
-  matches: [{ key: 'SB-9', title: 'Export is slow', state: 'build', outcome: null, similarity: 0.62 }],
+  matches: [{ key: 'AC-9', title: 'Export is slow', state: 'build', outcome: null, similarity: 0.62 }],
   decided_by: null,
   decided_at: null,
   created_at: '2026-11-05T07:04:00Z',
@@ -99,14 +99,14 @@ const connectionJson = (o: Record<string, unknown> = {}) => ({
     { name: 'search_dashboards', description: 'Find dashboards.' },
   ],
   routines: [],
-  updated_by: 'Ali',
+  updated_by: 'Kim',
   updated_at: '2026-11-05T06:00:00Z',
   ...o,
 });
 
 const runView = (o: Record<string, unknown> = {}) => ({
   ...runJson(),
-  org: 'SB',
+  org: 'AC',
   routine: 'prod-errors',
   routine_title: 'Production errors',
   report: '## Errors\n\n- 41 timeouts',
@@ -130,12 +130,12 @@ describe('Routines', () => {
   it('shows each routine as a card that opens it, the figures, and what waits; a finding is filed in one click', async () => {
     let filed = false;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/routines', [routineJson()])
-      .on('GET /orgs/SB/routine-findings', () => (filed ? [] : [findingJson()]))
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/routines', [routineJson()])
+      .on('GET /orgs/AC/routine-findings', () => (filed ? [] : [findingJson()]))
       .on('POST /routine-findings/f-1/file', () => {
         filed = true;
-        return findingJson({ status: 'filed', item: { key: 'SB-14', title: 'Invoice export times out', state: 'plan' } });
+        return findingJson({ status: 'filed', item: { key: 'AC-14', title: 'Invoice export times out', state: 'plan' } });
       });
     const { user } = await renderApp(board, '/routines');
     const card = await screen.findByTestId('routine.prod-errors');
@@ -150,17 +150,17 @@ describe('Routines', () => {
     expect(await screen.findByTestId('nav.routines.badge')).toHaveTextContent('1');
     const finding = await screen.findByTestId('finding.f-1');
     expect(finding).toHaveTextContent('Invoice export times out');
-    expect(within(finding).getByTestId('finding.f-1.matches')).toHaveTextContent('SB-9 Export is slow (build)');
+    expect(within(finding).getByTestId('finding.f-1.matches')).toHaveTextContent('AC-9 Export is slow (build)');
     await user.click(within(finding).getByTestId('finding.f-1.file'));
-    expect(await screen.findByText('Filed SB-14.')).toBeInTheDocument();
+    expect(await screen.findByText('Filed AC-14.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('routines.waiting')).not.toBeInTheDocument());
   });
 
   it('filters what waits by severity; adds a finding to the item it is like, or dismisses it', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/routines', [routineJson()])
-      .on('GET /orgs/SB/routine-findings', [findingJson(), findingJson({ id: 'f-2', title: 'Login fails', severity: 'low', matches: [] })])
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/routines', [routineJson()])
+      .on('GET /orgs/AC/routine-findings', [findingJson(), findingJson({ id: 'f-2', title: 'Login fails', severity: 'low', matches: [] })])
       .on('POST /routine-findings/f-1/attach', findingJson({ status: 'attached' }))
       .on('POST /routine-findings/f-2/dismiss', findingJson({ id: 'f-2', status: 'dismissed' }));
     const { user } = await renderApp(board, '/routines');
@@ -169,9 +169,9 @@ describe('Routines', () => {
     expect(screen.queryByTestId('finding.f-2')).not.toBeInTheDocument();
     await user.click(screen.getByTestId('inbox.severity.all'));
     await user.click(screen.getByTestId('finding.f-1.attach'));
-    expect(screen.getByTestId('form.item')).toHaveValue('SB-9');
+    expect(screen.getByTestId('form.item')).toHaveValue('AC-9');
     await user.click(screen.getByTestId('form.submit'));
-    await waitFor(() => expect(board.sent('POST /routine-findings/f-1/attach')[0]?.body).toEqual({ item: 'SB-9' }));
+    await waitFor(() => expect(board.sent('POST /routine-findings/f-1/attach')[0]?.body).toEqual({ item: 'AC-9' }));
     await user.click(screen.getByTestId('finding.f-2.dismiss'));
     await waitFor(() => expect(board.sent('POST /routine-findings/f-2/dismiss')).toHaveLength(1));
   });
@@ -179,17 +179,17 @@ describe('Routines', () => {
   it('creates a routine with a form: a schedule by choice, a connection with some of its tools', async () => {
     let tries = 0;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/routines', [])
-      .on('GET /orgs/SB/routine-findings', [])
-      .on('GET /orgs/SB/connections', [connectionJson()])
-      .on('PUT /orgs/SB/routines/prod-errors', () => {
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/routines', [])
+      .on('GET /orgs/AC/routine-findings', [])
+      .on('GET /orgs/AC/connections', [connectionJson()])
+      .on('PUT /orgs/AC/routines/prod-errors', () => {
         tries += 1;
         return tries === 1
           ? new Reply(422, { error: 'invalid', message: 'the routine is refused', details: ['instructions are empty: say what the routine checks'] })
           : routineJson();
       })
-      .on('GET /orgs/SB/routines/prod-errors', { routine: routineJson(), runs: [runJson()] });
+      .on('GET /orgs/AC/routines/prod-errors', { routine: routineJson(), runs: [runJson()] });
     const { user } = await renderApp(board, '/routines');
     expect(await screen.findByTestId('routines.empty')).toHaveTextContent('No routines yet');
     await user.click(screen.getByTestId('routines.new'));
@@ -201,7 +201,7 @@ describe('Routines', () => {
     await user.click(screen.getByTestId('routine.connection.grafana.tools.some'));
     await user.click(screen.getByTestId('routine.save'));
     expect(await screen.findByText(/instructions are empty/)).toBeInTheDocument();
-    const sent = board.sent('PUT /orgs/SB/routines/prod-errors')[0]?.body as Record<string, unknown>;
+    const sent = board.sent('PUT /orgs/AC/routines/prod-errors')[0]?.body as Record<string, unknown>;
     expect(sent['title']).toBe('Production errors');
     expect(sent['schedule']).toBe('30 6 * * *');
     expect(sent['connections']).toEqual([{ connection: 'grafana', tools: ['query_loki_logs'] }]);
@@ -210,9 +210,9 @@ describe('Routines', () => {
 
   it('fills the form from an uploaded JSON file', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/routine-findings', [])
-      .on('GET /orgs/SB/connections', [connectionJson()]);
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/routine-findings', [])
+      .on('GET /orgs/AC/connections', [connectionJson()]);
     const { user } = await renderApp(board, '/routines/new');
     const file = new File([JSON.stringify({ ...body, title: 'From a file', schedule: '15 */4 * * *' })], 'r.json', {
       type: 'application/json',
@@ -225,15 +225,15 @@ describe('Routines', () => {
 
   it('shows a routine in tabs: what waits and its runs; a whole run row opens the run; pause and run now', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/routine-findings', [findingJson()])
-      .on('GET /orgs/SB/connections', [connectionJson()])
-      .on('GET /orgs/SB/routines/prod-errors', {
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/routine-findings', [findingJson()])
+      .on('GET /orgs/AC/connections', [connectionJson()])
+      .on('GET /orgs/AC/routines/prod-errors', {
         routine: routineJson(),
         runs: [runJson(), runJson({ id: 'run-0', status: 'skipped', summary: null, cause: "the org's monthly cap is reached", proposed: 0 })],
       })
-      .on('PUT /orgs/SB/routines/prod-errors', routineJson({ enabled: false, next_run_at: null }))
-      .on('POST /orgs/SB/routines/prod-errors/run', runJson({ id: 'run-2', status: 'queued', trigger: 'manual', summary: null }))
+      .on('PUT /orgs/AC/routines/prod-errors', routineJson({ enabled: false, next_run_at: null }))
+      .on('POST /orgs/AC/routines/prod-errors/run', runJson({ id: 'run-2', status: 'queued', trigger: 'manual', summary: null }))
       .on('GET /routine-runs/run-1', runView())
       .on('GET /routine-runs/run-2', runView({ id: 'run-2', status: 'queued', summary: null, report: null, findings: [], cost_usd_micros: 0 }));
     const { user } = await renderApp(board, '/routines/prod-errors');
@@ -246,7 +246,7 @@ describe('Routines', () => {
     expect(within(runs).getByTestId('run.run-1')).toHaveTextContent('4 min 0 s');
     await user.click(screen.getByTestId('routine.toggle'));
     await waitFor(() =>
-      expect((board.sent('PUT /orgs/SB/routines/prod-errors')[0]?.body as Record<string, unknown>)['enabled']).toBe(false),
+      expect((board.sent('PUT /orgs/AC/routines/prod-errors')[0]?.body as Record<string, unknown>)['enabled']).toBe(false),
     );
     // Anywhere on the row opens the run: its figures, its findings, its report.
     await user.click(within(runs).getByTestId('run.run-1').querySelector('.small')!);
@@ -258,11 +258,11 @@ describe('Routines', () => {
 
   it('runs a routine now and shows the run waiting for a runner', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/routine-findings', [])
-      .on('GET /orgs/SB/connections', [connectionJson()])
-      .on('GET /orgs/SB/routines/prod-errors', { routine: routineJson(), runs: [runJson()] })
-      .on('POST /orgs/SB/routines/prod-errors/run', runJson({ id: 'run-2', status: 'queued', trigger: 'manual', summary: null }))
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/routine-findings', [])
+      .on('GET /orgs/AC/connections', [connectionJson()])
+      .on('GET /orgs/AC/routines/prod-errors', { routine: routineJson(), runs: [runJson()] })
+      .on('POST /orgs/AC/routines/prod-errors/run', runJson({ id: 'run-2', status: 'queued', trigger: 'manual', summary: null }))
       .on('GET /routine-runs/run-2', runView({ id: 'run-2', status: 'queued', summary: null, report: null, findings: [], cost_usd_micros: 0 }));
     const { user } = await renderApp(board, '/routines/prod-errors');
     await user.click(await screen.findByTestId('routine.run'));

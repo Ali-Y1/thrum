@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{CommandFactory, FromArgMatches, Parser};
+use clap::Parser;
 use thrum_protocol::RunnerKind;
 use thrum_runner::agent::{AgentSpec, Format};
 use thrum_runner::{Outcome, RunnerConfig, run_forever, run_once};
@@ -108,9 +108,7 @@ async fn main() -> anyhow::Result<()> {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    // A runner set up before the rename reads its CAIRN_* variables.
-    let cli = Cli::from_arg_matches(&thrum_runner::legacy_env::adopt(Cli::command()).get_matches())
-        .unwrap_or_else(|e| e.exit());
+    let cli = Cli::parse();
     let agent = if cli.agent.is_empty() {
         AgentSpec::claude(cli.model.clone())
     } else {

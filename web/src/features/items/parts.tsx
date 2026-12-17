@@ -18,7 +18,7 @@ import { pullRequestLabel } from '../../shared/lib/format';
 import { OutcomeTag, StateTag, Tag, stateTone, toneColor } from '../../shared/ui/common';
 import { workingShort, workingText } from '../../shared/ui/working';
 
-/** What holds a part's build, as a sentence: `Waits for SB-1.1 to be merged`. */
+/** What holds a part's build, as a sentence: `Waits for AC-1.1 to be merged`. */
 export function partWaitsText(part: PartLine): string {
   const holding = partHolding(part);
   if (holding.length === 0) return 'Its build waits';
@@ -27,7 +27,7 @@ export function partWaitsText(part: PartLine): string {
     .join(', ')}`;
 }
 
-/** Separates a row's facts: `#318 · Review · waits for SB-6.1`. */
+/** Separates a row's facts: `#318 · Review · waits for AC-6.1`. */
 function Facts({ children, className = '' }: { children: ReactNode[]; className?: string }) {
   const shown = children.filter(Boolean);
   return (

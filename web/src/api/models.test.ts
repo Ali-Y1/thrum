@@ -99,17 +99,17 @@ describe('artifacts', () => {
 
 describe('items', () => {
   it("reads an epic's board choice, null for other items", () => {
-    expect(decodeItemSummary(epicSummaryJson('SB-25', { in_columns: false })).inColumns).toBe(false);
-    expect(decodeItemSummary(epicSummaryJson('SB-25')).inColumns).toBe(true);
-    expect(decodeItemSummary(summaryJson({ key: 'SB-1' })).inColumns).toBeNull();
+    expect(decodeItemSummary(epicSummaryJson('AC-25', { in_columns: false })).inColumns).toBe(false);
+    expect(decodeItemSummary(epicSummaryJson('AC-25')).inColumns).toBe(true);
+    expect(decodeItemSummary(summaryJson({ key: 'AC-1' })).inColumns).toBeNull();
   });
 
   it('reads a summary, with defaults for what a board leaves out', () => {
-    const j = summaryJson({ key: 'SB-1', waiting: { kind: 'held', station: 'check', verdict: 'fail' } });
+    const j = summaryJson({ key: 'AC-1', waiting: { kind: 'held', station: 'check', verdict: 'fail' } });
     delete j['jobs'];
     delete j['parts'];
     const s = decodeItemSummary(j);
-    expect(s.key).toBe('SB-1');
+    expect(s.key).toBe('AC-1');
     expect(s.jobs).toEqual([]);
     expect(s.parts).toEqual([]);
     expect(s.space?.name).toBe('Acme Travel');
@@ -118,7 +118,7 @@ describe('items', () => {
     expect(s.needsYou).toBe(true);
     expect(waitingLabel(s.waiting!, s.needsYou)).toBe('Held by the check: fail');
     // An older board without these fields: nobody is said to need you.
-    const old = summaryJson({ key: 'SB-2', waiting: { kind: 'held', station: 'check', verdict: 'fail' } });
+    const old = summaryJson({ key: 'AC-2', waiting: { kind: 'held', station: 'check', verdict: 'fail' } });
     delete old['needs_you'];
     delete (old['waiting'] as Record<string, unknown>)['on'];
     const o = decodeItemSummary(old);
@@ -158,13 +158,13 @@ describe('items', () => {
     expect(old.duplicateOf).toBeNull();
     expect(old.duplicates).toEqual([]);
     const i = decodeItem({
-      ...itemJson({ key: 'SB-9' }),
+      ...itemJson({ key: 'AC-9' }),
       duplicate_of: { key: null, title: null, state: 'build', outcome: null, released_version: null },
-      duplicates: [{ key: 'SB-12', title: 'Totals cut off', reporter: 'Ana', space: null, at: '2026-10-28T10:00:00Z' }],
+      duplicates: [{ key: 'AC-12', title: 'Totals cut off', reporter: 'Ana', space: null, at: '2026-10-28T10:00:00Z' }],
     });
     expect(i.duplicateOf).toEqual({ key: null, title: null, state: 'build', outcome: null, releasedVersion: null });
     expect(i.duplicates).toEqual([
-      { key: 'SB-12', title: 'Totals cut off', reporter: 'Ana', space: null, at: new Date('2026-10-28T10:00:00Z') },
+      { key: 'AC-12', title: 'Totals cut off', reporter: 'Ana', space: null, at: new Date('2026-10-28T10:00:00Z') },
     ]);
   });
 
@@ -176,7 +176,7 @@ describe('items', () => {
   it('prefers a running job to a queued one', () => {
     const s = decodeItemSummary(
       summaryJson({
-        key: 'SB-1',
+        key: 'AC-1',
         jobs: [
           { station: 'triage', status: 'queued', created_at: '2026-10-17T09:00:00Z' },
           { station: 'plan', status: 'leased', created_at: '2026-10-17T09:00:00Z', by: 'laptop' },
@@ -199,15 +199,15 @@ describe('session command', () => {
   const queued = (station: string) => ({ station, status: 'queued', created_at: '2026-10-17T09:00:00Z' });
 
   it("names the column's first station that has not passed", () => {
-    expect(sessionCommand(decodeItem(itemJson({ stations: [run('triage', 'pass')] })))).toBe('/thrum:station SB-1 plan');
+    expect(sessionCommand(decodeItem(itemJson({ stations: [run('triage', 'pass')] })))).toBe('/thrum:station AC-1 plan');
     expect(sessionCommand(decodeItem(itemJson({ state: 'review', stations: [run('check', 'pass')] })))).toBe(
-      '/thrum:station SB-1 review',
+      '/thrum:station AC-1 review',
     );
   });
 
   it('builds with /thrum:build', () => {
-    expect(sessionCommand(decodeItem(itemJson({ key: 'SB-11.1', state: 'build', jobs: [queued('build')] })))).toBe(
-      '/thrum:build SB-11.1',
+    expect(sessionCommand(decodeItem(itemJson({ key: 'AC-11.1', state: 'build', jobs: [queued('build')] })))).toBe(
+      '/thrum:build AC-11.1',
     );
   });
 
@@ -215,7 +215,7 @@ describe('session command', () => {
     const i = decodeItem(
       itemJson({ state: 'review', waiting: { kind: 'held', station: 'check', verdict: 'fail' }, stations: [run('check', 'fail')] }),
     );
-    expect(sessionCommand(i)).toBe('/thrum:station SB-1 check');
+    expect(sessionCommand(i)).toBe('/thrum:station AC-1 check');
   });
 
   it('offers none while a station runs, the chat waits for the reporter, or everything passed', () => {
@@ -227,29 +227,29 @@ describe('session command', () => {
   });
 
   it('offers none on an item split into parts past Spec: its parts are built', () => {
-    expect(sessionCommand(decodeItem(itemJson({ state: 'build', parts: [partRowJson('SB-1.1', 1, 'acme-api', 'build', 'API')] })))).toBeNull();
+    expect(sessionCommand(decodeItem(itemJson({ state: 'build', parts: [partRowJson('AC-1.1', 1, 'acme-api', 'build', 'API')] })))).toBeNull();
   });
 });
 
 describe('parts', () => {
   it('reads a part row with its stack place and pull request', () => {
     const p = decodePartLine(
-      partRowJson('SB-1.2', 2, 'api', 'build', 'second', {
-        waits: [{ key: 'SB-1.1', until: 'stack', reached: false }],
+      partRowJson('AC-1.2', 2, 'api', 'build', 'second', {
+        waits: [{ key: 'AC-1.1', until: 'stack', reached: false }],
         stack: { index: 2, size: 2 },
         pullRequest: 7,
       }),
     );
     expect(stackLabel(p.repository, p.stack)).toBe('api 2/2');
     expect(p.pullRequest?.url).toBe('https://github.com/acme/api/pull/7');
-    expect(partEdges(p)).toEqual([{ key: 'SB-1.1', until: 'stack', reached: false }]);
+    expect(partEdges(p)).toEqual([{ key: 'AC-1.1', until: 'stack', reached: false }]);
   });
 
   it('reads `after` as merged waits from an older board', () => {
-    const j = partRowJson('SB-1.2', 2, 'api', 'build', 'second');
-    j['after'] = ['SB-1.1'];
+    const j = partRowJson('AC-1.2', 2, 'api', 'build', 'second');
+    j['after'] = ['AC-1.1'];
     j['waits'] = [];
-    expect(partEdges(decodePartLine(j))).toEqual([{ key: 'SB-1.1', until: 'merged', reached: false }]);
+    expect(partEdges(decodePartLine(j))).toEqual([{ key: 'AC-1.1', until: 'merged', reached: false }]);
   });
 
   it('a part is merged in Test, Ship, or closed as done', () => {
@@ -299,7 +299,7 @@ describe('names', () => {
 
   it('checks project slugs', () => {
     expect(isProjectSlug('main')).toBe(true);
-    expect(isProjectSlug('safar-books-2')).toBe(true);
+    expect(isProjectSlug('acme-books-2')).toBe(true);
     expect(isProjectSlug('Main')).toBe(false);
     expect(isProjectSlug('a--b')).toBe(false);
     expect(isProjectSlug('-a')).toBe(false);
@@ -373,9 +373,9 @@ describe('decisions', () => {
 
   it('reads answers: a choice, or text of their own', () => {
     const chose = decodeDecision(
-      decisionJson({ status: 'answered', answer: { choice: 1, other: null, note: 'Keep it', by: { name: 'Ali' }, at: '2026-10-21T09:00:00Z' } }),
+      decisionJson({ status: 'answered', answer: { choice: 1, other: null, note: 'Keep it', by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' } }),
     );
-    expect(chose.answer).toMatchObject({ choice: 1, other: null, note: 'Keep it', by: 'Ali' });
+    expect(chose.answer).toMatchObject({ choice: 1, other: null, note: 'Keep it', by: 'Kim' });
     expect(answerText(chose)).toBe('Confirm ADR-0037');
     const own = decodeDecision(
       decisionJson({ status: 'answered', answer: { choice: null, other: 'ADR-0041', note: null, by: { name: null }, at: '2026-10-21T09:00:00Z' } }),
@@ -393,10 +393,10 @@ describe('decisions', () => {
   });
 
   it('reads the org list with each item, and the counts and lists of items', () => {
-    const d = decodeOrgDecision(orgDecisionJson({ item: 'SB-4' }));
-    expect(d.item).toEqual({ key: 'SB-4', title: 'Statement totals overflow', state: 'plan' });
-    expect(decodeItemSummary(summaryJson({ key: 'SB-1', decisions_open: 2 })).decisionsOpen).toBe(2);
-    const old = summaryJson({ key: 'SB-1' });
+    const d = decodeOrgDecision(orgDecisionJson({ item: 'AC-4' }));
+    expect(d.item).toEqual({ key: 'AC-4', title: 'Statement totals overflow', state: 'plan' });
+    expect(decodeItemSummary(summaryJson({ key: 'AC-1', decisions_open: 2 })).decisionsOpen).toBe(2);
+    const old = summaryJson({ key: 'AC-1' });
     delete old['decisions_open'];
     expect(decodeItemSummary(old).decisionsOpen).toBe(0);
     expect(decodeItem(itemJson({ decisions: [decisionJson()] })).decisions).toHaveLength(1);
@@ -432,7 +432,7 @@ describe('decisions', () => {
           decisionJson({ id: 'open' }),
           decisionJson({ id: 'blocking', blocking: true }),
           decisionJson({ id: 'older', artifact_id: 'art-old' }),
-          decisionJson({ id: 'answered', status: 'answered', answer: { choice: 0, by: { name: 'Ali' }, at: '2026-10-21T09:00:00Z' } }),
+          decisionJson({ id: 'answered', status: 'answered', answer: { choice: 0, by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' } }),
           decisionJson({ id: 'spec', station: 'spec' }),
         ],
       }),
@@ -446,14 +446,14 @@ describe('epics', () => {
   it("counts who an epic needs from the board's per-reader progress and the list", () => {
     const m = (o: Parameters<typeof summaryJson>[0]) => memberFromSummary(decodeItemSummary(summaryJson(o)));
     const members = [
-      m({ key: 'SB-1', waiting: { kind: 'approval', station: 'plan' } }),
-      m({ key: 'SB-2', waiting: { kind: 'reporter' } }),
-      m({ key: 'SB-3', blocked: true, blocked_by: [{ key: 'SB-1', title: '', state: 'plan', until: 'merged', reached: false }] }),
-      m({ key: 'SB-4', waiting: { kind: 'tester' } }),
+      m({ key: 'AC-1', waiting: { kind: 'approval', station: 'plan' } }),
+      m({ key: 'AC-2', waiting: { kind: 'reporter' } }),
+      m({ key: 'AC-3', blocked: true, blocked_by: [{ key: 'AC-1', title: '', state: 'plan', until: 'merged', reached: false }] }),
+      m({ key: 'AC-4', waiting: { kind: 'tester' } }),
     ];
     // Staff: the approval in the list and a held member the progress counts; the reporter's
     // answer and the tester's test wait for someone else.
-    const staff = decodeItemSummary(epicSummaryJson('SB-25', { progress: progressJson({ needs_you: 2 }) })).progress!;
+    const staff = decodeItemSummary(epicSummaryJson('AC-25', { progress: progressJson({ needs_you: 2 }) })).progress!;
     const c = epicCounts(staff, members);
     expect(c).toEqual({ total: 10, needYou: 2, moving: 2, waiting: 3, closed: 3 });
     expect(countsLine(c)).toBe('2 need you · 2 moving · 3 waiting · 3 of 10 done');
@@ -461,10 +461,10 @@ describe('epics', () => {
     expect(epicCounts({ ...staff, needsYou: 0 }, members).needYou).toBe(1);
     // A reporter: their answer only; the approval waits for staff.
     const asReporter = [
-      m({ key: 'SB-1', waiting: { kind: 'approval', station: 'plan' }, needs_you: false }),
-      m({ key: 'SB-2', waiting: { kind: 'reporter' }, needs_you: true }),
+      m({ key: 'AC-1', waiting: { kind: 'approval', station: 'plan' }, needs_you: false }),
+      m({ key: 'AC-2', waiting: { kind: 'reporter' }, needs_you: true }),
     ];
-    const mine = decodeItemSummary(epicSummaryJson('SB-25', { progress: progressJson({ total: 2, closed_done: 0, closed_wont_do: 0, held: 0, needs_you: 1 }) })).progress!;
+    const mine = decodeItemSummary(epicSummaryJson('AC-25', { progress: progressJson({ total: 2, closed_done: 0, closed_wont_do: 0, held: 0, needs_you: 1 }) })).progress!;
     expect(countsLine(epicCounts(mine, asReporter))).toBe('1 needs you · 1 waiting · 0 of 2 done');
     expect(countsLine({ total: 0, needYou: 0, moving: 0, waiting: 0, closed: 0 })).toBe('No members yet');
     expect(countsLine({ total: 2, needYou: 1, moving: 0, waiting: 0, closed: 1 })).toBe('1 needs you · 1 of 2 done');
@@ -472,26 +472,26 @@ describe('epics', () => {
 
   it("the board's Needs you filter keeps what waits for the reader, an epic for its members", () => {
     const list = [
-      epicSummaryJson('SB-25', { progress: progressJson({ needs_you: 1 }) }),
-      epicSummaryJson('SB-26', { progress: progressJson({ needs_you: 0 }) }),
-      epicSummaryJson('SB-27', { progress: progressJson({ needs_you: 1 }) }),
-      summaryJson({ key: 'SB-1', epic: { key: 'SB-25', title: 'A' }, waiting: { kind: 'reporter' }, needs_you: true }),
-      summaryJson({ key: 'SB-2', epic: { key: 'SB-25', title: 'A' }, waiting: { kind: 'held', station: 'check' }, needs_you: false }),
-      summaryJson({ key: 'SB-3', epic: { key: 'SB-26', title: 'B' } }),
-      summaryJson({ key: 'SB-4', waiting: { kind: 'tester' }, needs_you: true }),
-      summaryJson({ key: 'SB-5', waiting: { kind: 'tester' }, needs_you: false }),
+      epicSummaryJson('AC-25', { progress: progressJson({ needs_you: 1 }) }),
+      epicSummaryJson('AC-26', { progress: progressJson({ needs_you: 0 }) }),
+      epicSummaryJson('AC-27', { progress: progressJson({ needs_you: 1 }) }),
+      summaryJson({ key: 'AC-1', epic: { key: 'AC-25', title: 'A' }, waiting: { kind: 'reporter' }, needs_you: true }),
+      summaryJson({ key: 'AC-2', epic: { key: 'AC-25', title: 'A' }, waiting: { kind: 'held', station: 'check' }, needs_you: false }),
+      summaryJson({ key: 'AC-3', epic: { key: 'AC-26', title: 'B' } }),
+      summaryJson({ key: 'AC-4', waiting: { kind: 'tester' }, needs_you: true }),
+      summaryJson({ key: 'AC-5', waiting: { kind: 'tester' }, needs_you: false }),
     ].map(decodeItemSummary);
     const only = needsYouOnly(groupByEpic(list));
     expect(only.epics.map((g) => [g.epic.key, g.members.map((m) => m.key)])).toEqual([
-      ['SB-25', ['SB-1']],
+      ['AC-25', ['AC-1']],
       // Its member that needs you is not in the list (another filter): the epic stays.
-      ['SB-27', []],
+      ['AC-27', []],
     ]);
-    expect(only.loose.map((i) => i.key)).toEqual(['SB-4']);
+    expect(only.loose.map((i) => i.key)).toEqual(['AC-4']);
   });
 
   it("the bar: closed first, then the columns from Ship back to Plan, zeros left out", () => {
-    const p = decodeItemSummary(epicSummaryJson('SB-25')).progress!;
+    const p = decodeItemSummary(epicSummaryJson('AC-25')).progress!;
     expect(barSegments(p).map((s) => [s.key, s.count, s.tone])).toEqual([
       ['closed', 3, 'state-close'],
       ['review', 1, 'state-review'],
@@ -502,7 +502,7 @@ describe('epics', () => {
 
 
   it('reads an epic in the list: its own state and its progress', () => {
-    const e = decodeItemSummary(epicSummaryJson('SB-25'));
+    const e = decodeItemSummary(epicSummaryJson('AC-25'));
     expect(e.kind).toBe('epic');
     expect(e.state).toBe('open');
     expect(e.space).toBeNull();
@@ -524,42 +524,42 @@ describe('epics', () => {
   });
 
   it("reads a member's epic; none when absent (a reporter) or null", () => {
-    expect(decodeItemSummary(summaryJson({ key: 'SB-4', epic: { key: 'SB-25', title: 'Acme' } })).epic).toEqual({
-      key: 'SB-25',
+    expect(decodeItemSummary(summaryJson({ key: 'AC-4', epic: { key: 'AC-25', title: 'Acme' } })).epic).toEqual({
+      key: 'AC-25',
       title: 'Acme',
     });
-    expect(decodeItemSummary(summaryJson({ key: 'SB-4', epic: null })).epic).toBeNull();
-    expect(decodeItemSummary(summaryJson({ key: 'SB-4' })).epic).toBeNull();
-    expect(decodeItemSummary(summaryJson({ key: 'SB-4' })).progress).toBeNull();
-    expect(decodeItem(itemJson({ key: 'SB-4', epic: { key: 'SB-25', title: 'Acme' } })).epic?.key).toBe('SB-25');
+    expect(decodeItemSummary(summaryJson({ key: 'AC-4', epic: null })).epic).toBeNull();
+    expect(decodeItemSummary(summaryJson({ key: 'AC-4' })).epic).toBeNull();
+    expect(decodeItemSummary(summaryJson({ key: 'AC-4' })).progress).toBeNull();
+    expect(decodeItem(itemJson({ key: 'AC-4', epic: { key: 'AC-25', title: 'Acme' } })).epic?.key).toBe('AC-25');
   });
 
   it("reads an epic's members with their waits and work", () => {
     const e = decodeItem(
       epicJson({
         members: [
-          memberJson('SB-4', 'Bookings', 'build', {
+          memberJson('AC-4', 'Bookings', 'build', {
             parts: 2,
             jobs: [{ station: 'build', status: 'queued', created_at: '2026-10-21T08:00:00Z' }],
           }),
-          memberJson('SB-5', 'Refunds', 'plan', { blocked: true, waits: [{ key: 'SB-4', until: 'released', reached: false }] }),
-          memberJson('SB-6', 'Export', 'close', { outcome: 'done', kind: 'bug' }),
-          memberJson('SB-7', 'Nightly', 'review', { waiting: { kind: 'held', station: 'review', verdict: 'fail' } }),
+          memberJson('AC-5', 'Refunds', 'plan', { blocked: true, waits: [{ key: 'AC-4', until: 'released', reached: false }] }),
+          memberJson('AC-6', 'Export', 'close', { outcome: 'done', kind: 'bug' }),
+          memberJson('AC-7', 'Nightly', 'review', { waiting: { kind: 'held', station: 'review', verdict: 'fail' } }),
         ],
         progress: progressJson({ total: 3, closed_done: 1, closed_wont_do: 0 }),
       }),
     );
     expect(e.members.map((m) => [m.key, m.kind, m.state, m.outcome, m.parts, m.working, m.blocked])).toEqual([
-      ['SB-4', 'feature', 'build', null, 2, true, false],
-      ['SB-5', 'feature', 'plan', null, 0, false, true],
-      ['SB-6', 'bug', 'close', 'done', 0, false, false],
-      ['SB-7', 'feature', 'review', null, 0, false, false],
+      ['AC-4', 'feature', 'build', null, 2, true, false],
+      ['AC-5', 'feature', 'plan', null, 0, false, true],
+      ['AC-6', 'bug', 'close', 'done', 0, false, false],
+      ['AC-7', 'feature', 'review', null, 0, false, false],
     ]);
     expect(e.members[0].waiting).toBeNull();
     expect(e.members[3].waiting).toEqual({ kind: 'held', station: 'review', verdict: 'fail', on: 'staff' });
     expect(e.members.map((m) => m.needsYou)).toEqual([false, false, false, true]);
     expect(e.moves.map((m) => [m.to, m.reason])).toEqual([['close', true]]);
-    expect(e.members[1].waits).toEqual([{ key: 'SB-4', until: 'released', reached: false }]);
+    expect(e.members[1].waits).toEqual([{ key: 'AC-4', until: 'released', reached: false }]);
     expect(e.members[0].jobs[0].status).toBe('queued');
     // Any other item has none.
     expect(decodeItem(itemJson()).members).toEqual([]);
@@ -568,19 +568,19 @@ describe('epics', () => {
   it('groups the board: members under their listed epic, in list order; the rest loose', () => {
     const groups = groupByEpic(
       [
-        summaryJson({ key: 'SB-5', epic: { key: 'SB-25', title: 'A' } }),
-        epicSummaryJson('SB-25'),
-        summaryJson({ key: 'SB-1', epic: null }),
-        summaryJson({ key: 'SB-4', epic: { key: 'SB-25', title: 'A' } }),
-        summaryJson({ key: 'SB-7', epic: { key: 'SB-30', title: 'not listed' } }),
-        epicSummaryJson('SB-26'),
+        summaryJson({ key: 'AC-5', epic: { key: 'AC-25', title: 'A' } }),
+        epicSummaryJson('AC-25'),
+        summaryJson({ key: 'AC-1', epic: null }),
+        summaryJson({ key: 'AC-4', epic: { key: 'AC-25', title: 'A' } }),
+        summaryJson({ key: 'AC-7', epic: { key: 'AC-30', title: 'not listed' } }),
+        epicSummaryJson('AC-26'),
       ].map(decodeItemSummary),
     );
     expect(groups.epics.map((g) => [g.epic.key, g.members.map((m) => m.key)])).toEqual([
-      ['SB-25', ['SB-5', 'SB-4']],
-      ['SB-26', []],
+      ['AC-25', ['AC-5', 'AC-4']],
+      ['AC-26', []],
     ]);
-    expect(groups.loose.map((i) => i.key)).toEqual(['SB-1', 'SB-7']);
+    expect(groups.loose.map((i) => i.key)).toEqual(['AC-1', 'AC-7']);
   });
 });
 

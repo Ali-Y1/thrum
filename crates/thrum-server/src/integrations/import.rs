@@ -75,7 +75,7 @@ pub fn parse_issues(text: &str) -> Result<Vec<JiraIssue>, String> {
 }
 
 /// Where a Jira status puts an item, or `None` for a finished issue that is not imported.
-/// Status names first (the OPS and FIN workflows), then the status category.
+/// Common status names first, then the status category every Jira workflow sets.
 pub fn state_of(status: &JiraStatus, include_done: bool) -> Option<Standing> {
     let by_name = match status.name.trim().to_lowercase().as_str() {
         // Known or not, nobody planned it here yet: the plan is what comes next.
@@ -568,7 +568,7 @@ mod tests {
                 { "type": "text", "text": "statement", "marks": [{ "type": "strong" }] },
                 { "type": "text", "text": " page", "marks": [{ "type": "link", "attrs": { "href": "https://x.example" } }] },
                 { "type": "hardBreak" },
-                { "type": "mention", "attrs": { "text": "@Ali" } },
+                { "type": "mention", "attrs": { "text": "@Kim" } },
             ]},
             { "type": "orderedList", "content": [
                 { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "one" }] }] },
@@ -579,7 +579,7 @@ mod tests {
         ]});
         assert_eq!(
             markdown_of(Some(&doc)),
-            "### Steps\n\nOpen the **statement**[ page](https://x.example)\n@Ali\n\n1. one\n2. `two`\n\n```sql\nSELECT 1\n```\n\n[attachment in Jira]"
+            "### Steps\n\nOpen the **statement**[ page](https://x.example)\n@Kim\n\n1. one\n2. `two`\n\n```sql\nSELECT 1\n```\n\n[attachment in Jira]"
         );
         assert_eq!(markdown_of(Some(&json!("  plain  "))), "plain");
         assert_eq!(markdown_of(None), "");

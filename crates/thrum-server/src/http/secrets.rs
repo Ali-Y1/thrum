@@ -32,7 +32,7 @@ pub struct SecretView {
     sessions: bool,
     /// A connection may name it.
     connections: bool,
-    /// A name the board reads itself (`THRUM_…`, `CAIRN_…`), never delivered.
+    /// A name the board reads itself (`THRUM_…`), never delivered.
     board_own: bool,
     /// Sealed with the key the board seals with now.
     key_matches: bool,

@@ -68,11 +68,10 @@ commit it with the change. `generated` fails on a stale file.
   changes what protects an account goes through `confirm_identity`; every guessable secret goes
   through `throttle.rs`.
 - Runner: a job always ends in exactly one artifact; failures become `error` artifacts.
-- Settings are `THRUM_*`, read through `thrum_protocol::env::var` (clap arguments through
-  `thrum_runner::legacy_env::adopt`), which reads a `CAIRN_*` twin in earlier versions's fallback
-  is removed. Never `std::env::var("THRUM_…")` directly.
+- Settings are `THRUM_*`, read through `thrum_protocol::env::var` (clap arguments through their
+  `env`). Never `std::env::var("THRUM_…")` directly.
 - An applied migration's file never changes, not even a comment: sqlx checks its checksum and
-  the board refuses to start (0016 and 0019 were the one exception, before the public release: `deploy/compose/README.md`).
+  the board refuses to start.
 
 ## Commits
 

@@ -86,7 +86,7 @@ pub struct Repository {
 }
 
 /// The item as the board held it when the job was issued. A part's key is its item's key
-/// and its number, `SB-12.1`.
+/// and its number, `AC-12.1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ItemSnapshot {
@@ -107,9 +107,9 @@ pub struct ItemSnapshot {
     pub context: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<Repository>,
-    /// The branch the build commits to and the pull request comes from: `thrum/sb-12` for an
-    /// item, `thrum/sb-12.1` for a part, or the branch stored when it was filed: `cairn/sb-12`
-    /// in earlier versions, `cairn/sb-14` for a part filed by an earlier version. Absent in `job/v2`,
+    /// The branch the build commits to and the pull request comes from: `thrum/ac-12` for an
+    /// item, `thrum/ac-12.1` for a part, or the branch stored when it was filed: `cairn/ac-12`
+    /// in earlier versions, `cairn/ac-14` for a part filed by an earlier version. Absent in `job/v2`,
     /// where the runner derives `cairn/<key>` from the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -129,7 +129,7 @@ pub struct ItemSnapshot {
 }
 
 /// The item this part belongs to, and the part's share of the work. The part's key is
-/// `parent` and `number`, `SB-12.1`, or a plain key for a part filed by an earlier version.
+/// `parent` and `number`, `AC-12.1`, or a plain key for a part filed by an earlier version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartOf {
@@ -154,7 +154,7 @@ pub struct PartOf {
     pub siblings: Vec<PartSummary>,
 }
 
-/// One part of a split item, as it stands; `key` is `SB-12.1`.
+/// One part of a split item, as it stands; `key` is `AC-12.1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartSummary {
@@ -765,7 +765,7 @@ impl Job {
         fields
     }
 
-    /// A part key names its place: the job's item `SB-12.1` is part 1 of `SB-12`, and the
+    /// A part key names its place: the job's item `AC-12.1` is part 1 of `AC-12`, and the
     /// parts and siblings it lists are numbered as their keys say. Plain keys (parts filed
     /// in earlier versions) are not checked.
     fn check_part_keys(&self, errors: &mut Vec<JobError>) {

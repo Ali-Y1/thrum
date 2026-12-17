@@ -56,13 +56,13 @@ fn pr() -> Link {
     }
 }
 
-/// Lease the next job `runner` may take, which must be `station`'s on SB-1.
+/// Lease the next job `runner` may take, which must be `station`'s on AC-1.
 async fn next(app: &TestApp, runner: &str, station: StationKind) -> Leased {
     let leased = lease(app, runner)
         .await
         .unwrap_or_else(|| panic!("a {station} job"));
     assert_eq!(leased.job.station.kind, station);
-    assert_eq!(leased.job.item.key.to_string(), "SB-1");
+    assert_eq!(leased.job.item.key.to_string(), "AC-1");
     leased
 }
 
@@ -127,15 +127,15 @@ async fn review(app: &TestApp, runner: &str, verdict: Verdict, findings: Vec<Fin
     leased
 }
 
-/// SB-1 in Review with its check passed and its review queued: built with a pull request,
+/// AC-1 in Review with its check passed and its review queued: built with a pull request,
 /// moved to Review by staff (as the forge does on `ready_for_review`).
 async fn in_review(app: &TestApp, p: &Org, builder: &str) {
     accepted(app, p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     pass_build(app, builder).await;
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "review" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "review" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     pass_check(app, builder).await;
@@ -165,7 +165,7 @@ async fn a_blocking_finding_sends_the_item_back_to_build_with_it(pool: PgPool) {
             max_rounds: 3
         })
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "build");
     let moved = timeline_of(&item, "moved");
     let last = moved.last().unwrap();
@@ -218,7 +218,7 @@ async fn a_passing_build_on_a_ready_pull_request_returns_to_review(pool: PgPool)
     pass_build(&app, &builder).await;
 
     // No ready_for_review comes: the pull request already is. The board moves it itself.
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review");
     let moved = timeline_of(&item, "moved");
     let last = moved.last().unwrap();
@@ -237,7 +237,7 @@ async fn a_passing_build_on_a_ready_pull_request_returns_to_review(pool: PgPool)
             max_rounds: 3
         })
     );
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "review");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "review");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -254,7 +254,7 @@ async fn minor_and_nit_findings_pass_and_move_nothing(pool: PgPool) {
         vec![finding(Severity::Minor, 4), finding(Severity::Nit, 9)],
     )
     .await;
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review", "it waits for the merge");
     assert_eq!(item["waiting"], Value::Null);
     assert!(lease(&app, &builder).await.is_none(), "no build runs");
@@ -281,9 +281,9 @@ async fn after_the_last_round_the_review_holds_the_item_for_staff(pool: PgPool) 
         )
         .await;
         assert_eq!(leased.job.auto_fix.unwrap().rounds, round);
-        assert_eq!(app.item("SB-1", &p.staff).await["state"], "build");
+        assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
         pass_build(&app, &builder).await;
-        assert_eq!(app.item("SB-1", &p.staff).await["state"], "review");
+        assert_eq!(app.item("AC-1", &p.staff).await["state"], "review");
         pass_check(&app, &builder).await;
     }
 
@@ -302,7 +302,7 @@ async fn after_the_last_round_the_review_holds_the_item_for_staff(pool: PgPool) 
             max_rounds: 3
         })
     );
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review");
     assert_eq!(
         item["waiting"],
@@ -326,7 +326,7 @@ async fn after_the_last_round_the_review_holds_the_item_for_staff(pool: PgPool) 
 
     let (status, body) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.staff,
             json!({ "station": "review", "feedback": "Look again at line 12." }),
         )
@@ -347,7 +347,7 @@ async fn after_the_last_round_the_review_holds_the_item_for_staff(pool: PgPool) 
             max_rounds: 3
         })
     );
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "build");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -355,7 +355,7 @@ async fn without_auto_fix_a_failing_review_holds_the_item_as_before(pool: PgPool
     let app = common::spawn(pool).await;
     let p = org(&app).await;
     let builder = pusher(&app, &p).await;
-    let (_, projects) = app.get("/orgs/SB/projects", &p.staff).await;
+    let (_, projects) = app.get("/orgs/AC/projects", &p.staff).await;
     assert_eq!(projects[0]["auto_fix"], false, "off by default");
     in_review(&app, &p, &builder).await;
     let leased = review(
@@ -366,7 +366,7 @@ async fn without_auto_fix_a_failing_review_holds_the_item_as_before(pool: PgPool
     )
     .await;
     assert_eq!(leased.job.auto_fix, None);
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review");
     assert_eq!(
         item["waiting"],
@@ -385,11 +385,11 @@ async fn a_build_staff_moved_back_waits_for_the_forge_as_before(pool: PgPool) {
     in_review(&app, &p, &builder).await;
     review(&app, &p.runner, Verdict::Pass, vec![]).await;
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     pass_build(&app, &builder).await;
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "build");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -400,7 +400,7 @@ async fn the_rounds_are_one_to_ten(pool: PgPool) {
         let (status, body) = app
             .call(
                 reqwest::Method::PATCH,
-                "/orgs/SB/projects/main",
+                "/orgs/AC/projects/main",
                 &p.staff,
                 Some(json!({ "auto_fix_max_rounds": bad })),
             )
@@ -425,7 +425,7 @@ async fn each_part_loops_on_its_own_pull_request(pool: PgPool) {
     for name in ["api", "web"] {
         let (status, body) = app
             .post(
-                "/orgs/SB/projects/main/repositories",
+                "/orgs/AC/projects/main/repositories",
                 &p.staff,
                 json!({ "name": name, "url": format!("https://github.com/example/{name}") }),
             )
@@ -433,17 +433,17 @@ async fn each_part_loops_on_its_own_pull_request(pool: PgPool) {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
     accepted(&app, &p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     let parts = json!({ "parts": [
         { "title": "api", "repository": "api", "tasks": "- [ ] api" },
         { "title": "web", "repository": "web", "tasks": "- [ ] web" },
     ] });
-    let (status, item) = app.post("/items/SB-1/parts", &p.staff, parts).await;
+    let (status, item) = app.post("/items/AC-1/parts", &p.staff, parts).await;
     assert_eq!(status, StatusCode::OK, "{item}");
     for (key, url) in [
-        ("SB-1.1", PR),
-        ("SB-1.2", "https://github.com/example/web/pull/6"),
+        ("AC-1.1", PR),
+        ("AC-1.2", "https://github.com/example/web/pull/6"),
     ] {
         let leased = lease(&app, &builder).await.expect("a build");
         assert_eq!(leased.job.item.key.to_string(), key);
@@ -468,7 +468,7 @@ async fn each_part_loops_on_its_own_pull_request(pool: PgPool) {
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    // Both checks pass, then SB-1.1's review fails and SB-1.2's passes.
+    // Both checks pass, then AC-1.1's review fails and AC-1.2's passes.
     for _ in 0..2 {
         let leased = lease(&app, &builder).await.expect("a check");
         assert_eq!(leased.job.station.kind, StationKind::Check);
@@ -484,7 +484,7 @@ async fn each_part_loops_on_its_own_pull_request(pool: PgPool) {
     for _ in 0..2 {
         let leased = lease(&app, &p.runner).await.expect("a review");
         assert_eq!(leased.job.station.kind, StationKind::Review);
-        let api = leased.job.item.key.to_string() == "SB-1.1";
+        let api = leased.job.item.key.to_string() == "AC-1.1";
         let (verdict, findings) = if api {
             (Verdict::Fail, vec![finding(Severity::Major, 2)])
         } else {
@@ -496,10 +496,10 @@ async fn each_part_loops_on_its_own_pull_request(pool: PgPool) {
         let (status, body) = submit(&app, &leased, &a).await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    assert_eq!(app.item("SB-1.1", &p.staff).await["state"], "build");
-    assert_eq!(app.item("SB-1.2", &p.staff).await["state"], "review");
+    assert_eq!(app.item("AC-1.1", &p.staff).await["state"], "build");
+    assert_eq!(app.item("AC-1.2", &p.staff).await["state"], "review");
     let build = lease(&app, &builder).await.expect("the part's build");
-    assert_eq!(build.job.item.key.to_string(), "SB-1.1");
+    assert_eq!(build.job.item.key.to_string(), "AC-1.1");
     assert!(
         build
             .job

@@ -25,7 +25,7 @@ const deliveredJson = {
   kind: 'secrets_delivered',
   actor_kind: 'system',
   actor: null,
-  data: { item: 'SB-11', station: 'verify', names: ['STAGE_TOKEN'], to: { runner: 'ec2' } },
+  data: { item: 'AC-11', station: 'verify', names: ['STAGE_TOKEN'], to: { runner: 'ec2' } },
   created_at: '2026-10-23T09:05:00Z',
 };
 
@@ -33,10 +33,10 @@ describe('secrets', () => {
   it('lists names and scope, sets one write-only, and logs who received it', async () => {
     let secrets = [secretJson()];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/secrets', () => secrets)
-      .on('GET /orgs/SB/events', [deliveredJson])
-      .on('PUT /orgs/SB/secrets/BUILD_TOKEN', () => {
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/secrets', () => secrets)
+      .on('GET /orgs/AC/events', [deliveredJson])
+      .on('PUT /orgs/AC/secrets/BUILD_TOKEN', () => {
         secrets = [...secrets, secretJson({ name: 'BUILD_TOKEN', project: 'main', stations: ['build'] })];
         return secrets[1];
       });
@@ -44,7 +44,7 @@ describe('secrets', () => {
     expect(await screen.findByTestId('secret.org.STAGE_TOKEN')).toHaveTextContent(
       'every project · Verify · set by Sam',
     );
-    expect(screen.getByTestId('secrets.log')).toHaveTextContent('SB-11 verify received STAGE_TOKEN (runner ec2)');
+    expect(screen.getByTestId('secrets.log')).toHaveTextContent('AC-11 verify received STAGE_TOKEN (runner ec2)');
 
     await user.click(screen.getByTestId('secrets.new'));
     await user.type(screen.getByTestId('secret.name'), 'build_token');
@@ -55,8 +55,8 @@ describe('secrets', () => {
     await user.type(screen.getByTestId('secret.value'), 's3cret');
     await user.click(screen.getByTestId('secret.station.build'));
     await user.click(screen.getByTestId('secret.save'));
-    await waitFor(() => expect(board.sent('PUT /orgs/SB/secrets/BUILD_TOKEN')).toHaveLength(1));
-    const sent = board.sent('PUT /orgs/SB/secrets/BUILD_TOKEN')[0];
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/secrets/BUILD_TOKEN')).toHaveLength(1));
+    const sent = board.sent('PUT /orgs/AC/secrets/BUILD_TOKEN')[0];
     expect(sent.body).toEqual({ stations: ['build'], sessions: false, connections: false, value: 's3cret' });
     expect(sent.query.get('project')).toBe('main');
     expect(await screen.findByTestId('secret.main.BUILD_TOKEN')).toBeInTheDocument();
@@ -65,29 +65,29 @@ describe('secrets', () => {
 
   it('changes who receives a secret without sending a value', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/secrets', [secretJson()])
-      .on('GET /orgs/SB/events', [])
-      .on('PUT /orgs/SB/secrets/STAGE_TOKEN', secretJson({ sessions: true }));
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/secrets', [secretJson()])
+      .on('GET /orgs/AC/events', [])
+      .on('PUT /orgs/AC/secrets/STAGE_TOKEN', secretJson({ sessions: true }));
     const { user } = await renderApp(board, '/secrets');
     await user.click(await screen.findByTestId('secret.menu.org.STAGE_TOKEN'));
     await user.click(screen.getByTestId('secret.edit'));
     await user.click(screen.getByTestId('secret.sessions'));
     await user.click(screen.getByTestId('secret.save'));
     await waitFor(() =>
-      expect(board.sent('PUT /orgs/SB/secrets/STAGE_TOKEN')[0]?.body).toEqual({ stations: ['verify'], sessions: true, connections: false }),
+      expect(board.sent('PUT /orgs/AC/secrets/STAGE_TOKEN')[0]?.body).toEqual({ stations: ['verify'], sessions: true, connections: false }),
     );
   });
 
   it('says so when the board has no key, and still rotates the webhook secret', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
+      .on('GET /orgs/AC/projects', [projectJson()])
       .on(
-        'GET /orgs/SB/secrets',
+        'GET /orgs/AC/secrets',
         new Reply(409, { error: 'conflict', message: 'the board keeps no secrets', details: [] }),
       )
-      .on('GET /orgs/SB/events', [])
-      .on('POST /orgs/SB/webhook-secret/rotate', { webhook_secret: 'new-hook-secret' });
+      .on('GET /orgs/AC/events', [])
+      .on('POST /orgs/AC/webhook-secret/rotate', { webhook_secret: 'new-hook-secret' });
     const { user } = await renderApp(board, '/secrets');
     expect(await screen.findByTestId('secrets.noKey')).toHaveTextContent('THRUM_SECRETS_KEY is not set');
     expect(screen.queryByTestId('secrets.new')).toBeNull();
@@ -99,14 +99,14 @@ describe('secrets', () => {
   it('seals what the previous key holds under the new one, and rotates the handoff secret', async () => {
     let secrets = [secretJson({ key_matches: false }), secretJson({ name: 'LOST', key_matches: false, opens: false })];
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/secrets', () => secrets)
-      .on('GET /orgs/SB/events', [])
-      .on('POST /orgs/SB/secrets/rekey', () => {
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/secrets', () => secrets)
+      .on('GET /orgs/AC/events', [])
+      .on('POST /orgs/AC/secrets/rekey', () => {
         secrets = [secretJson(), secrets[1]];
         return { rekeyed: ['STAGE_TOKEN'], skipped: 0, unreadable: ['LOST'] };
       })
-      .on('POST /orgs/SB/handoff-secret/rotate', { handoff_secret: 'new-handoff' });
+      .on('POST /orgs/AC/handoff-secret/rotate', { handoff_secret: 'new-handoff' });
     const { user } = await renderApp(board, '/secrets');
     expect(await screen.findByTestId('secret.org.STAGE_TOKEN')).toHaveTextContent('under the previous key');
     expect(screen.getByTestId('secret.org.LOST')).toHaveTextContent('a key the board does not have');
@@ -124,9 +124,9 @@ describe('secrets', () => {
   });
 
   it('is staff only', async () => {
-    const board = new FakeBoard().on('GET /orgs/SB/projects', [projectJson()]).on('GET /orgs/SB/items', []);
+    const board = new FakeBoard().on('GET /orgs/AC/projects', [projectJson()]).on('GET /orgs/AC/items', []);
     await renderApp(board, '/secrets', 'reporter');
     expect(await screen.findByText('My issues')).toBeInTheDocument();
-    expect(board.sent('GET /orgs/SB/secrets')).toHaveLength(0);
+    expect(board.sent('GET /orgs/AC/secrets')).toHaveLength(0);
   });
 });

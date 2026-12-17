@@ -10,7 +10,7 @@ use sqlx::PgPool;
 async fn file_as(app: &TestApp, token: &str, title: &str) -> String {
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": title, "body": "", "kind": "bug" }),
         )
@@ -52,24 +52,24 @@ async fn marks_are_imported_and_the_search_is_scored_on_them(pool: PgPool) {
         { "item": a, "related": b, "verdict": "related" },
         { "item": a, "related": c, "verdict": "not_related" },
         { "item": c, "related": d, "verdict": "not_related" },
-        { "item": c, "related": "SB-99", "verdict": "related" },
+        { "item": c, "related": "AC-99", "verdict": "related" },
     ]});
     let (status, _) = app
-        .post("/orgs/SB/related/marks", &p.reporter, marks.clone())
+        .post("/orgs/AC/related/marks", &p.reporter, marks.clone())
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, imported) = app.post("/orgs/SB/related/marks", &p.staff, marks).await;
+    let (status, imported) = app.post("/orgs/AC/related/marks", &p.staff, marks).await;
     assert_eq!(status, StatusCode::OK, "{imported}");
-    assert_eq!(imported, json!({ "imported": 3, "unknown": ["SB-99"] }));
+    assert_eq!(imported, json!({ "imported": 3, "unknown": ["AC-99"] }));
 
     let (status, _) = app
-        .get("/orgs/SB/related/eval?floor=0.7", &p.reporter)
+        .get("/orgs/AC/related/eval?floor=0.7", &p.reporter)
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, refused) = app.get("/orgs/SB/related/eval?floor=2", &p.staff).await;
+    let (status, refused) = app.get("/orgs/AC/related/eval?floor=2", &p.staff).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let (status, eval) = app
-        .get("/orgs/SB/related/eval?floor=0.7,0.9", &p.staff)
+        .get("/orgs/AC/related/eval?floor=0.7,0.9", &p.staff)
         .await;
     assert_eq!(status, StatusCode::OK, "{eval}");
     assert_eq!(

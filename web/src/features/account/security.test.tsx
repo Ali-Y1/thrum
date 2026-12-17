@@ -35,8 +35,8 @@ const needsCode = new Reply(403, { error: 'factor_required', message: 'enter a c
 describe('reaching the security page', () => {
   it('is in the account menu, wherever the person is', async () => {
     const board = securityBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/items', [summaryJson({ key: 'SB-1' })]);
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/items', [summaryJson({ key: 'AC-1' })]);
     const { user } = await renderApp(board);
     await user.click(await screen.findByTestId('account.menu'));
     await user.click(screen.getByTestId('account.security'));
@@ -534,9 +534,9 @@ describe('a person the board holds at enrolment', () => {
         enrolled = true;
         return { recovery_codes: ['AAAA-BBBB'] };
       })
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/items', [summaryJson({ key: 'SB-1' })])
-      .on('GET /items/SB-1', itemJson());
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/items', [summaryJson({ key: 'AC-1' })])
+      .on('GET /items/AC-1', itemJson());
     return board;
   };
 
@@ -559,18 +559,18 @@ describe('a person the board holds at enrolment', () => {
   });
 
   it('goes on to the page they were heading for, once they have a factor', async () => {
-    const { user } = await renderApp(heldBoard(), '/items/SB-1');
+    const { user } = await renderApp(heldBoard(), '/items/AC-1');
     await screen.findByTestId('security.held');
     await enrol(user);
     expect(await screen.findByText('Statement totals overflow')).toBeInTheDocument();
-    expect(window.location.hash).toBe('#/items/SB-1');
+    expect(window.location.hash).toBe('#/items/AC-1');
   });
 
   it('a 403 enrol_required sends them there too', async () => {
     const board = securityBoard()
       .on('GET /orgs', [orgJson()])
-      .on('GET /orgs/SB/projects', new Reply(403, { error: 'enrol_required', message: 'set up a second factor before using the board' }))
-      .on('GET /orgs/SB/items', new Reply(403, { error: 'enrol_required', message: 'set up a second factor before using the board' }));
+      .on('GET /orgs/AC/projects', new Reply(403, { error: 'enrol_required', message: 'set up a second factor before using the board' }))
+      .on('GET /orgs/AC/items', new Reply(403, { error: 'enrol_required', message: 'set up a second factor before using the board' }));
     await renderApp(board, '/');
     expect(await screen.findByTestId('security.held')).toBeInTheDocument();
     expect(window.location.hash).toBe('#/security');
@@ -580,7 +580,7 @@ describe('a person the board holds at enrolment', () => {
 describe('removing a member', () => {
   const ana = { id: 'u-ana', email: 'ana@b.c', name: 'Ana', is_admin: false };
   const removalBoard = () =>
-    new FakeBoard().on('GET /orgs/SB/members', [{ user: ana, role: 'staff', space: null }]).on('DELETE /orgs/SB/members/u-ana', null);
+    new FakeBoard().on('GET /orgs/AC/members', [{ user: ana, role: 'staff', space: null }]).on('DELETE /orgs/AC/members/u-ana', null);
 
   it('says what it does, and removes only after asking', async () => {
     const board = removalBoard();
@@ -590,11 +590,11 @@ describe('removing a member', () => {
     expect(asked).toHaveTextContent('Remove Ana?');
     expect(asked).toHaveTextContent('ends their sessions');
     expect(asked).toHaveTextContent('gives back any job they hold');
-    expect(board.sent('DELETE /orgs/SB/members/u-ana')).toHaveLength(0);
+    expect(board.sent('DELETE /orgs/AC/members/u-ana')).toHaveLength(0);
     await user.click(screen.getByTestId('member.remove.confirm'));
-    await waitFor(() => expect(board.sent('DELETE /orgs/SB/members/u-ana')).toHaveLength(1));
+    await waitFor(() => expect(board.sent('DELETE /orgs/AC/members/u-ana')).toHaveLength(1));
     expect(await screen.findByText('Ana removed.')).toBeInTheDocument();
-    await waitFor(() => expect(board.sent('GET /orgs/SB/members')).toHaveLength(2));
+    await waitFor(() => expect(board.sent('GET /orgs/AC/members')).toHaveLength(2));
   });
 
   it('does nothing on Back', async () => {
@@ -602,12 +602,12 @@ describe('removing a member', () => {
     const { user } = await renderApp(board, '/settings/members');
     await user.click(await screen.findByTestId('member.ana@b.c.remove'));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Back' }));
-    expect(board.sent('DELETE /orgs/SB/members/u-ana')).toHaveLength(0);
+    expect(board.sent('DELETE /orgs/AC/members/u-ana')).toHaveLength(0);
   });
 
   it('shows the 409 for the last staff member', async () => {
     const board = removalBoard().on(
-      'DELETE /orgs/SB/members/u-ana',
+      'DELETE /orgs/AC/members/u-ana',
       new Reply(409, { error: 'conflict', message: 'an org needs at least one staff member' }),
     );
     const { user } = await renderApp(board, '/settings/members');
@@ -618,18 +618,18 @@ describe('removing a member', () => {
   });
 
   it('warns someone removing themselves that it signs them out, and it does', async () => {
-    const me = { id: userJson().id as string, email: 'ali@example.com', name: 'Ali', is_admin: false };
+    const me = { id: userJson().id as string, email: 'kim@example.com', name: 'Kim', is_admin: false };
     let left = false;
     const board = new FakeBoard()
-      .on('GET /orgs/SB/members', () =>
+      .on('GET /orgs/AC/members', () =>
         left ? new Reply(401, { error: 'unauthenticated', message: 'sign in first' }) : [{ user: me, role: 'staff', space: null }],
       )
-      .on(`DELETE /orgs/SB/members/${me.id}`, () => {
+      .on(`DELETE /orgs/AC/members/${me.id}`, () => {
         left = true;
         return null;
       });
     const { user, session } = await renderApp(board, '/settings/members');
-    await user.click(await screen.findByTestId('member.ali@example.com.remove'));
+    await user.click(await screen.findByTestId('member.kim@example.com.remove'));
     expect(screen.getByRole('dialog')).toHaveTextContent('You are signed out everywhere');
     await user.click(screen.getByTestId('member.remove.confirm'));
     expect(await screen.findByTestId('signin.submit')).toBeInTheDocument();
@@ -640,9 +640,9 @@ describe('removing a member', () => {
 describe('adding a member', () => {
   const membersBoard = () =>
     new FakeBoard()
-      .on('GET /orgs/SB/members', [])
-      .on('GET /orgs/SB/spaces', [])
-      .on('POST /orgs/SB/members', {
+      .on('GET /orgs/AC/members', [])
+      .on('GET /orgs/AC/spaces', [])
+      .on('POST /orgs/AC/members', {
         user: { id: 'u-1', email: 'new@b.c', name: 'New', is_admin: false },
         role: 'staff',
         space: null,
@@ -667,12 +667,12 @@ describe('adding a member', () => {
     await user.type(screen.getByTestId('member.password'), 'fourteen chars');
     await user.click(screen.getByTestId('member.add'));
     expect(screen.getByText('A password needs at least 15 characters; this has 14.')).toBeInTheDocument();
-    expect(board.sent('POST /orgs/SB/members')).toHaveLength(0);
+    expect(board.sent('POST /orgs/AC/members')).toHaveLength(0);
   });
 
   it('shows the 409 for making someone with no password staff', async () => {
     const message = 'this person has no password; set one with `thrum reset-password` first';
-    const board = membersBoard().on('POST /orgs/SB/members', new Reply(409, { error: 'conflict', message }));
+    const board = membersBoard().on('POST /orgs/AC/members', new Reply(409, { error: 'conflict', message }));
     const { user } = await openForm(board);
     await user.click(screen.getByTestId('member.add'));
     expect(await screen.findByText(message)).toBeInTheDocument();
@@ -683,11 +683,11 @@ describe('adding a member', () => {
     const { user } = await openForm(board);
     await user.type(screen.getByTestId('member.password'), 'fifteen chars..');
     await user.click(screen.getByTestId('member.add'));
-    await waitFor(() => expect(board.sent('POST /orgs/SB/members')).toHaveLength(1));
+    await waitFor(() => expect(board.sent('POST /orgs/AC/members')).toHaveLength(1));
     await user.click(await screen.findByRole('button', { name: 'Add member' }));
     await user.type(await screen.findByTestId('member.email'), 'known@b.c');
     await user.selectOptions(screen.getByTestId('member.role'), 'staff');
     await user.click(screen.getByTestId('member.add'));
-    await waitFor(() => expect(board.sent('POST /orgs/SB/members')).toHaveLength(2));
+    await waitFor(() => expect(board.sent('POST /orgs/AC/members')).toHaveLength(2));
   });
 });

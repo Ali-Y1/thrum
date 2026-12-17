@@ -208,7 +208,7 @@ async fn a_device_session_cannot_reach_what_guards_the_account_or_the_org(pool: 
 
     // Everything else its person may do, it may: here, filing an item and reading the board.
     let item = common::file(&app, &p, &device, "Filed from a terminal").await;
-    assert!(item["key"].as_str().unwrap().starts_with("SB-"), "{item}");
+    assert!(item["key"].as_str().unwrap().starts_with("AC-"), "{item}");
     let (status, me) = app.get("/me", &device).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(me["user"]["email"], STAFF);

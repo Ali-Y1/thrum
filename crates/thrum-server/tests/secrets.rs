@@ -17,7 +17,7 @@ fn keyed(config: &mut thrum_server::Config) {
 }
 
 async fn put(app: &common::TestApp, token: &str, path: &str, body: Value) -> (StatusCode, Value) {
-    app.put(&format!("/orgs/SB/secrets/{path}"), token, body)
+    app.put(&format!("/orgs/AC/secrets/{path}"), token, body)
         .await
 }
 
@@ -39,7 +39,7 @@ async fn everything_stored(app: &common::TestApp) -> String {
 }
 
 async fn event_kinds(app: &common::TestApp, token: &str) -> Vec<String> {
-    let (status, events) = app.get("/orgs/SB/events", token).await;
+    let (status, events) = app.get("/orgs/AC/events", token).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     events
         .as_array()
@@ -55,9 +55,9 @@ async fn without_the_key_the_api_answers_409_and_leases_go_on(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     for (method, path) in [
-        (Method::GET, "/orgs/SB/secrets"),
-        (Method::PUT, "/orgs/SB/secrets/STAGE_TOKEN"),
-        (Method::DELETE, "/orgs/SB/secrets/STAGE_TOKEN"),
+        (Method::GET, "/orgs/AC/secrets"),
+        (Method::PUT, "/orgs/AC/secrets/STAGE_TOKEN"),
+        (Method::DELETE, "/orgs/AC/secrets/STAGE_TOKEN"),
     ] {
         let (status, body) = app
             .call(
@@ -71,12 +71,12 @@ async fn without_the_key_the_api_answers_409_and_leases_go_on(pool: PgPool) {
         assert!(body.to_string().contains("THRUM_SECRETS_KEY"), "{body}");
     }
     // Staff come first: a reporter is refused before the key is asked for.
-    let (status, _) = app.get("/orgs/SB/secrets", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/secrets", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // A secret sealed while the board had its key, now gone: the job runs without it, and
     // the org's log says so by name.
-    let org_id: Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    let org_id: Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();
@@ -101,7 +101,7 @@ async fn without_the_key_the_api_answers_409_and_leases_go_on(pool: PgPool) {
     let (status, leased) = app.post("/runner/lease", &p.runner, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{leased}");
     assert_eq!(leased["env"], json!({}));
-    let (_, events) = app.get("/orgs/SB/events", &p.staff).await;
+    let (_, events) = app.get("/orgs/AC/events", &p.staff).await;
     assert_eq!(events[0]["kind"], "secrets_withheld");
     assert_eq!(events[0]["data"]["names"], json!(["STAGE_TOKEN"]));
     assert_eq!(events[0]["data"]["to"], json!({ "runner": "laptop" }));
@@ -125,10 +125,10 @@ async fn a_value_is_sealed_and_never_answered_back(pool: PgPool) {
     assert_eq!(set["sessions"], false);
     assert_eq!(set["key_matches"], true);
     assert_eq!(set["set_by"], "sam@board.example");
-    let (status, list) = app.get("/orgs/SB/secrets", &p.staff).await;
+    let (status, list) = app.get("/orgs/AC/secrets", &p.staff).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list.as_array().unwrap().len(), 1);
-    let (_, events) = app.get("/orgs/SB/events", &p.staff).await;
+    let (_, events) = app.get("/orgs/AC/events", &p.staff).await;
     for answer in [&set, &list, &events] {
         assert!(!answer.to_string().contains(STAGE), "{answer}");
     }
@@ -157,7 +157,7 @@ async fn a_value_is_sealed_and_never_answered_back(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{leased}");
     assert_eq!(leased["env"], json!({ "STAGE_TOKEN": STAGE }));
     assert!(!leased["job"].to_string().contains(STAGE));
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert!(!item.to_string().contains(STAGE));
     assert!(!everything_stored(&app).await.contains(STAGE));
 }
@@ -168,7 +168,7 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
     let p = org(&app).await;
     let (status, web) = app
         .post(
-            "/orgs/SB/projects",
+            "/orgs/AC/projects",
             &p.staff,
             json!({ "slug": "web", "name": "Web" }),
         )
@@ -208,12 +208,12 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
             "SESSION_ONLY",
             json!({ "value": "for-sessions", "stations": ["triage"], "sessions": true }),
         ),
-        ("CAIRN_GITHUB_TOKEN", json!({ "value": "board-token" })),
+        ("THRUM_GITHUB_TOKEN", json!({ "value": "board-token" })),
     ] {
         let (status, body) = put(&app, &p.staff, path, body).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
     }
-    let (_, list) = app.get("/orgs/SB/secrets", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/secrets", &p.staff).await;
     let listed: Vec<(String, Value)> = list
         .as_array()
         .unwrap()
@@ -226,13 +226,13 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
         .as_array()
         .unwrap()
         .iter()
-        .find(|s| s["name"] == "CAIRN_GITHUB_TOKEN")
+        .find(|s| s["name"] == "THRUM_GITHUB_TOKEN")
         .unwrap();
     assert_eq!(board_own["board_own"], true);
 
     let (status, in_main) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.reporter,
             json!({ "title": "In main", "body": "b", "kind": "bug", "project": "main" }),
         )
@@ -240,7 +240,7 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{in_main}");
     let (status, in_web) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "In web", "body": "b", "kind": "bug", "project": "web" }),
         )
@@ -258,18 +258,18 @@ async fn a_lease_carries_only_its_project_and_station_kind(pool: PgPool) {
         );
     }
     assert_eq!(
-        seen["SB-1"],
+        seen["AC-1"],
         json!({ "MAIN_TRIAGE": "main-triage", "ORG_TRIAGE": "org-triage",
                 "OVERRIDDEN": "org-overridden", "SESSION_ONLY": "for-sessions" })
     );
     assert_eq!(
-        seen["SB-2"],
+        seen["AC-2"],
         json!({ "ORG_TRIAGE": "org-triage", "OVERRIDDEN": "web-overridden",
                 "SESSION_ONLY": "for-sessions", "SHADOWED": "org-shadowed" })
     );
     // Each delivery is logged with the names, never a value.
     let (_, delivered) = app
-        .get("/orgs/SB/events?kind=secrets_delivered", &p.staff)
+        .get("/orgs/AC/events?kind=secrets_delivered", &p.staff)
         .await;
     let delivered = delivered.as_array().unwrap();
     assert_eq!(delivered.len(), 2);
@@ -305,7 +305,7 @@ async fn a_session_gets_only_what_staff_let_sessions_have(pool: PgPool) {
     file(&app, &p, &p.reporter, "Totals outside the box").await;
     let (status, claimed) = app
         .post(
-            "/items/SB-1/claim",
+            "/items/AC-1/claim",
             &p.staff,
             json!({ "station": "triage" }),
         )
@@ -313,7 +313,7 @@ async fn a_session_gets_only_what_staff_let_sessions_have(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{claimed}");
     assert_eq!(claimed["env"], json!({ "SESSIONS_TOO": "for-sessions" }));
     let (_, events) = app
-        .get("/orgs/SB/events?kind=secrets_delivered", &p.staff)
+        .get("/orgs/AC/events?kind=secrets_delivered", &p.staff)
         .await;
     assert_eq!(events[0]["actor"], "sam@board.example");
     assert_eq!(events[0]["data"]["names"], json!(["SESSIONS_TOO"]));
@@ -328,7 +328,7 @@ async fn set_rotate_rescope_and_delete_are_audited(pool: PgPool) {
     for token in [&p.reporter, &p.tester] {
         let (status, _) = put(&app, token, "STAGE_TOKEN", first.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _) = app.get("/orgs/SB/events", token).await;
+        let (status, _) = app.get("/orgs/AC/events", token).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
     assert_eq!(
@@ -356,7 +356,7 @@ async fn set_rotate_rescope_and_delete_are_audited(pool: PgPool) {
     let (status, _) = app
         .call(
             Method::DELETE,
-            "/orgs/SB/secrets/STAGE_TOKEN",
+            "/orgs/AC/secrets/STAGE_TOKEN",
             &p.staff,
             None,
         )
@@ -365,7 +365,7 @@ async fn set_rotate_rescope_and_delete_are_audited(pool: PgPool) {
     let (status, _) = app
         .call(
             Method::DELETE,
-            "/orgs/SB/secrets/STAGE_TOKEN",
+            "/orgs/AC/secrets/STAGE_TOKEN",
             &p.staff,
             None,
         )
@@ -380,7 +380,7 @@ async fn set_rotate_rescope_and_delete_are_audited(pool: PgPool) {
             "secret_deleted"
         ]
     );
-    let (_, events) = app.get("/orgs/SB/events", &p.staff).await;
+    let (_, events) = app.get("/orgs/AC/events", &p.staff).await;
     assert_eq!(
         events[0]["data"],
         json!({ "name": "STAGE_TOKEN", "project": null })
@@ -406,7 +406,7 @@ async fn names_scopes_and_values_are_checked_together(pool: PgPool) {
     let (status, body) = put(
         &app,
         &p.staff,
-        "CAIRN_GITHUB_TOKEN",
+        "THRUM_GITHUB_TOKEN",
         json!({ "value": "t", "stations": ["build"] }),
     )
     .await;
@@ -439,20 +439,20 @@ async fn the_webhook_secret_is_shown_once_or_rotated(pool: PgPool) {
     let p = org(&app).await;
     // Shown at creation already.
     let (status, _) = app
-        .post("/orgs/SB/webhook-secret/reveal", &p.staff, json!({}))
+        .post("/orgs/AC/webhook-secret/reveal", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = app
-        .post("/orgs/SB/webhook-secret/rotate", &p.reporter, json!({}))
+        .post("/orgs/AC/webhook-secret/rotate", &p.reporter, json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, rotated) = app
-        .post("/orgs/SB/webhook-secret/rotate", &p.staff, json!({}))
+        .post("/orgs/AC/webhook-secret/rotate", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{rotated}");
     let new = rotated["webhook_secret"].as_str().unwrap().to_owned();
     assert_ne!(new, p.webhook_secret);
-    let stored: String = sqlx::query_scalar("SELECT webhook_secret FROM orgs WHERE key = 'SB'")
+    let stored: String = sqlx::query_scalar("SELECT webhook_secret FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();
@@ -462,19 +462,19 @@ async fn the_webhook_secret_is_shown_once_or_rotated(pool: PgPool) {
     app.sql("UPDATE orgs SET webhook_secret_shown = false")
         .await;
     let (status, revealed) = app
-        .post("/orgs/SB/webhook-secret/reveal", &p.staff, json!({}))
+        .post("/orgs/AC/webhook-secret/reveal", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{revealed}");
     assert_eq!(revealed["webhook_secret"], new.as_str());
     let (status, _) = app
-        .post("/orgs/SB/webhook-secret/reveal", &p.staff, json!({}))
+        .post("/orgs/AC/webhook-secret/reveal", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         event_kinds(&app, &p.staff).await,
         vec!["webhook_secret_rotated", "webhook_secret_revealed"]
     );
-    let (_, events) = app.get("/orgs/SB/events", &p.staff).await;
+    let (_, events) = app.get("/orgs/AC/events", &p.staff).await;
     assert!(!events.to_string().contains(&new));
 }
 
@@ -483,19 +483,19 @@ async fn the_board_reads_its_github_token_from_a_secret_before_its_host(pool: Pg
     let app = spawn_with(pool, |c| {
         keyed(c);
         c.vars
-            .insert("CAIRN_GITHUB_TOKEN".to_owned(), "host-token".to_owned());
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "host-token".to_owned());
         c.vars
             .insert("THRUM_SECRETS_KEY".to_owned(), KEY.to_owned());
     })
     .await;
     let p = org(&app).await;
-    let org_id: Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    let org_id: Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();
     let read = |name: &'static str| thrum_server::vault::board_value(&app.state, org_id, name);
     assert_eq!(
-        read("CAIRN_GITHUB_TOKEN").await.as_deref(),
+        read("THRUM_GITHUB_TOKEN").await.as_deref(),
         Some("host-token")
     );
     // No setting may name the master key.
@@ -503,18 +503,18 @@ async fn the_board_reads_its_github_token_from_a_secret_before_its_host(pool: Pg
     put(
         &app,
         &p.staff,
-        "CAIRN_GITHUB_TOKEN",
+        "THRUM_GITHUB_TOKEN",
         json!({ "value": "org-token" }),
     )
     .await;
     assert_eq!(
-        read("CAIRN_GITHUB_TOKEN").await.as_deref(),
+        read("THRUM_GITHUB_TOKEN").await.as_deref(),
         Some("org-token")
     );
     file(&app, &p, &p.reporter, "Totals outside the box").await;
     assert!(lease(&app, &p.runner).await.is_some());
     let (_, delivered) = app
-        .get("/orgs/SB/events?kind=secrets_delivered", &p.staff)
+        .get("/orgs/AC/events?kind=secrets_delivered", &p.staff)
         .await;
     assert_eq!(
         delivered,
@@ -535,7 +535,7 @@ async fn a_rotated_key_opens_the_old_rows_until_a_rekey_seals_them_again(pool: P
     .await;
     let p = org(&app).await;
     let staff = p.staff.clone();
-    let org_id: Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    let org_id: Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();
@@ -562,7 +562,7 @@ async fn a_rotated_key_opens_the_old_rows_until_a_rekey_seals_them_again(pool: P
         .await
         .unwrap();
     }
-    let (_, list) = app.get("/orgs/SB/secrets", &staff).await;
+    let (_, list) = app.get("/orgs/AC/secrets", &staff).await;
     let state = |list: &Value, name: &str| {
         let s = list
             .as_array()
@@ -584,16 +584,16 @@ async fn a_rotated_key_opens_the_old_rows_until_a_rekey_seals_them_again(pool: P
     );
 
     let (status, _) = app
-        .post("/orgs/SB/secrets/rekey", &p.reporter, json!({}))
+        .post("/orgs/AC/secrets/rekey", &p.reporter, json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, done) = app.post("/orgs/SB/secrets/rekey", &staff, json!({})).await;
+    let (status, done) = app.post("/orgs/AC/secrets/rekey", &staff, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!(
         done,
         json!({ "rekeyed": ["OTHER_TOKEN", "STAGE_TOKEN"], "skipped": 0, "unreadable": ["LOST_TOKEN"] })
     );
-    let (_, done) = app.post("/orgs/SB/secrets/rekey", &staff, json!({})).await;
+    let (_, done) = app.post("/orgs/AC/secrets/rekey", &staff, json!({})).await;
     assert_eq!(
         done,
         json!({ "rekeyed": [], "skipped": 2, "unreadable": ["LOST_TOKEN"] })
@@ -609,10 +609,10 @@ async fn a_rotated_key_opens_the_old_rows_until_a_rekey_seals_them_again(pool: P
         ids,
         vec![new_only.id().to_owned(), new_only.id().to_owned()]
     );
-    let (_, list) = app.get("/orgs/SB/secrets", &staff).await;
+    let (_, list) = app.get("/orgs/AC/secrets", &staff).await;
     assert_eq!(state(&list, "STAGE_TOKEN"), (json!(true), json!(true)));
     let (_, events) = app
-        .get("/orgs/SB/events?kind=secrets_rekeyed", &staff)
+        .get("/orgs/AC/events?kind=secrets_rekeyed", &staff)
         .await;
     assert_eq!(events.as_array().unwrap().len(), 2);
     assert_eq!(
@@ -628,21 +628,21 @@ async fn the_handoff_secret_is_shown_once_or_rotated(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     let (status, _) = app
-        .post("/orgs/SB/handoff-secret/reveal", &p.staff, json!({}))
+        .post("/orgs/AC/handoff-secret/reveal", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "shown at creation");
     let (status, _) = app
-        .post("/orgs/SB/handoff-secret/rotate", &p.tester, json!({}))
+        .post("/orgs/AC/handoff-secret/rotate", &p.tester, json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, rotated) = app
-        .post("/orgs/SB/handoff-secret/rotate", &p.staff, json!({}))
+        .post("/orgs/AC/handoff-secret/rotate", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{rotated}");
     let new = rotated["handoff_secret"].as_str().unwrap().to_owned();
     assert_ne!(new, p.handoff_secret);
     let stored: (String, String) =
-        sqlx::query_as("SELECT handoff_secret, webhook_secret FROM orgs WHERE key = 'SB'")
+        sqlx::query_as("SELECT handoff_secret, webhook_secret FROM orgs WHERE key = 'AC'")
             .fetch_one(&app.state.db)
             .await
             .unwrap();
@@ -657,8 +657,8 @@ async fn the_handoff_secret_is_shown_once_or_rotated(pool: PgPool) {
     let (bytes, old_sig) = common::signed(&p.handoff_secret, &report);
     let (status, _) = app
         .post_raw(
-            "/handoff/SB/reports",
-            &[("x-cairn-signature", old_sig)],
+            "/handoff/AC/reports",
+            &[("x-thrum-signature", old_sig)],
             bytes.clone(),
         )
         .await;
@@ -667,12 +667,12 @@ async fn the_handoff_secret_is_shown_once_or_rotated(pool: PgPool) {
     app.sql("UPDATE orgs SET handoff_secret_shown = false")
         .await;
     let (status, revealed) = app
-        .post("/orgs/SB/handoff-secret/reveal", &p.staff, json!({}))
+        .post("/orgs/AC/handoff-secret/reveal", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{revealed}");
     assert_eq!(revealed["handoff_secret"], new.as_str());
     let (status, _) = app
-        .post("/orgs/SB/handoff-secret/reveal", &p.staff, json!({}))
+        .post("/orgs/AC/handoff-secret/reveal", &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(

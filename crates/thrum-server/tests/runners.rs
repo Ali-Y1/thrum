@@ -8,7 +8,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 async fn runner_id(app: &TestApp, staff: &str, name: &str) -> String {
-    let (_, runners) = app.get("/orgs/SB/runners", staff).await;
+    let (_, runners) = app.get("/orgs/AC/runners", staff).await;
     runners
         .as_array()
         .unwrap()
@@ -31,7 +31,7 @@ async fn a_new_token_replaces_the_old_one_at_once(pool: PgPool) {
     let id = runner_id(&app, &p.staff, "laptop").await;
 
     let (status, rotated) = app
-        .post(&format!("/orgs/SB/runners/{id}/token"), &p.staff, json!({}))
+        .post(&format!("/orgs/AC/runners/{id}/token"), &p.staff, json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{rotated}");
     assert_eq!(rotated["runner"]["name"], "laptop");
@@ -44,7 +44,7 @@ async fn a_new_token_replaces_the_old_one_at_once(pool: PgPool) {
     );
     file(&app, &p, &p.reporter, "Totals outside the box").await;
     let job = lease(&app, new).await.expect("the new token leases");
-    assert_eq!(job.job.item.key.to_string(), "SB-1");
+    assert_eq!(job.job.item.key.to_string(), "AC-1");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -58,14 +58,14 @@ async fn removing_a_runner_queues_what_it_held_again(pool: PgPool) {
     let (status, body) = app
         .call(
             Method::DELETE,
-            &format!("/orgs/SB/runners/{id}"),
+            &format!("/orgs/AC/runners/{id}"),
             &p.staff,
             None,
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 
-    let (_, runners) = app.get("/orgs/SB/runners", &p.staff).await;
+    let (_, runners) = app.get("/orgs/AC/runners", &p.staff).await;
     let names: Vec<&str> = runners
         .as_array()
         .unwrap()
@@ -79,7 +79,7 @@ async fn removing_a_runner_queues_what_it_held_again(pool: PgPool) {
     );
 
     // The job it held is queued again, and its job token is dead.
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["jobs"][0]["status"], "queued", "{item}");
     let kinds: Vec<&str> = item["timeline"]
         .as_array()
@@ -100,7 +100,7 @@ async fn removing_a_runner_queues_what_it_held_again(pool: PgPool) {
     // Another runner takes it.
     let (status, created) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &p.staff,
             json!({ "name": "spare", "kind": "device", "labels": [] }),
         )
@@ -117,8 +117,8 @@ async fn only_staff_rotate_or_remove_and_only_their_own_runners(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     let id = runner_id(&app, &p.staff, "laptop").await;
-    let token_path = format!("/orgs/SB/runners/{id}/token");
-    let runner_path = format!("/orgs/SB/runners/{id}");
+    let token_path = format!("/orgs/AC/runners/{id}/token");
+    let runner_path = format!("/orgs/AC/runners/{id}");
 
     let (status, _) = app.post(&token_path, &p.reporter, json!({})).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -130,7 +130,7 @@ async fn only_staff_rotate_or_remove_and_only_their_own_runners(pool: PgPool) {
     let unknown = "00000000-0000-4000-8000-000000000000";
     let (status, _) = app
         .post(
-            &format!("/orgs/SB/runners/{unknown}/token"),
+            &format!("/orgs/AC/runners/{unknown}/token"),
             &p.staff,
             json!({}),
         )
@@ -139,7 +139,7 @@ async fn only_staff_rotate_or_remove_and_only_their_own_runners(pool: PgPool) {
     let (status, _) = app
         .call(
             Method::DELETE,
-            &format!("/orgs/SB/runners/{unknown}"),
+            &format!("/orgs/AC/runners/{unknown}"),
             &p.staff,
             None,
         )

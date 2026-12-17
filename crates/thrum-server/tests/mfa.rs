@@ -303,7 +303,7 @@ async fn changing_a_password_ends_a_sign_in_waiting_for_its_factor(pool: PgPool)
 async fn a_project_called_me_is_not_a_way_past_enrolment(pool: PgPool) {
     let app = spawn_with(pool, |c| c.require_staff_mfa = true).await;
     let token = app.login(EMAIL, PASSWORD).await;
-    let (status, body) = app.get("/orgs/SB/projects/me/repositories", &token).await;
+    let (status, body) = app.get("/orgs/AC/projects/me/repositories", &token).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"], "enrol_required");
 }
@@ -483,7 +483,7 @@ async fn required_mfa_holds_staff_at_enrolment(pool: PgPool) {
     assert_eq!(me["must_enrol_mfa"], true);
     assert_eq!(app.get("/orgs", &token).await.0, StatusCode::OK);
     let (status, body) = app
-        .post("/orgs", &token, json!({ "key": "SB", "name": "S" }))
+        .post("/orgs", &token, json!({ "key": "AC", "name": "S" }))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"], "enrol_required");
@@ -492,7 +492,7 @@ async fn required_mfa_holds_staff_at_enrolment(pool: PgPool) {
     let (_, me) = app.get("/me", &token).await;
     assert_eq!(me["must_enrol_mfa"], false);
     let (status, body) = app
-        .post("/orgs", &token, json!({ "key": "SB", "name": "S" }))
+        .post("/orgs", &token, json!({ "key": "AC", "name": "S" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!seed.is_empty());
@@ -744,7 +744,7 @@ async fn a_handoff_stops_signing_in_someone_with_a_factor(pool: PgPool) {
         "UPDATE users SET password_hash = NULL, is_admin = false WHERE id = '{user}'"
     ))
     .await;
-    let org_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'SB'")
+    let org_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM orgs WHERE key = 'AC'")
         .fetch_one(&app.state.db)
         .await
         .unwrap();

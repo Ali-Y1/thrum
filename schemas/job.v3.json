@@ -497,7 +497,7 @@
       ]
     },
     "ItemKey": {
-      "description": "An org prefix, a dash and a number: SB-12. A part adds a dot and its number: SB-12.1.",
+      "description": "An org prefix, a dash and a number: AC-12. A part adds a dot and its number: AC-12.1.",
       "type": "string",
       "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}(\\.[1-9][0-9]{0,8})?$"
     },
@@ -510,7 +510,7 @@
       ]
     },
     "ItemSnapshot": {
-      "description": "The item as the board held it when the job was issued. A part's key is its item's key\nand its number, `SB-12.1`.",
+      "description": "The item as the board held it when the job was issued. A part's key is its item's key\nand its number, `AC-12.1`.",
       "type": "object",
       "properties": {
         "blocked_by": {
@@ -525,7 +525,7 @@
           "type": "string"
         },
         "branch": {
-          "description": "The branch the build commits to and the pull request comes from: `thrum/sb-12` for an\nitem, `thrum/sb-12.1` for a part, or the branch stored when it was filed: `cairn/sb-12`\nin earlier versions, `cairn/sb-14` for a part filed by an earlier version. Absent in `job/v2`,\nwhere the runner derives `cairn/<key>` from the key.",
+          "description": "The branch the build commits to and the pull request comes from: `thrum/ac-12` for an\nitem, `thrum/ac-12.1` for a part, or the branch stored when it was filed: `cairn/ac-12`\nin earlier versions, `cairn/ac-14` for a part filed by an earlier version. Absent in `job/v2`,\nwhere the runner derives `cairn/<key>` from the key.",
           "type": [
             "string",
             "null"
@@ -710,7 +710,7 @@
       ]
     },
     "PartOf": {
-      "description": "The item this part belongs to, and the part's share of the work. The part's key is\n`parent` and `number`, `SB-12.1`, or a plain key for a part filed by an earlier version.",
+      "description": "The item this part belongs to, and the part's share of the work. The part's key is\n`parent` and `number`, `AC-12.1`, or a plain key for a part filed by an earlier version.",
       "type": "object",
       "properties": {
         "behind": {
@@ -766,7 +766,7 @@
       ]
     },
     "PartSummary": {
-      "description": "One part of a split item, as it stands; `key` is `SB-12.1`.",
+      "description": "One part of a split item, as it stands; `key` is `AC-12.1`.",
       "type": "object",
       "properties": {
         "key": {

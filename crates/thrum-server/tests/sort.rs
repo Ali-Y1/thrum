@@ -90,7 +90,7 @@ async fn spawn_sorted(pool: PgPool, key: bool) -> (TestApp, Jev) {
     (app, jev)
 }
 
-fn sb_file() -> Value {
+fn ac_file() -> Value {
     serde_json::from_str(include_str!("../../../docs/examples/sort-example.json")).unwrap()
 }
 
@@ -155,9 +155,9 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
     let p = org(&app).await;
 
     // The file: staff only, every problem named at once.
-    let (status, _) = app.get("/orgs/SB/sort", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/sort", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, none) = app.get("/orgs/SB/sort", &p.staff).await;
+    let (status, none) = app.get("/orgs/AC/sort", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{none}");
     assert_eq!(
         none,
@@ -166,7 +166,7 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
     );
     let (status, bad) = app
         .put(
-            "/orgs/SB/sort",
+            "/orgs/AC/sort",
             &p.staff,
             json!({ "model": "", "labels": [{ "name": "type", "instructions": "x",
                     "options": [{ "label": "error", "criteria": "x" }] }] }),
@@ -177,9 +177,9 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
         bad["details"],
         json!(["model is blank", "labels[0]: 1 options; between 2 and 24"])
     );
-    let (status, _) = app.put("/orgs/SB/sort", &p.reporter, sb_file()).await;
+    let (status, _) = app.put("/orgs/AC/sort", &p.reporter, ac_file()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, saved) = app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    let (status, saved) = app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["version"], 1);
     assert_eq!(saved["file"]["labels"][1]["name"], "module");
@@ -190,14 +190,14 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
         200,
         answers(json!({
             "label-type": choice("error", 0.95, json!({ "error": 0.95, "feature": 0.05 })),
-            "label-module": choice("mod-invoice", 0.62,
-                json!({ "mod-invoice": 0.6, "mod-refund": 0.3, "none": 0.1 })),
+            "label-module": choice("mod-billing", 0.62,
+                json!({ "mod-billing": 0.6, "mod-payments": 0.3, "none": 0.1 })),
             "complexity": { "type": "score", "score": 2.1, "confidence": 0.8,
                 "probabilities": { "0": 0.0, "1": 0.1, "2": 0.7, "3": 0.2 } },
         })),
     );
     file(&app, &p, &p.staff, "Invoice totals are wrong").await;
-    let item = sorted_once(&app, &p.staff, "SB-1").await;
+    let item = sorted_once(&app, &p.staff, "AC-1").await;
     let asked = jev.last();
     assert_eq!(asked["model"], "typesafe/jev-1.13");
     let mut questions: Vec<&String> = asked["questions"].as_object().unwrap().keys().collect();
@@ -251,8 +251,8 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
     assert_eq!(
         d["options"],
         json!([
-            { "label": "mod-invoice", "effect": "60% likely", "recommended": true },
-            { "label": "mod-refund", "effect": "30% likely", "recommended": false },
+            { "label": "mod-billing", "effect": "60% likely", "recommended": true },
+            { "label": "mod-payments", "effect": "30% likely", "recommended": false },
         ])
     );
     // The complexity set the reasoning stations.
@@ -306,14 +306,14 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
     let id = d["id"].as_str().unwrap();
     let (status, answered) = app
         .post(
-            &format!("/items/SB-1/decisions/{id}/answer"),
+            &format!("/items/AC-1/decisions/{id}/answer"),
             &p.staff,
             json!({ "choice": 1 }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{answered}");
-    let item = app.item("SB-1", &p.staff).await;
-    assert_eq!(labels(&item), ["error", "mod-refund"]);
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(labels(&item), ["error", "mod-payments"]);
     let by_staff = entries(&item, "labels").pop().unwrap();
     assert_eq!(by_staff["actor"]["kind"], "staff");
     assert_eq!(by_staff["data"]["group"], "module");
@@ -328,13 +328,13 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
                 "probabilities": { "2": 0.9, "3": 0.1 } },
         })),
     );
-    let (status, run) = run_sort(&app, &p.staff, "SB-1").await;
+    let (status, run) = run_sort(&app, &p.staff, "AC-1").await;
     assert_eq!(status, StatusCode::OK, "{run}");
     assert_eq!(run["artifact"]["verdict"], "pass");
     let questions = jev.last()["questions"].clone();
     assert!(questions.get("label-module").is_none(), "{questions}");
-    let item = app.item("SB-1", &p.staff).await;
-    assert_eq!(labels(&item), ["feature", "mod-refund"]);
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(labels(&item), ["feature", "mod-payments"]);
     assert_eq!(
         entries(&item, "labels").pop().unwrap()["data"],
         json!({ "added": ["feature"], "removed": ["error"], "by": "sort", "group": "type",
@@ -350,22 +350,22 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
 
     // A label staff set by hand pins its group too.
     app.post(
-        "/items/SB-1/labels",
+        "/items/AC-1/labels",
         &p.staff,
         json!({ "add": ["research"], "remove": ["feature"] }),
     )
     .await;
-    run_sort(&app, &p.staff, "SB-1").await;
+    run_sort(&app, &p.staff, "AC-1").await;
     let questions = jev.last()["questions"].clone();
     assert!(questions.get("label-type").is_none(), "{questions}");
 
     // The reporter's view of the item: no sort, no decision, no marks.
-    let mine = app.item("SB-1", &p.staff).await;
+    let mine = app.item("AC-1", &p.staff).await;
     assert!(!sorts(&mine).is_empty());
-    file(&app, &p, &p.reporter, "Their own").await; // SB-2, sorted in the background
-    let theirs = sorted_once(&app, &p.staff, "SB-2").await;
+    file(&app, &p, &p.reporter, "Their own").await; // AC-2, sorted in the background
+    let theirs = sorted_once(&app, &p.staff, "AC-2").await;
     assert!(!sorts(&theirs).is_empty());
-    let as_reporter = app.item("SB-2", &p.reporter).await;
+    let as_reporter = app.item("AC-2", &p.reporter).await;
     assert!(sorts(&as_reporter).is_empty(), "{as_reporter}");
     assert!(
         as_reporter["timeline"]
@@ -388,11 +388,11 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
 async fn the_plan_waits_for_the_sort_and_the_priority_comes_after_triage(pool: PgPool) {
     let (app, jev) = spawn_sorted(pool, true).await;
     let p = org(&app).await;
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
     let sure = |priority: &str| {
         answers(json!({
             "label-type": choice("error", 0.95, json!({ "error": 0.95 })),
-            "label-module": choice("mod-invoice", 0.9, json!({ "mod-invoice": 0.9 })),
+            "label-module": choice("mod-billing", 0.9, json!({ "mod-billing": 0.9 })),
             "priority": choice(priority, 0.9, json!({ priority: 0.9 })),
             "complexity": { "type": "score", "score": 3.0, "confidence": 0.9,
                 "probabilities": { "3": 0.9, "2": 0.1 } },
@@ -400,7 +400,7 @@ async fn the_plan_waits_for_the_sort_and_the_priority_comes_after_triage(pool: P
     };
     jev.answers(200, sure("urgent"));
     file(&app, &p, &p.reporter, "Refund posts twice").await;
-    let item = sorted_once(&app, &p.staff, "SB-1").await;
+    let item = sorted_once(&app, &p.staff, "AC-1").await;
     assert!(jev.last()["questions"].get("priority").is_none());
     assert_eq!(item["priority"], "normal");
 
@@ -435,7 +435,7 @@ async fn the_plan_waits_for_the_sort_and_the_priority_comes_after_triage(pool: P
         (Some("opus"), Some(Effort::Xhigh), Some(ChosenBy::Sort))
     );
     // A job carries no sort artifact to read.
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     for s in sorts(&item) {
         let id: uuid::Uuid = s["data"]["artifact_id"].as_str().unwrap().parse().unwrap();
         assert!(!plan.job.readable_artifacts.contains(&id));
@@ -450,24 +450,24 @@ async fn the_plan_waits_for_the_sort_and_the_priority_comes_after_triage(pool: P
 
     // Staff correct it, and staff choose the build's thinking: no sort changes either.
     app.put(
-        "/items/SB-1/priority",
+        "/items/AC-1/priority",
         &p.staff,
         json!({ "priority": "low" }),
     )
     .await;
     let (status, thought) = app
         .put(
-            "/items/SB-1/thinking",
+            "/items/AC-1/thinking",
             &p.staff,
             json!({ "station": "build", "model": "sonnet" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{thought}");
     jev.answers(200, sure("urgent"));
-    run_sort(&app, &p.staff, "SB-1").await;
+    run_sort(&app, &p.staff, "AC-1").await;
     let asked = jev.last()["questions"].clone();
     assert!(asked.get("priority").is_none(), "{asked}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["priority"], "low");
     let build = item["thinking"]
         .as_array()
@@ -486,11 +486,11 @@ async fn the_plan_waits_for_the_sort_and_the_priority_comes_after_triage(pool: P
 async fn a_failed_sort_holds_nothing(pool: PgPool) {
     let (app, jev) = spawn_sorted(pool, false).await;
     let p = org(&app).await;
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
 
     // No key: an error artifact naming the cause; nothing changes, nothing is asked.
     file(&app, &p, &p.staff, "Report is slow").await;
-    let item = sorted_once(&app, &p.staff, "SB-1").await;
+    let item = sorted_once(&app, &p.staff, "AC-1").await;
     let s = &sorts(&item)[0]["data"];
     assert_eq!(s["verdict"], "error");
     assert!(
@@ -521,7 +521,7 @@ async fn a_failed_sort_holds_nothing(pool: PgPool) {
     );
     let plan = lease(&app, &p.runner).await.expect("the plan");
     assert_eq!(plan.job.station.chosen_by, Some(ChosenBy::Step));
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(sorts(&item).len(), 2);
 }
 
@@ -529,12 +529,12 @@ async fn a_failed_sort_holds_nothing(pool: PgPool) {
 async fn a_refusal_is_named_and_the_key_never_is(pool: PgPool) {
     let (app, jev) = spawn_sorted(pool, true).await;
     let p = org(&app).await;
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
     jev.answers(502, json!({ "error": "upstream" }));
     file(&app, &p, &p.staff, "Report is slow").await;
-    sorted_once(&app, &p.staff, "SB-1").await;
+    sorted_once(&app, &p.staff, "AC-1").await;
     jev.answers(502, json!({ "error": "upstream", "key": KEY }));
-    let id = thrum_server::triage::sort::run(&app.state, item_id(&app, "SB-1").await)
+    let id = thrum_server::triage::sort::run(&app.state, item_id(&app, "AC-1").await)
         .await
         .unwrap()
         .unwrap();
@@ -546,7 +546,7 @@ async fn a_refusal_is_named_and_the_key_never_is(pool: PgPool) {
         "## Error\n\nOpenRouter answered 502 Bad Gateway\n"
     );
     assert!(!artifact.to_string().contains(KEY));
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert!(labels(&item).is_empty());
     assert!(!item.to_string().contains(KEY));
 }
@@ -557,15 +557,15 @@ async fn a_refusal_is_named_and_the_key_never_is(pool: PgPool) {
 async fn the_sort_file_says_how_long_a_sort_waits(pool: PgPool) {
     let (app, jev) = spawn_sorted(pool, true).await;
     let p = org(&app).await;
-    let mut f = sb_file();
+    let mut f = ac_file();
     f["timeout_seconds"] = json!(1);
-    let (status, saved) = app.put("/orgs/SB/sort", &p.staff, f.clone()).await;
+    let (status, saved) = app.put("/orgs/AC/sort", &p.staff, f.clone()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["file"]["timeout_seconds"], 1);
     let mut bad = f.clone();
     bad["timeout_seconds"] = json!(61);
     bad["tuner_timeout_seconds"] = json!(9);
-    let (status, refused) = app.put("/orgs/SB/sort", &p.staff, bad).await;
+    let (status, refused) = app.put("/orgs/AC/sort", &p.staff, bad).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         refused["details"],
@@ -582,7 +582,7 @@ async fn the_sort_file_says_how_long_a_sort_waits(pool: PgPool) {
     );
     jev.takes(Duration::from_millis(1_500));
     file(&app, &p, &p.staff, "Report is slow").await;
-    let item = sorted_once(&app, &p.staff, "SB-1").await;
+    let item = sorted_once(&app, &p.staff, "AC-1").await;
     let s = &sorts(&item)[0]["data"];
     assert_eq!(s["verdict"], "error");
     assert!(
@@ -628,9 +628,9 @@ async fn an_org_without_a_sort_file_is_never_sorted(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     file(&app, &p, &p.staff, "Plain").await;
-    let (status, refused) = run_sort(&app, &p.staff, "SB-1").await;
+    let (status, refused) = run_sort(&app, &p.staff, "AC-1").await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-    let (status, _) = run_sort(&app, &p.reporter, "SB-1").await;
+    let (status, _) = run_sort(&app, &p.reporter, "AC-1").await;
     assert_ne!(status, StatusCode::OK);
     // Nothing waits: triage, then the plan leases at once.
     answer(
@@ -643,17 +643,17 @@ async fn an_org_without_a_sort_file_is_never_sorted(pool: PgPool) {
     .await;
     let plan = lease(&app, &p.runner).await.expect("the plan, not held");
     assert_eq!(plan.job.station.chosen_by, Some(ChosenBy::Step));
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert!(sorts(&item).is_empty());
 
     // A file removed with null: no longer sorted.
-    app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
-    let (status, removed) = app.put("/orgs/SB/sort", &p.staff, Value::Null).await;
+    app.put("/orgs/AC/sort", &p.staff, ac_file()).await;
+    let (status, removed) = app.put("/orgs/AC/sort", &p.staff, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{removed}");
     assert_eq!(
         (&removed["version"], &removed["file"]),
         (&json!(2), &Value::Null)
     );
-    let (status, _) = run_sort(&app, &p.staff, "SB-1").await;
+    let (status, _) = run_sort(&app, &p.staff, "AC-1").await;
     assert_eq!(status, StatusCode::CONFLICT);
 }

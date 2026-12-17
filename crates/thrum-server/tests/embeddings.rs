@@ -104,7 +104,7 @@ async fn spawn_embedded(pool: PgPool) -> (TestApp, Model) {
 async fn file_as(app: &TestApp, token: &str, title: &str, body: &str) -> String {
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": title, "body": body, "kind": "bug" }),
         )
@@ -391,9 +391,9 @@ async fn staff_see_how_embedding_stands(pool: PgPool) {
     file_as(&app, &p.reporter, "Login is slow", "Ten seconds.").await;
     embed_all(&app).await;
 
-    let (status, _) = app.get("/orgs/SB/embeddings", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/embeddings", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, view) = app.get("/orgs/SB/embeddings", &p.staff).await;
+    let (status, view) = app.get("/orgs/AC/embeddings", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["on"], true);
     assert_eq!(view["model"], "stand-in-en");
@@ -412,7 +412,7 @@ async fn staff_see_how_embedding_stands(pool: PgPool) {
         app.state.embeddings.resume();
         assert!(embeddings::refresh(&app.state).await.is_err());
     }
-    let (_, view) = app.get("/orgs/SB/embeddings", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/embeddings", &p.staff).await;
     assert_eq!(
         (view["items"].as_u64(), view["embedded"].as_u64()),
         (Some(3), Some(2))
@@ -431,17 +431,17 @@ async fn staff_see_how_embedding_stands(pool: PgPool) {
             .filter(|k| k.starts_with("embeddings_"))
             .collect()
     };
-    let (_, events) = app.get("/orgs/SB/events", &p.staff).await;
+    let (_, events) = app.get("/orgs/AC/events", &p.staff).await;
     assert_eq!(kinds(&events), ["embeddings_failed"]);
 
     // It works again: recovered once, nothing failing.
     *model.failing.lock().unwrap() = false;
     app.state.embeddings.resume();
     assert_eq!(embeddings::refresh(&app.state).await.unwrap(), 1);
-    let (_, view) = app.get("/orgs/SB/embeddings", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/embeddings", &p.staff).await;
     assert!(view["failing"].is_null());
     assert_eq!(view["embedded"].as_u64(), Some(3));
-    let (_, events) = app.get("/orgs/SB/events", &p.staff).await;
+    let (_, events) = app.get("/orgs/AC/events", &p.staff).await;
     assert_eq!(
         kinds(&events),
         ["embeddings_recovered", "embeddings_failed"]

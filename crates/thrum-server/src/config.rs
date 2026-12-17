@@ -70,7 +70,6 @@ impl Config {
     }
 
     pub fn from_env() -> anyhow::Result<Config> {
-        // THRUM_*, else the CAIRN_* name of a deployment from before the rename.
         let var = thrum_protocol::env::var;
         Ok(Config {
             database_url: var("THRUM_DATABASE_URL")
@@ -175,17 +174,15 @@ impl Config {
     }
 
     /// A secret named in the configuration (`token_env`): from `vars`, else the environment.
-    /// A name of either prefix reads its twin when it is unset, so an org's dispatch filed
-    /// before the rename (`CAIRN_GITHUB_TOKEN`) finds a host that renamed it.
     pub fn var(&self, name: &str) -> Option<String> {
         // The master keys are read once, at start; no setting may name them.
-        let is_key = |n: &str| n == crate::vault::KEY_ENV || n == crate::vault::PREVIOUS_KEY_ENV;
-        if is_key(name) || thrum_protocol::env::twin(name).is_some_and(|t| is_key(&t)) {
+        if name == crate::vault::KEY_ENV || name == crate::vault::PREVIOUS_KEY_ENV {
             return None;
         }
-        let from_vars = |n: &str| self.vars.get(n).filter(|v| !v.is_empty()).cloned();
-        from_vars(name)
-            .or_else(|| thrum_protocol::env::twin(name).and_then(|t| from_vars(&t)))
+        self.vars
+            .get(name)
+            .filter(|v| !v.is_empty())
+            .cloned()
             .or_else(|| thrum_protocol::env::var(name))
     }
 }

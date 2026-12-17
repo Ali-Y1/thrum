@@ -21,7 +21,7 @@ const answered = (o: { id: string; choice?: number | null; other?: string | null
       choice: o.choice ?? null,
       other: o.other ?? null,
       note: o.note ?? null,
-      by: { name: 'Ali' },
+      by: { name: 'Kim' },
       at: '2026-10-21T09:00:00Z',
     },
   });
@@ -31,16 +31,16 @@ const plan = { station: 'plan', artifact_id: 'art-plan', verdict: 'pass', summar
 describe('the Decisions page', () => {
   it('lists the open decisions with their item, station, question and age; the nav counts them', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/decisions', (r: { query: URLSearchParams }) =>
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/decisions', (r: { query: URLSearchParams }) =>
         r.query.get('status') === 'answered'
           ? [answered({ id: 'd-9', choice: 1, note: 'Keep the number' })]
-          : [orgDecisionJson({ id: 'd-1', blocking: true }), orgDecisionJson({ id: 'd-2', item: 'SB-4' })],
+          : [orgDecisionJson({ id: 'd-1', blocking: true }), orgDecisionJson({ id: 'd-2', item: 'AC-4' })],
       );
     const { user } = await renderApp(board, '/decisions');
     const list = await screen.findByTestId('decisions.list');
     const first = within(list).getByTestId('decision.d-1');
-    expect(first).toHaveTextContent('SB-1');
+    expect(first).toHaveTextContent('AC-1');
     expect(first).toHaveTextContent('Statement totals overflow');
     expect(first).toHaveTextContent('Plan');
     expect(first).toHaveTextContent('Blocking');
@@ -59,18 +59,18 @@ describe('the Decisions page', () => {
     await user.click(screen.getByTestId('decisions.status.answered'));
     const past = await screen.findByTestId('decision.d-9');
     expect(past).toHaveTextContent('Answer: Confirm ADR-0037');
-    expect(past).toHaveTextContent('by Ali');
+    expect(past).toHaveTextContent('by Kim');
     expect(past).toHaveTextContent('Note: Keep the number');
     expect(screen.queryByTestId('decision.d-9.answer')).toBeNull();
-    expect(board.sent('GET /orgs/SB/decisions').some((r) => r.query.get('status') === 'answered')).toBe(true);
+    expect(board.sent('GET /orgs/AC/decisions').some((r) => r.query.get('status') === 'answered')).toBe(true);
   });
 
   it('says when nothing is open, and opens a decision’s item', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/decisions', (r: { query: URLSearchParams }) =>
+      .on('GET /orgs/AC/decisions', (r: { query: URLSearchParams }) =>
         r.query.get('status') === 'dropped' ? [] : [orgDecisionJson({ id: 'd-1' })],
       )
-      .on('GET /items/SB-1', itemJson());
+      .on('GET /items/AC-1', itemJson());
     const { user } = await renderApp(board, '/decisions?status=dropped');
     expect(await screen.findByTestId('decisions.empty')).toHaveTextContent('No dropped decisions');
     await user.click(screen.getByTestId('decisions.status.open'));
@@ -80,27 +80,27 @@ describe('the Decisions page', () => {
 
   it('answering a choice sends its index; a blocking answer says the station runs again', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/decisions', [orgDecisionJson({ id: 'd-1', blocking: true })])
+      .on('GET /orgs/AC/decisions', [orgDecisionJson({ id: 'd-1', blocking: true })])
       .on(
-        'POST /items/SB-1/decisions/d-1/answer',
+        'POST /items/AC-1/decisions/d-1/answer',
         itemJson({ jobs: [{ station: 'plan', status: 'queued', created_at: '2026-10-21T09:00:00Z' }] }),
       );
     const { user } = await renderApp(board, '/decisions');
     await user.click(await screen.findByTestId('decision.d-1.option.1'));
     await user.click(screen.getByTestId('decision.d-1.answer'));
-    await waitFor(() => expect(board.sent('POST /items/SB-1/decisions/d-1/answer')[0]?.body).toEqual({ choice: 1 }));
+    await waitFor(() => expect(board.sent('POST /items/AC-1/decisions/d-1/answer')[0]?.body).toEqual({ choice: 1 }));
     expect(await screen.findByText('Answered. The plan runs again with your answer.')).toBeInTheDocument();
     // The list and the badge are read again.
-    await waitFor(() => expect(board.sent('GET /orgs/SB/decisions').length).toBeGreaterThan(1));
+    await waitFor(() => expect(board.sent('GET /orgs/AC/decisions').length).toBeGreaterThan(1));
   });
 });
 
 describe('decisions on an item', () => {
   it('answers with their own text, a note and a lesson', async () => {
     const board = new FakeBoard()
-      .on('GET /items/SB-1', itemJson({ decisions: [decisionJson({ id: 'd-1', blocking: true })] }))
-      .on('POST /items/SB-1/decisions/d-1/answer', itemJson());
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('GET /items/AC-1', itemJson({ decisions: [decisionJson({ id: 'd-1', blocking: true })] }))
+      .on('POST /items/AC-1/decisions/d-1/answer', itemJson());
+    const { user } = await renderApp(board, '/items/AC-1');
     const section = await screen.findByTestId('item.decisions');
     expect(section).toHaveTextContent('Blocking');
     // Nothing written yet: Other cannot be sent.
@@ -111,7 +111,7 @@ describe('decisions on an item', () => {
     await user.click(screen.getByTestId('decision.d-1.lesson'));
     await user.click(screen.getByTestId('decision.d-1.answer'));
     await waitFor(() =>
-      expect(board.sent('POST /items/SB-1/decisions/d-1/answer')[0]?.body).toEqual({
+      expect(board.sent('POST /items/AC-1/decisions/d-1/answer')[0]?.body).toEqual({
         other: 'ADR-0041',
         note: 'Both are taken',
         lesson: true,
@@ -123,19 +123,19 @@ describe('decisions on an item', () => {
 
   it('keeps answered ones in a collapsed history', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-1',
+      'GET /items/AC-1',
       itemJson({
         decisions: [
           decisionJson({ id: 'd-1' }),
           decisionJson({
             id: 'd-0',
             status: 'answered',
-            answer: { choice: null, other: 'ADR-0041', note: null, by: { name: 'Ali' }, at: '2026-10-21T09:00:00Z' },
+            answer: { choice: null, other: 'ADR-0041', note: null, by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' },
           }),
         ],
       }),
     );
-    await renderApp(board, '/items/SB-1');
+    await renderApp(board, '/items/AC-1');
     const history = await screen.findByTestId('decisions.history');
     expect(history).not.toHaveAttribute('open');
     expect(history).toHaveTextContent('1 earlier decision');
@@ -145,20 +145,20 @@ describe('decisions on an item', () => {
 
   it('a refusal shows the board’s message', async () => {
     const board = new FakeBoard()
-      .on('GET /items/SB-1', itemJson({ decisions: [decisionJson({ id: 'd-1' })] }))
+      .on('GET /items/AC-1', itemJson({ decisions: [decisionJson({ id: 'd-1' })] }))
       .on(
-        'POST /items/SB-1/decisions/d-1/answer',
+        'POST /items/AC-1/decisions/d-1/answer',
         new Reply(409, { error: 'conflict', message: 'The decision was already answered.', details: [] }),
       );
-    const { user } = await renderApp(board, '/items/SB-1');
+    const { user } = await renderApp(board, '/items/AC-1');
     await user.click(await screen.findByTestId('decision.d-1.answer'));
     expect(await screen.findByText('The decision was already answered.')).toBeInTheDocument();
-    expect(board.sent('POST /items/SB-1/decisions/d-1/answer')[0].body).toEqual({ choice: 0 });
+    expect(board.sent('POST /items/AC-1/decisions/d-1/answer')[0].body).toEqual({ choice: 0 });
   });
 
   it('approving the plan waits for its open decision', async () => {
     const board = new FakeBoard().on(
-      'GET /items/SB-1',
+      'GET /items/AC-1',
       itemJson({
         waiting: { kind: 'approval', station: 'plan' },
         stations: [plan],
@@ -167,7 +167,7 @@ describe('decisions on an item', () => {
         decisions: [decisionJson({ id: 'd-1' })],
       }),
     );
-    await renderApp(board, '/items/SB-1');
+    await renderApp(board, '/items/AC-1');
     expect(await screen.findByTestId('review.plan.approve')).toBeDisabled();
     expect(screen.getByTestId('review.plan.unanswered')).toHaveTextContent('Answer the open decision of the plan first.');
   });
@@ -175,15 +175,15 @@ describe('decisions on an item', () => {
   it('a 409 on approving still shows the board’s message', async () => {
     const board = new FakeBoard()
       .on(
-        'GET /items/SB-1',
+        'GET /items/AC-1',
         itemJson({
           stations: [plan],
           reruns: ['plan'],
           moves: [{ to: 'spec', requires: ['plan'], ready: true, reason: false }],
         }),
       )
-      .on('POST /items/SB-1/moves', new Reply(409, { error: 'conflict', message: 'answer the open decisions first' }));
-    const { user } = await renderApp(board, '/items/SB-1');
+      .on('POST /items/AC-1/moves', new Reply(409, { error: 'conflict', message: 'answer the open decisions first' }));
+    const { user } = await renderApp(board, '/items/AC-1');
     await user.click(await screen.findByTestId('review.plan.approve'));
     expect(await screen.findByText('answer the open decisions first')).toBeInTheDocument();
   });
@@ -211,28 +211,28 @@ describe('decisions on an item', () => {
 describe('the board', () => {
   it('marks a card with open decisions', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/items', [summaryJson({ key: 'SB-1', decisions_open: 2 }), summaryJson({ key: 'SB-2' })]);
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/items', [summaryJson({ key: 'AC-1', decisions_open: 2 }), summaryJson({ key: 'AC-2' })]);
     await renderApp(board);
-    expect(await screen.findByTestId('card.decisions.SB-1')).toHaveTextContent('2 decisions');
-    expect(screen.queryByTestId('card.decisions.SB-2')).toBeNull();
+    expect(await screen.findByTestId('card.decisions.AC-1')).toHaveTextContent('2 decisions');
+    expect(screen.queryByTestId('card.decisions.AC-2')).toBeNull();
   });
 });
 
 describe('reporters', () => {
   it('see no decisions anywhere', async () => {
     const board = new FakeBoard()
-      .on('GET /orgs/SB/projects', [projectJson()])
-      .on('GET /orgs/SB/items', [summaryJson({ key: 'SB-1', decisions_open: 1 })])
-      .on('GET /orgs/SB/decisions', [orgDecisionJson()])
-      .on('GET /items/SB-1', itemJson({ decisions: [decisionJson({ id: 'd-1' })] }));
+      .on('GET /orgs/AC/projects', [projectJson()])
+      .on('GET /orgs/AC/items', [summaryJson({ key: 'AC-1', decisions_open: 1 })])
+      .on('GET /orgs/AC/decisions', [orgDecisionJson()])
+      .on('GET /items/AC-1', itemJson({ decisions: [decisionJson({ id: 'd-1' })] }));
     const view = await renderApp(board, '/', 'reporter');
-    await screen.findByTestId('card.SB-1');
+    await screen.findByTestId('card.AC-1');
     expect(screen.queryByTestId('nav.decisions')).toBeNull();
-    expect(screen.queryByTestId('card.decisions.SB-1')).toBeNull();
+    expect(screen.queryByTestId('card.decisions.AC-1')).toBeNull();
     view.unmount();
 
-    await renderApp(board, '/items/SB-1', 'reporter');
+    await renderApp(board, '/items/AC-1', 'reporter');
     await screen.findByTestId('item.state');
     expect(screen.queryByTestId('item.decisions')).toBeNull();
     expect(screen.queryByTestId('decision.d-1')).toBeNull();
@@ -240,6 +240,6 @@ describe('reporters', () => {
 
     await renderApp(board, '/decisions', 'reporter');
     expect(await screen.findByText('My issues')).toBeInTheDocument();
-    expect(board.sent('GET /orgs/SB/decisions')).toHaveLength(0);
+    expect(board.sent('GET /orgs/AC/decisions')).toHaveLength(0);
   });
 });

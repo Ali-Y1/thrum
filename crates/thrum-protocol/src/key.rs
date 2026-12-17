@@ -5,11 +5,11 @@ use std::str::FromStr;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
-/// An item's key: its org's prefix and a number, `SB-12`. A part of an item adds a dot and
-/// its number, `SB-12.1`; it is never taken from the org's counter. Branch names
+/// An item's key: its org's prefix and a number, `AC-12`. A part of an item adds a dot and
+/// its number, `AC-12.1`; it is never taken from the org's counter. Branch names
 /// and commit trailers carry it, which is how a forge event finds its item.
 ///
-/// Keys order by org, then number, then part: `SB-12` < `SB-12.1` < `SB-12.2` < `SB-13`.
+/// Keys order by org, then number, then part: `AC-12` < `AC-12.1` < `AC-12.2` < `AC-13`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ItemKey {
@@ -20,13 +20,13 @@ pub struct ItemKey {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
-    #[error("{0:?}: a key is an org prefix, a dash and a number, like SB-12")]
+    #[error("{0:?}: a key is an org prefix, a dash and a number, like AC-12")]
     Shape(String),
     #[error("{0:?}: an org prefix is 2 to 10 capitals or digits, starting with a capital")]
     Org(String),
     #[error("{0:?}: the number starts at 1, with no leading zero")]
     Number(String),
-    #[error("{0:?}: a part is a dot and a number from 1, with no leading zero, like SB-12.1")]
+    #[error("{0:?}: a part is a dot and a number from 1, with no leading zero, like AC-12.1")]
     Part(String),
 }
 
@@ -51,7 +51,7 @@ impl ItemKey {
         })
     }
 
-    /// The key of this item's part `number`: `SB-12` and 1 give `SB-12.1`. A part has no
+    /// The key of this item's part `number`: `AC-12` and 1 give `AC-12.1`. A part has no
     /// parts of its own.
     pub fn part_key(&self, number: u32) -> Result<ItemKey, KeyError> {
         if self.part.is_some() || number == 0 || number.to_string().len() > PART_MAX_DIGITS {
@@ -67,12 +67,12 @@ impl ItemKey {
         &self.org
     }
 
-    /// The item's number in its org; for a part, its parent's (`SB-12.1` gives 12).
+    /// The item's number in its org; for a part, its parent's (`AC-12.1` gives 12).
     pub fn number(&self) -> u64 {
         self.number
     }
 
-    /// The part's number, `SB-12.1` gives 1; `None` for an item's own key.
+    /// The part's number, `AC-12.1` gives 1; `None` for an item's own key.
     pub fn part(&self) -> Option<u32> {
         self.part
     }
@@ -81,7 +81,7 @@ impl ItemKey {
         self.part.is_some()
     }
 
-    /// The key of the item this part belongs to, `SB-12.1` gives `SB-12`; `None` for an
+    /// The key of the item this part belongs to, `AC-12.1` gives `AC-12`; `None` for an
     /// item's own key.
     pub fn parent(&self) -> Option<ItemKey> {
         self.part.map(|_| ItemKey {
@@ -90,15 +90,15 @@ impl ItemKey {
         })
     }
 
-    /// Every key in `text`, in order of appearance: a branch name (`fix/SB-12-totals`), a
-    /// commit trailer (`Refs: SB-12`), a pull request title. Case is exact — `sb-12` is not
-    /// a key — and a key must stand alone: `xSB-12` and `SB-12a` hold none. Strings such as
+    /// Every key in `text`, in order of appearance: a branch name (`fix/AC-12-totals`), a
+    /// commit trailer (`Refs: AC-12`), a pull request title. Case is exact — `ac-12` is not
+    /// a key — and a key must stand alone: `xAC-12` and `AC-12a` hold none. Strings such as
     /// `UTF-8` do match; the board keeps only keys of orgs it knows.
     ///
-    /// A dot and digits after the number make a part key: `thrum/SB-12.1` holds `SB-12.1`,
-    /// not `SB-12`. A dot not followed by a digit ends the key (`see SB-12.` holds `SB-12`),
-    /// and a part that is not well formed or does not stand alone (`SB-12.0`, `SB-12.01`,
-    /// `SB-12.1a`) holds none.
+    /// A dot and digits after the number make a part key: `thrum/AC-12.1` holds `AC-12.1`,
+    /// not `AC-12`. A dot not followed by a digit ends the key (`see AC-12.` holds `AC-12`),
+    /// and a part that is not well formed or does not stand alone (`AC-12.0`, `AC-12.01`,
+    /// `AC-12.1a`) holds none.
     pub fn scan(text: &str) -> Vec<ItemKey> {
         let bytes = text.as_bytes();
         let mut keys = Vec::new();
@@ -255,7 +255,7 @@ impl JsonSchema for ItemKey {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
-            "description": "An org prefix, a dash and a number: SB-12. A part adds a dot and its number: SB-12.1.",
+            "description": "An org prefix, a dash and a number: AC-12. A part adds a dot and its number: AC-12.1.",
             "pattern": "^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,17}(\\.[1-9][0-9]{0,8})?$"
         })
     }
@@ -271,9 +271,9 @@ mod tests {
 
     #[test]
     fn parse_and_print() {
-        let k = key("SB-12");
-        assert_eq!((k.org(), k.number()), ("SB", 12));
-        assert_eq!(k.to_string(), "SB-12");
+        let k = key("AC-12");
+        assert_eq!((k.org(), k.number()), ("AC", 12));
+        assert_eq!(k.to_string(), "AC-12");
         assert_eq!(ItemKey::new("AD2", 7).unwrap(), key("AD2-7"));
     }
 
@@ -281,76 +281,76 @@ mod tests {
     fn refuse_malformed() {
         for bad in [
             "",
-            "SB",
-            "SB-",
-            "sb-12",
+            "AC",
+            "AC-",
+            "ac-12",
             "S-12",
             "2B-12",
-            "SB-0",
-            "SB-012",
-            "SB-12a",
-            "SB--1",
+            "AC-0",
+            "AC-012",
+            "AC-12a",
+            "AC--1",
             "ABCDEFGHIJK-1",
-            "SB-1234567890123456789",
-            "SB-12.",
-            "SB-12.0",
-            "SB-12.01",
-            "SB-12.1a",
-            "SB-12.1.2",
-            "SB-.1",
-            "SB-12.1234567890",
+            "AC-1234567890123456789",
+            "AC-12.",
+            "AC-12.0",
+            "AC-12.01",
+            "AC-12.1a",
+            "AC-12.1.2",
+            "AC-.1",
+            "AC-12.1234567890",
         ] {
             assert!(bad.parse::<ItemKey>().is_err(), "{bad:?} parsed");
         }
-        assert!(ItemKey::new("SB", 0).is_err());
-        assert!(ItemKey::new("sb", 1).is_err());
+        assert!(ItemKey::new("AC", 0).is_err());
+        assert!(ItemKey::new("ac", 1).is_err());
         assert!(matches!(
-            "SB-12.0".parse::<ItemKey>(),
+            "AC-12.0".parse::<ItemKey>(),
             Err(KeyError::Part(_))
         ));
     }
 
     #[test]
     fn part_keys() {
-        let p = key("SB-11.1");
-        assert_eq!((p.org(), p.number(), p.part()), ("SB", 11, Some(1)));
+        let p = key("AC-11.1");
+        assert_eq!((p.org(), p.number(), p.part()), ("AC", 11, Some(1)));
         assert!(p.is_part());
-        assert_eq!(p.to_string(), "SB-11.1");
-        assert_eq!(p.parent(), Some(key("SB-11")));
-        assert_eq!(key("SB-11").part_key(1).unwrap(), p);
-        assert!(!key("SB-11").is_part());
-        assert_eq!(key("SB-11").parent(), None);
+        assert_eq!(p.to_string(), "AC-11.1");
+        assert_eq!(p.parent(), Some(key("AC-11")));
+        assert_eq!(key("AC-11").part_key(1).unwrap(), p);
+        assert!(!key("AC-11").is_part());
+        assert_eq!(key("AC-11").parent(), None);
         assert!(p.part_key(2).is_err());
-        assert!(key("SB-11").part_key(0).is_err());
-        assert!(key("SB-11") < key("SB-11.1"));
-        assert!(key("SB-11.2") < key("SB-11.10"));
-        assert!(key("SB-11.10") < key("SB-12"));
-        assert_eq!(serde_json::to_string(&p).unwrap(), "\"SB-11.1\"");
-        assert_eq!(serde_json::from_str::<ItemKey>("\"SB-11.1\"").unwrap(), p);
+        assert!(key("AC-11").part_key(0).is_err());
+        assert!(key("AC-11") < key("AC-11.1"));
+        assert!(key("AC-11.2") < key("AC-11.10"));
+        assert!(key("AC-11.10") < key("AC-12"));
+        assert_eq!(serde_json::to_string(&p).unwrap(), "\"AC-11.1\"");
+        assert_eq!(serde_json::from_str::<ItemKey>("\"AC-11.1\"").unwrap(), p);
     }
 
     #[test]
     fn scan_reads_part_keys() {
-        assert_eq!(ItemKey::scan("thrum/SB-11.1"), [key("SB-11.1")]);
-        assert_eq!(ItemKey::scan("cairn/SB-11.1-totals"), [key("SB-11.1")]);
+        assert_eq!(ItemKey::scan("thrum/AC-11.1"), [key("AC-11.1")]);
+        assert_eq!(ItemKey::scan("feature/AC-11.1-totals"), [key("AC-11.1")]);
         assert_eq!(
-            ItemKey::scan("[api 1/2] fix(import): x (SB-11.1)"),
-            [key("SB-11.1")]
+            ItemKey::scan("[api 1/2] fix(import): x (AC-11.1)"),
+            [key("AC-11.1")]
         );
         assert_eq!(
-            ItemKey::scan("Refs: SB-11.2, SB-11"),
-            [key("SB-11.2"), key("SB-11")]
+            ItemKey::scan("Refs: AC-11.2, AC-11"),
+            [key("AC-11.2"), key("AC-11")]
         );
         // A trailing dot is the sentence's.
-        assert_eq!(ItemKey::scan("Fixed in SB-11."), [key("SB-11")]);
-        assert_eq!(ItemKey::scan("SB-11.x"), [key("SB-11")]);
-        assert_eq!(ItemKey::scan("SB-11.1."), [key("SB-11.1")]);
+        assert_eq!(ItemKey::scan("Fixed in AC-11."), [key("AC-11")]);
+        assert_eq!(ItemKey::scan("AC-11.x"), [key("AC-11")]);
+        assert_eq!(ItemKey::scan("AC-11.1."), [key("AC-11.1")]);
         for none in [
-            "SB-11.0",
-            "SB-11.01",
-            "SB-11.1a",
-            "thrum/sb-11.1",
-            "xSB-11.1",
+            "AC-11.0",
+            "AC-11.01",
+            "AC-11.1a",
+            "thrum/ac-11.1",
+            "xAC-11.1",
         ] {
             assert!(ItemKey::scan(none).is_empty(), "{none:?}");
         }
@@ -358,26 +358,26 @@ mod tests {
 
     #[test]
     fn scan_branches_trailers_and_titles() {
-        assert_eq!(ItemKey::scan("fix/SB-12-totals"), [key("SB-12")]);
+        assert_eq!(ItemKey::scan("fix/AC-12-totals"), [key("AC-12")]);
         assert_eq!(
-            ItemKey::scan("Refs: SB-12 [1.2]\nFixes: OPS-709"),
-            [key("SB-12"), key("OPS-709")]
+            ItemKey::scan("Refs: AC-12 [1.2]\nFixes: OPS-709"),
+            [key("AC-12"), key("OPS-709")]
         );
         assert_eq!(
-            ItemKey::scan("[api 2/3] fix(ticket): SB-3, SB-41"),
-            [key("SB-3"), key("SB-41")]
+            ItemKey::scan("[api 2/3] fix(ticket): AC-3, AC-41"),
+            [key("AC-3"), key("AC-41")]
         );
-        assert_eq!(ItemKey::scan("feat_SB-5"), [key("SB-5")]);
+        assert_eq!(ItemKey::scan("feat_AC-5"), [key("AC-5")]);
     }
 
     #[test]
     fn scan_skips_what_is_not_a_key() {
         for none in [
-            "fix/sb-12-totals",
-            "xSB-12",
-            "9SB-12",
-            "SB-12a",
-            "SB-012",
+            "fix/ac-12-totals",
+            "xAC-12",
+            "9AC-12",
+            "AC-12a",
+            "AC-012",
             "S-1",
             "release v1.2.3",
             "",
@@ -385,15 +385,15 @@ mod tests {
             assert!(ItemKey::scan(none).is_empty(), "{none:?}");
         }
         assert_eq!(
-            ItemKey::scan("fix/SB-1-SB-2-both"),
-            [key("SB-1"), key("SB-2")]
+            ItemKey::scan("fix/AC-1-AC-2-both"),
+            [key("AC-1"), key("AC-2")]
         );
     }
 
     #[test]
     fn serde_uses_the_string_form() {
-        let json = serde_json::to_string(&key("SB-12")).unwrap();
-        assert_eq!(json, "\"SB-12\"");
-        assert!(serde_json::from_str::<ItemKey>("\"sb-12\"").is_err());
+        let json = serde_json::to_string(&key("AC-12")).unwrap();
+        assert_eq!(json, "\"AC-12\"");
+        assert!(serde_json::from_str::<ItemKey>("\"ac-12\"").is_err());
     }
 }

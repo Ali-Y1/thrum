@@ -38,14 +38,14 @@ fn pull_request(action: &str, branch: &str, draft: bool, merged: bool) -> Value 
 
 async fn skip(app: &TestApp, token: &str, station: &str, reason: &str) -> (StatusCode, Value) {
     app.post(
-        "/items/SB-1/skip",
+        "/items/AC-1/skip",
         token,
         json!({ "station": station, "reason": reason }),
     )
     .await
 }
 
-/// File SB-1 as the reporter and finish its triage with a pass.
+/// File AC-1 as the reporter and finish its triage with a pass.
 async fn triaged(app: &TestApp, p: &Org) {
     file(app, p, &p.reporter, "Totals outside the box").await;
     let job = lease(app, &p.runner).await.expect("the triage job");
@@ -53,10 +53,10 @@ async fn triaged(app: &TestApp, p: &Org) {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// Staff approve SB-1's spec: it enters Build, where its build waits for a runner that may push.
+/// Staff approve AC-1's spec: it enters Build, where its build waits for a runner that may push.
 async fn approve_spec(app: &TestApp, p: &Org) {
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert_eq!(item["jobs"][0]["station"], "build");
@@ -70,13 +70,13 @@ fn pr() -> Link {
     }
 }
 
-/// SB-1's pull request opens for review and its check passes; the review is left running.
+/// AC-1's pull request opens for review and its check passes; the review is left running.
 async fn reviewed(app: &TestApp, p: &Org) {
     webhook(
         app,
         p,
         "pull_request",
-        pull_request("opened", "fix/SB-1", false, false),
+        pull_request("opened", "fix/AC-1", false, false),
     )
     .await;
     let check = lease(app, &p.builder).await.expect("the check");
@@ -92,7 +92,7 @@ async fn reviewed(app: &TestApp, p: &Org) {
     assert_eq!(review.job.station.kind, StationKind::Review);
 }
 
-/// SB-1 reaches Test: approved, reviewed and merged.
+/// AC-1 reaches Test: approved, reviewed and merged.
 async fn on_stage(app: &TestApp, p: &Org) {
     accepted(app, p).await;
     approve_spec(app, p).await;
@@ -101,10 +101,10 @@ async fn on_stage(app: &TestApp, p: &Org) {
         app,
         p,
         "pull_request",
-        pull_request("closed", "fix/SB-1", false, true),
+        pull_request("closed", "fix/AC-1", false, true),
     )
     .await;
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "test");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "test");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -118,7 +118,7 @@ async fn triage_pass_writes_the_contract_and_starts_the_plan(pool: PgPool) {
     assert_eq!(job.validate(), Ok(()));
     assert_eq!(job.station.kind, StationKind::Triage);
     assert_eq!((job.column, job.step), (State::Plan, 0));
-    assert_eq!(job.item.key.to_string(), "SB-1");
+    assert_eq!(job.item.key.to_string(), "AC-1");
     assert_eq!(job.item.context["page"], "/reports");
     assert!(job.station.instructions.contains("## Directive"));
     assert!(
@@ -130,7 +130,7 @@ async fn triage_pass_writes_the_contract_and_starts_the_plan(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({ "accepted": true, "flags": [] }));
 
-    let item = app.item("SB-1", &p.reporter).await;
+    let item = app.item("AC-1", &p.reporter).await;
     assert_eq!(item["contract"]["directive"], "Totals fit their box.");
     assert_eq!(
         item["contract"]["verification"],
@@ -169,7 +169,7 @@ async fn triage_pass_writes_the_contract_and_starts_the_plan(pool: PgPool) {
     // The plan passes: the item waits for staff's approval, in the same column.
     let (status, _) = submit(&app, &plan, &artifact(&plan.job, Verdict::Pass, PLAN_PASS)).await;
     assert_eq!(status, StatusCode::OK);
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(
         item["waiting"],
@@ -194,7 +194,7 @@ async fn triage_questions_wait_for_the_reporter(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
 
     // The questions were the chat's; the reporter went quiet, so it waits for them in Plan.
-    let item = app.item("SB-1", &p.reporter).await;
+    let item = app.item("AC-1", &p.reporter).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(
         item["waiting"],
@@ -206,26 +206,26 @@ async fn triage_questions_wait_for_the_reporter(pool: PgPool) {
 
     // Staff writing does not start it again; the reporter's answer does.
     app.post(
-        "/items/SB-1/messages",
+        "/items/AC-1/messages",
         &p.staff,
         json!({ "body": "Noted." }),
     )
     .await;
     assert!(
-        app.item("SB-1", &p.staff).await["jobs"]
+        app.item("AC-1", &p.staff).await["jobs"]
             .as_array()
             .unwrap()
             .is_empty()
     );
     let (status, message) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.reporter,
             json!({ "body": "The March statement, in Firefox." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{message}");
-    let item = app.item("SB-1", &p.reporter).await;
+    let item = app.item("AC-1", &p.reporter).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(item["jobs"][0]["station"], "triage");
     let again = lease(&app, &p.runner).await.unwrap();
@@ -267,7 +267,7 @@ async fn staff_who_filed_the_item_answer_as_its_reporter(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(
         item["waiting"],
         json!({ "kind": "reporter", "on": "reporter" })
@@ -280,13 +280,13 @@ async fn staff_who_filed_the_item_answer_as_its_reporter(pool: PgPool) {
     // Staff filed it, so staff are the reporter the chat waits for: their answer starts it.
     let (status, message) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.staff,
             json!({ "body": "The journal voucher import." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{message}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["jobs"][0]["station"], "triage");
     let again = lease(&app, &p.runner).await.unwrap();
     assert_eq!(again.job.station.kind, StationKind::Triage);
@@ -301,7 +301,7 @@ async fn refused_artifacts_and_uploaded_files(pool: PgPool) {
 
     // Malformed and mismatched, all reasons at once; the job stays leased.
     let mut bad = artifact(&leased.job, Verdict::Pass, "## Directive\nonly this");
-    bad.item = "SB-99".parse().unwrap();
+    bad.item = "AC-99".parse().unwrap();
     bad.summary = String::new();
     let (status, body) = submit(&app, &leased, &bad).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -316,7 +316,7 @@ async fn refused_artifacts_and_uploaded_files(pool: PgPool) {
         [
             "summary is empty",
             "a triage artifact with verdict pass lacks the sections [\"Context\", \"Verification\", \"Severity\"]",
-            "artifact is for SB-99, the job for SB-1",
+            "artifact is for AC-99, the job for AC-1",
         ]
     );
     let (status, body) = app
@@ -359,7 +359,7 @@ async fn refused_artifacts_and_uploaded_files(pool: PgPool) {
     let (status, body) = submit(&app, &leased, &with_file).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     let id = item["timeline"][2]["data"]["artifact_id"]
         .as_str()
         .unwrap()
@@ -387,11 +387,11 @@ async fn runners_take_only_jobs_their_labels_cover(pool: PgPool) {
         &app,
         &p,
         "pull_request",
-        pull_request("opened", "fix/SB-1-totals", false, false),
+        pull_request("opened", "fix/AC-1-totals", false, false),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review");
     assert_eq!(item["column_stations"], json!(["check", "review"]));
     assert_eq!(item["jobs"][0]["station"], "check");
@@ -416,7 +416,7 @@ async fn runners_take_only_jobs_their_labels_cover(pool: PgPool) {
     );
 
     // A paused runner gets nothing.
-    let (_, runners) = app.get("/orgs/SB/runners", &p.staff).await;
+    let (_, runners) = app.get("/orgs/AC/runners", &p.staff).await;
     let laptop = runners
         .as_array()
         .unwrap()
@@ -427,7 +427,7 @@ async fn runners_take_only_jobs_their_labels_cover(pool: PgPool) {
     let (status, r) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/runners/{}", laptop.as_str().unwrap()),
+            &format!("/orgs/AC/runners/{}", laptop.as_str().unwrap()),
             &p.staff,
             Some(json!({ "paused": true })),
         )
@@ -436,7 +436,7 @@ async fn runners_take_only_jobs_their_labels_cover(pool: PgPool) {
     let (status, r) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/runners/{}", laptop.as_str().unwrap()),
+            &format!("/orgs/AC/runners/{}", laptop.as_str().unwrap()),
             &p.staff,
             Some(json!({ "labels": ["push", "build", "push"] })),
         )
@@ -447,7 +447,7 @@ async fn runners_take_only_jobs_their_labels_cover(pool: PgPool) {
     let (status, _) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/runners/{}", laptop.as_str().unwrap()),
+            &format!("/orgs/AC/runners/{}", laptop.as_str().unwrap()),
             &p.staff,
             Some(json!({ "labels": ["Push"] })),
         )
@@ -467,10 +467,10 @@ async fn a_failed_check_holds_until_staff_skip_it(pool: PgPool) {
         &app,
         &p,
         "pull_request",
-        pull_request("opened", "fix/SB-1", false, false),
+        pull_request("opened", "fix/AC-1", false, false),
     )
     .await;
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review");
     assert_eq!(
         item["jobs"][0]["station"], "check",
@@ -484,7 +484,7 @@ async fn a_failed_check_holds_until_staff_skip_it(pool: PgPool) {
     let (status, body) = submit(&app, &check, &a).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review");
     assert_eq!(
         item["waiting"],
@@ -501,7 +501,7 @@ async fn a_failed_check_holds_until_staff_skip_it(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = app
         .post(
-            "/items/SB-1/skip",
+            "/items/AC-1/skip",
             &p.staff,
             json!({ "station": "review", "reason": "x" }),
         )
@@ -527,7 +527,7 @@ async fn new_commits_rerun_a_held_check_and_draft_goes_back_to_build(pool: PgPoo
         &app,
         &p,
         "pull_request",
-        pull_request("opened", "fix/SB-1", false, false),
+        pull_request("opened", "fix/AC-1", false, false),
     )
     .await;
     let check = lease(&app, &p.builder).await.unwrap();
@@ -538,7 +538,7 @@ async fn new_commits_rerun_a_held_check_and_draft_goes_back_to_build(pool: PgPoo
     )
     .await;
     assert_eq!(
-        app.item("SB-1", &p.staff).await["waiting"]["verdict"],
+        app.item("AC-1", &p.staff).await["waiting"]["verdict"],
         "error"
     );
 
@@ -546,10 +546,10 @@ async fn new_commits_rerun_a_held_check_and_draft_goes_back_to_build(pool: PgPoo
         &app,
         &p,
         "pull_request",
-        pull_request("synchronize", "fix/SB-1", false, false),
+        pull_request("synchronize", "fix/AC-1", false, false),
     )
     .await;
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["waiting"], Value::Null);
     let rerun = lease(&app, &p.builder).await.expect("the check runs again");
     assert_eq!(rerun.job.station.kind, StationKind::Check);
@@ -558,10 +558,10 @@ async fn new_commits_rerun_a_held_check_and_draft_goes_back_to_build(pool: PgPoo
         &app,
         &p,
         "pull_request",
-        pull_request("converted_to_draft", "fix/SB-1", true, false),
+        pull_request("converted_to_draft", "fix/AC-1", true, false),
     )
     .await;
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "build");
     assert_eq!(item["jobs"][0]["station"], "build", "the build runs again");
     // The cancelled check's token no longer works.
@@ -583,7 +583,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
     let app = common::spawn_with(pool, move |c| {
         c.github_api = uri;
         c.vars
-            .insert("CAIRN_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
     })
     .await;
     let p = org(&app).await;
@@ -592,7 +592,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
     // Bad signature: refused before anything moves.
     let (status, _) = app
         .post_raw(
-            "/forge/github/SB",
+            "/forge/github/AC",
             &[
                 ("x-github-event", "pull_request".to_owned()),
                 ("x-hub-signature-256", "sha256=00".to_owned()),
@@ -607,7 +607,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
         &app,
         &p,
         "pull_request",
-        pull_request("opened", "fix/SB-1-totals", false, false),
+        pull_request("opened", "fix/AC-1-totals", false, false),
     )
     .await;
     assert_eq!(
@@ -616,21 +616,21 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
     );
 
     answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     answer(&app, &p.runner, StationKind::Spec, Verdict::Pass, SPEC_PASS).await;
     approve_spec(&app, &p).await;
     reviewed(&app, &p).await;
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "review");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "review");
 
     webhook(
         &app,
         &p,
         "pull_request",
-        pull_request("closed", "fix/SB-1", false, true),
+        pull_request("closed", "fix/AC-1", false, true),
     )
     .await;
-    let item = app.item("SB-1", &p.tester).await;
+    let item = app.item("AC-1", &p.tester).await;
     assert_eq!(item["state"], "test");
     assert_eq!(item["links"][0]["kind"], "pull_request");
     let verify = lease(&app, &p.builder)
@@ -648,7 +648,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let item = app.item("SB-1", &p.tester).await;
+    let item = app.item("AC-1", &p.tester).await;
     assert_eq!(item["waiting"], json!({ "kind": "tester", "on": "tester" }));
     assert_eq!(item["needs_you"], true);
 
@@ -661,7 +661,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
         .collect();
     assert_eq!(moves, ["ship", "build"]);
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.tester, json!({ "to": "ship" }))
+        .post("/items/AC-1/moves", &p.tester, json!({ "to": "ship" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert_eq!(item["state"], "ship");
@@ -705,7 +705,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
     )
     .await;
     assert_eq!(body["items"].as_array().unwrap().len(), 1, "{body}");
-    let item = app.item("SB-1", &p.reporter).await;
+    let item = app.item("AC-1", &p.reporter).await;
     assert_eq!(item["state"], "close");
     assert_eq!(item["outcome"], "done");
     assert_eq!(item["moves"], json!([]));
@@ -739,7 +739,7 @@ async fn the_forge_carries_an_item_to_close(pool: PgPool) {
         ]
     );
     let released: Option<String> =
-        sqlx::query_scalar("SELECT released_version FROM items WHERE key = 'SB-1'")
+        sqlx::query_scalar("SELECT released_version FROM items WHERE key = 'AC-1'")
             .fetch_one(&app.state.db)
             .await
             .unwrap();
@@ -752,7 +752,7 @@ async fn a_failed_test_goes_back_to_build_with_the_testers_reason(pool: PgPool) 
     let p = org(&app).await;
     on_stage(&app, &p).await;
     let (status, _) = app
-        .post("/items/SB-1/moves", &p.tester, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.tester, json!({ "to": "build" }))
         .await;
     assert_eq!(
         status,
@@ -761,7 +761,7 @@ async fn a_failed_test_goes_back_to_build_with_the_testers_reason(pool: PgPool) 
     );
     let (status, item) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.tester,
             json!({ "to": "build", "reason": "The totals still overflow at 360 px." }),
         )
@@ -771,7 +771,7 @@ async fn a_failed_test_goes_back_to_build_with_the_testers_reason(pool: PgPool) 
     assert_eq!(item["jobs"][0]["station"], "build");
     let (_, r) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &p.staff,
             json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] }),
         )
@@ -791,7 +791,7 @@ async fn closing_needs_a_reason_and_writes_why(pool: PgPool) {
     let p = org(&app).await;
     accepted(&app, &p).await;
     let (status, _) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "close" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "close" }))
         .await;
     assert_eq!(
         status,
@@ -800,9 +800,9 @@ async fn closing_needs_a_reason_and_writes_why(pool: PgPool) {
     );
     let (status, item) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.staff,
-            json!({ "to": "close", "reason": "duplicate of SB-4" }),
+            json!({ "to": "close", "reason": "duplicate of AC-4" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
@@ -815,11 +815,11 @@ async fn closing_needs_a_reason_and_writes_why(pool: PgPool) {
         .rev()
         .find(|e| e["kind"] == "moved")
         .unwrap();
-    assert_eq!(moved["data"]["reason"], "duplicate of SB-4");
+    assert_eq!(moved["data"]["reason"], "duplicate of AC-4");
     assert_eq!(moved["data"]["outcome"], "wont_do");
     let close = lease(&app, &p.runner).await.expect("the close note");
     assert_eq!(close.job.station.kind, StationKind::Close);
-    assert_eq!(close.job.feedback.as_deref(), Some("duplicate of SB-4"));
+    assert_eq!(close.job.feedback.as_deref(), Some("duplicate of AC-4"));
 }
 
 fn pull(n: u32) -> Link {
@@ -844,11 +844,11 @@ async fn triage_and_plan_link_the_pull_requests_already_doing_the_work(pool: PgP
     crashed.links.push(pull(238));
     let (status, body) = submit(&app, &job, &crashed).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(app.item("SB-1", &p.staff).await["links"], json!([]));
+    assert_eq!(app.item("AC-1", &p.staff).await["links"], json!([]));
 
     let (status, body) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.staff,
             json!({ "station": "triage" }),
         )
@@ -871,7 +871,7 @@ async fn triage_and_plan_link_the_pull_requests_already_doing_the_work(pool: PgP
     let (status, body) = submit(&app, &plan, &planned).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     let urls: Vec<&str> = item["links"]
         .as_array()
         .unwrap()

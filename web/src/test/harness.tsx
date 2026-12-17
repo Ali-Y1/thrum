@@ -10,7 +10,7 @@ import { meJson, orgJson, userJson } from './fixtures';
 
 /**
  * Renders the app at [path] (a hash route) against [board]. With [role], the user
- * is signed in first, in org SB with that role. Without one the app looks for a
+ * is signed in first, in org AC with that role. Without one the app looks for a
  * session as it does at start-up: `GET /me` is a 401 until someone has signed in.
  */
 export async function renderApp(board: FakeBoard, path = '/', role: 'staff' | 'reporter' | 'tester' | null = 'staff') {
@@ -24,8 +24,8 @@ export async function renderApp(board: FakeBoard, path = '/', role: 'staff' | 'r
   }
   if (role) {
     board.on('POST /auth/login', { token: 't-1', user: userJson() });
-    if (!board.has('GET /orgs')) board.on('GET /orgs', [orgJson('SB', 'acme', role)]);
-    await session.signIn('http://board.test', 'ali@example.com', 'pw');
+    if (!board.has('GET /orgs')) board.on('GET /orgs', [orgJson('AC', 'acme', role)]);
+    await session.signIn('http://board.test', 'kim@example.com', 'pw');
   }
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   session.onSignedOut = () => queries.clear();

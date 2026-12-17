@@ -12,7 +12,7 @@ use thrum_protocol::{ArtifactSchema, Verdict};
 async fn file_as(app: &TestApp, token: &str, title: &str, body: &str) -> String {
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": title, "body": body, "kind": "bug" }),
         )

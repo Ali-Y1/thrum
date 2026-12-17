@@ -226,7 +226,7 @@ async fn deliver(
         .iter()
         .map(ToString::to_string)
         .collect();
-    // The items that already link this pull request: a build's branch (`thrum/sb-2`) carries
+    // The items that already link this pull request: a build's branch (`thrum/ac-2`) carries
     // no key the case-exact scan reads.
     if let Some((LinkKind::PullRequest, url, _)) = &ask.link {
         let linked: Vec<String> = store::forge::items_linking(&mut *tx, url, org.id).await?;

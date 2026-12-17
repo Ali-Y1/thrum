@@ -10,7 +10,6 @@ pub mod client;
 pub mod connections;
 mod conversation;
 mod existing;
-pub mod legacy_env;
 pub mod mcp;
 pub mod prompt;
 pub mod redact;

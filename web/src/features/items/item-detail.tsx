@@ -315,9 +315,9 @@ export function ItemDetailScreen() {
         fields={[
           {
             name: 'of',
-            label: 'Original item, like SB-4',
+            label: 'Original item, like AC-4',
             required: true,
-            validator: (v) => (itemKeyPattern.test(v.toUpperCase()) ? null : 'An item key, like SB-4'),
+            validator: (v) => (itemKeyPattern.test(v.toUpperCase()) ? null : 'An item key, like AC-4'),
           },
         ]}
         submitLabel="Mark as duplicate"

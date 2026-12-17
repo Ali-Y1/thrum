@@ -71,7 +71,7 @@ async fn spawn_embedded(pool: PgPool) -> (TestApp, Model) {
 async fn file_as(app: &TestApp, token: &str, title: &str, body: &str) -> String {
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": title, "body": body, "kind": "bug" }),
         )
@@ -91,7 +91,7 @@ async fn embed_all(app: &TestApp) {
 }
 
 async fn search(app: &TestApp, token: &str, query: &str) -> Value {
-    let (status, found) = app.get(&format!("/orgs/SB/search?{query}"), token).await;
+    let (status, found) = app.get(&format!("/orgs/AC/search?{query}"), token).await;
     assert_eq!(status, StatusCode::OK, "{query}: {found}");
     found
 }
@@ -216,14 +216,14 @@ async fn a_search_refuses_every_bad_value_at_once(pool: PgPool) {
     let p = org(&app).await;
     for query in ["", "q=", "q=%20%20"] {
         let (status, body) = app
-            .get(&format!("/orgs/SB/search?{query}"), &p.reporter)
+            .get(&format!("/orgs/AC/search?{query}"), &p.reporter)
             .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}: {body}");
         assert_eq!(body["details"], json!(["q is empty"]));
     }
     let long = "a".repeat(2_001);
     let (status, body) = app
-        .get(&format!("/orgs/SB/search?q={long}&limit=21"), &p.reporter)
+        .get(&format!("/orgs/AC/search?q={long}&limit=21"), &p.reporter)
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -233,13 +233,13 @@ async fn a_search_refuses_every_bad_value_at_once(pool: PgPool) {
             "limit 21 is not between 1 and 20",
         ])
     );
-    let (status, body) = app.get("/orgs/SB/search?q=x&limit=0", &p.staff).await;
+    let (status, body) = app.get("/orgs/AC/search?q=x&limit=0", &p.staff).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["details"], json!(["limit 0 is not between 1 and 20"]));
     // 2,000 characters are fine.
     let (status, _) = app
         .get(
-            &format!("/orgs/SB/search?q={}", "a".repeat(2_000)),
+            &format!("/orgs/AC/search?q={}", "a".repeat(2_000)),
             &p.staff,
         )
         .await;
@@ -247,7 +247,7 @@ async fn a_search_refuses_every_bad_value_at_once(pool: PgPool) {
     // Not a member: the org is not there.
     let (status, _) = app.get("/orgs/XY/search?q=x", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = app.get("/orgs/SB/search?q=x", "").await;
+    let (status, _) = app.get("/orgs/AC/search?q=x", "").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -257,13 +257,13 @@ async fn a_chat_token_searches_as_its_owner_and_still_writes_nothing(pool: PgPoo
     let p = org(&app).await;
     let file: Value =
         serde_json::from_str(include_str!("../../../docs/examples/chat-example.json")).unwrap();
-    let (status, body) = app.put("/orgs/SB/chat", &p.staff, file).await;
+    let (status, body) = app.put("/orgs/AC/chat", &p.staff, file).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let internal = file_as(&app, &p.staff, "Print does nothing", "No window opens.").await;
     let own = file_as(&app, &p.reporter, "Invoice PDF is blank", "An empty page.").await;
     embed_all(&app).await;
 
-    let (status, chat) = app.post("/orgs/SB/chats", &p.reporter, json!({})).await;
+    let (status, chat) = app.post("/orgs/AC/chats", &p.reporter, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{chat}");
     let chat = chat["id"].as_str().unwrap().to_owned();
     let (status, body) = app
@@ -297,7 +297,7 @@ async fn a_chat_token_searches_as_its_owner_and_still_writes_nothing(pool: PgPoo
     let (status, body) = app
         .call(
             Method::POST,
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &token,
             Some(json!({ "title": "t", "kind": "bug" })),
         )
@@ -336,7 +336,7 @@ async fn the_chat_file_sets_the_floor_and_the_every_word_matches(pool: PgPool) {
     assert_eq!(keys(&found), vec![pdf.clone()]);
 
     // A floor above it finds nothing by meaning, and no item holds every word.
-    let (status, body) = app.put("/orgs/SB/chat", &p.staff, set(0.9, true)).await;
+    let (status, body) = app.put("/orgs/AC/chat", &p.staff, set(0.9, true)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let found = search(&app, &p.reporter, "q=cannot%20print%20the%20PDF").await;
     assert!(keys(&found).is_empty(), "{found}");
@@ -350,13 +350,13 @@ async fn the_chat_file_sets_the_floor_and_the_every_word_matches(pool: PgPool) {
     assert!(keys(&found).is_empty(), "{found}");
 
     // Off, the words find nothing.
-    let (status, _) = app.put("/orgs/SB/chat", &p.staff, set(0.9, false)).await;
+    let (status, _) = app.put("/orgs/AC/chat", &p.staff, set(0.9, false)).await;
     assert_eq!(status, StatusCode::OK);
     let found = search(&app, &p.reporter, "q=refund%20note").await;
     assert!(keys(&found).is_empty(), "{found}");
 
     // A floor out of range is refused with the file's other problems.
-    let (status, refused) = app.put("/orgs/SB/chat", &p.staff, set(0.0, true)).await;
+    let (status, refused) = app.put("/orgs/AC/chat", &p.staff, set(0.0, true)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         refused["details"].as_array().unwrap().contains(&json!(

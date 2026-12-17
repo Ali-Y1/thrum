@@ -521,7 +521,7 @@ export function BlockDialog({ stack = false, close }: { stack?: boolean; close: 
   const submit = () => {
     const k = key.trim().toUpperCase();
     if (!/^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]*(\.[1-9][0-9]*)?$/.test(k)) {
-      setError('An item key, like SB-12 or SB-12.1');
+      setError('An item key, like AC-12 or AC-12.1');
       return;
     }
     close([k, until]);
@@ -541,7 +541,7 @@ export function BlockDialog({ stack = false, close }: { stack?: boolean; close: 
         </>
       }
     >
-      <Field label="Item" value={key} onChange={setKey} hint="SB-12" error={error} autoFocus testId="block.key" />
+      <Field label="Item" value={key} onChange={setKey} hint="AC-12" error={error} autoFocus testId="block.key" />
       <p className="small">Its build starts once that item is</p>
       <Segmented
         testId="block.until"

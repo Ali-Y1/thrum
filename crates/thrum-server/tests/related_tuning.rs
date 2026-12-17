@@ -78,7 +78,7 @@ async fn lease_task(app: &TestApp, runner: &str) -> Value {
 async fn file(app: &TestApp, token: &str, title: &str) -> String {
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": title, "body": "", "kind": "bug" }),
         )
@@ -130,7 +130,7 @@ async fn no_jobs(app: &TestApp) {
 async fn ended(app: &TestApp, token: &str) -> Value {
     for _ in 0..200 {
         related_tuning::run_due(&app.state).await.unwrap();
-        let (status, view) = app.get("/orgs/SB/related/tuning", token).await;
+        let (status, view) = app.get("/orgs/AC/related/tuning", token).await;
         assert_eq!(status, StatusCode::OK, "{view}");
         if view["tunings"][0]["status"] != "running" {
             return view;
@@ -163,8 +163,8 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
     no_jobs(&app).await;
 
     for (method, path) in [
-        ("get", "/orgs/SB/related/tuning"),
-        ("post", "/orgs/SB/related/tune"),
+        ("get", "/orgs/AC/related/tuning"),
+        ("post", "/orgs/AC/related/tune"),
     ] {
         let (status, _) = match method {
             "get" => app.get(path, &p.reporter).await,
@@ -172,14 +172,14 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
         };
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
     }
-    let (_, view) = app.get("/orgs/SB/related/tuning", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/related/tuning", &p.staff).await;
     assert_eq!(view["embeddings"], true);
     assert_eq!(
         view["setting"],
         json!({ "min_similarity": 0.70, "identifiers_first": true, "tuned": false })
     );
 
-    let (status, started) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, started) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
     // A runner that does not take tasks never gets it.
     let (status, _) = app.post("/runner/lease", &p.runner, json!({})).await;
@@ -188,14 +188,14 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
     let task = &leased["task"];
     let token = leased["task_token"].as_str().unwrap();
     assert_eq!(task["kind"], "related_judge");
-    assert_eq!(task["org"], "SB");
+    assert_eq!(task["org"], "AC");
     assert_eq!(
         (&task["model"], &task["effort"]),
         (&json!("claude-sonnet-5-5"), &json!("low"))
     );
     let asked = task["payload"]["items"].as_array().unwrap().len();
     assert_eq!(asked, 12, "{task}");
-    let (_, view) = app.get("/orgs/SB/related/tuning", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/related/tuning", &p.staff).await;
     let run = &view["tunings"][0];
     assert_eq!(
         (&run["status"], &run["judge"]),
@@ -214,7 +214,7 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
         &app,
         &path,
         token,
-        json!({ "verdicts": [{ "item": "SB-999", "related": [] }] }),
+        json!({ "verdicts": [{ "item": "AC-999", "related": [] }] }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
@@ -223,7 +223,7 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
     let (status, sent) = post_as(&app, &path, token, json!({ "verdicts": first })).await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     assert_eq!(sent["judged"], 5);
-    let (_, view) = app.get("/orgs/SB/related/tuning", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/related/tuning", &p.staff).await;
     assert_eq!(view["tunings"][0]["judged"], 5);
     let (_, sent) = post_as(&app, &path, token, json!({ "verdicts": rest })).await;
     assert_eq!(sent["judged"], 12);
@@ -265,7 +265,7 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
     let (_, related) = app.get(&format!("/items/{far}/related"), &p.staff).await;
     assert_eq!(related, json!([]));
     let id = run["id"].as_str().unwrap();
-    let path = format!("/orgs/SB/related/tunings/{id}");
+    let path = format!("/orgs/AC/related/tunings/{id}");
     let (status, _) = patch(&app, &path, &p.reporter, json!({ "status": "accepted" })).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, decided) = patch(&app, &path, &p.staff, json!({ "status": "accepted" })).await;
@@ -274,7 +274,7 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
     assert!(decided["decided_by"].is_string());
     let (status, _) = patch(&app, &path, &p.staff, json!({ "status": "rejected" })).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (_, view) = app.get("/orgs/SB/related/tuning", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/related/tuning", &p.staff).await;
     assert_eq!(
         view["setting"],
         json!({ "min_similarity": 0.60, "identifiers_first": true, "tuned": true })
@@ -283,7 +283,7 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
     assert_eq!(related.as_array().unwrap().len(), 2, "{related}");
 
     // Again: every pair is marked, no task is queued, and the setting as it is scores best.
-    let (status, _) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let view = ended(&app, &p.staff).await;
     let again = &view["tunings"][0];
@@ -307,9 +307,9 @@ async fn a_runner_judges_and_the_board_proposes_what_staff_accept(pool: PgPool) 
 async fn nothing_is_tuned_without_embeddings(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let (status, refused) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, refused) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
-    let (_, view) = app.get("/orgs/SB/related/tuning", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/related/tuning", &p.staff).await;
     assert_eq!(view["embeddings"], false);
     assert_eq!(due(&app).await, 0);
 }
@@ -320,10 +320,10 @@ async fn a_judge_no_runner_takes_or_that_fails_fails_the_run(pool: PgPool) {
     let p = org(&app).await;
     groups(&app, &p.reporter).await;
     no_jobs(&app).await;
-    let (status, _) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     // One run at a time.
-    let (status, _) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
     // Queued, and no runner takes it in time.
     let leased = lease_task(&app, &p.runner).await;
@@ -345,7 +345,7 @@ async fn a_judge_no_runner_takes_or_that_fails_fails_the_run(pool: PgPool) {
     );
 
     // The next one's runner fails: the run fails with its cause; what it sent stays.
-    let (status, _) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let leased = lease_task(&app, &p.runner).await;
     let id = leased["task"]["id"].as_str().unwrap();
@@ -383,14 +383,14 @@ async fn one_run_at_a_time_and_a_stopped_one_fails(pool: PgPool) {
     let p = org(&app).await;
     let running = "INSERT INTO related_tunings (id, org_id, base_min_similarity, \
                    base_identifiers, beat_at) SELECT gen_random_uuid(), id, 0.7, true, now() \
-                   FROM orgs WHERE key = 'SB'";
+                   FROM orgs WHERE key = 'AC'";
     app.sql(running).await;
-    let (status, _) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
     // One that stopped moving (the board restarted under it) fails, and another may start.
     app.sql("UPDATE related_tunings SET beat_at = now() - interval '1 hour'")
         .await;
-    let (status, started) = app.post("/orgs/SB/related/tune", &p.staff, json!({})).await;
+    let (status, started) = app.post("/orgs/AC/related/tune", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
     let view = ended(&app, &p.staff).await;
     let statuses: Vec<&str> = view["tunings"]

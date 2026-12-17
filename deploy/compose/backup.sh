@@ -1,8 +1,7 @@
 #!/bin/sh
 # Nightly backup: a pg_dump of the board and a tar of its home directory (the uploaded files),
 # kept 14 days under /var/backups/thrum and copied to S3 when THRUM_BACKUP_S3 is set in .env.
-# Both go through the compose services, so a host that kept its cairn volumes (README.md)
-# needs nothing else.
+# Both go through the compose services.
 # Cron: 15 3 * * * /opt/thrum/backup.sh >> /var/log/thrum-backup.log 2>&1
 set -eu
 cd "$(dirname "$0")"

@@ -140,7 +140,7 @@ export const decodeLesson = (j: Json): Lesson => ({
   decidedBy: strOrNull(j, 'decided_by'),
 });
 
-/** `from SB-1: “Leave the export alone.”` */
+/** `from AC-1: “Leave the export alone.”` */
 export function lessonSource(l: Lesson): string | null {
   if (l.itemKey == null) return l.createdBy == null ? null : `written by ${l.createdBy}`;
   const said = l.feedback?.trim();

@@ -28,9 +28,9 @@ export class FakeBoard {
   readonly requests: Recorded[] = [];
   private routes = new Map<string, Answer>();
   /** Requests to these paths never answer until aborted (long polls). */
-  hang = new Set<string>(['/orgs/SB/changes']);
+  hang = new Set<string>(['/orgs/AC/changes']);
 
-  /** `on('GET /items/SB-1', json)`; the path without `/api/v1` and the query. */
+  /** `on('GET /items/AC-1', json)`; the path without `/api/v1` and the query. */
   on(route: string, answer: Answer): this {
     this.routes.set(route, answer);
     return this;
@@ -80,7 +80,7 @@ export class FakeBoard {
     return json(200, answer);
   };
 
-  /** The requests to [route] (`POST /items/SB-1/moves`). */
+  /** The requests to [route] (`POST /items/AC-1/moves`). */
   sent(route: string): Recorded[] {
     return this.requests.filter((r) => `${r.method} ${decodeURIComponent(r.path)}` === route);
   }

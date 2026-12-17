@@ -28,9 +28,9 @@ async fn job_of(app: &TestApp, key: &str, station: &str) -> Job {
 async fn a_org_edits_its_station_definitions(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let (status, _) = app.get("/orgs/SB/stations", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/stations", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, list) = app.get("/orgs/SB/stations", &p.staff).await;
+    let (status, list) = app.get("/orgs/AC/stations", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list.as_array().unwrap().len(), 9);
     assert_eq!(list[1]["station"], "plan");
@@ -39,16 +39,16 @@ async fn a_org_edits_its_station_definitions(pool: PgPool) {
     assert_eq!(list[1]["definition"]["custom"], false);
 
     let (status, _) = app
-        .put("/orgs/SB/stations/plan", &p.staff, json!({ "body": "  " }))
+        .put("/orgs/AC/stations/plan", &p.staff, json!({ "body": "  " }))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = app
-        .put("/orgs/SB/stations/banana", &p.staff, json!({ "body": "x" }))
+        .put("/orgs/AC/stations/banana", &p.staff, json!({ "body": "x" }))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, plan) = app
         .put(
-            "/orgs/SB/stations/plan",
+            "/orgs/AC/stations/plan",
             &p.staff,
             json!({ "body": "You plan acme work. Money comes first." }),
         )
@@ -79,7 +79,7 @@ async fn a_org_edits_its_station_definitions(pool: PgPool) {
 
     // Back to the built-in one; both versions are kept.
     let (_, plan) = app
-        .put("/orgs/SB/stations/plan", &p.staff, json!({ "body": null }))
+        .put("/orgs/AC/stations/plan", &p.staff, json!({ "body": null }))
         .await;
     assert_eq!(plan["definition"]["version"], "1");
     assert_eq!(plan["versions"].as_array().unwrap().len(), 2);
@@ -107,7 +107,7 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
 
     // Staff send it back; the run is asked for a lesson and gives one.
     app.post(
-        "/items/SB-1/rerun",
+        "/items/AC-1/rerun",
         &p.staff,
         json!({ "station": "plan", "feedback": "Leave the export alone." }),
     )
@@ -117,12 +117,12 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
     let body = format!("{PLAN_PASS}\n## Lesson\nNever touch the export when fixing a report.\n");
     let (status, _) = submit(&app, &again, &artifact(&again.job, Verdict::Pass, &body)).await;
     assert_eq!(status, StatusCode::OK);
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert!(kinds(&item).contains(&"lesson_proposed".to_owned()));
 
-    let (status, _) = app.get("/orgs/SB/lessons", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/lessons", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (_, proposed) = app.get("/orgs/SB/lessons?status=proposed", &p.staff).await;
+    let (_, proposed) = app.get("/orgs/AC/lessons?status=proposed", &p.staff).await;
     let lesson = &proposed[0];
     assert_eq!(lesson["station"], "plan");
     assert_eq!(
@@ -130,16 +130,16 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
         "Never touch the export when fixing a report."
     );
     assert_eq!(lesson["feedback"], "Leave the export alone.");
-    assert_eq!(lesson["item_key"], "SB-1");
+    assert_eq!(lesson["item_key"], "AC-1");
     let id = lesson["id"].as_str().unwrap().to_owned();
-    let (_, plan) = app.get("/orgs/SB/stations/plan", &p.staff).await;
+    let (_, plan) = app.get("/orgs/AC/stations/plan", &p.staff).await;
     assert_eq!(plan["proposed_lessons"], 1);
     assert_eq!(plan["sent_back_30d"], 1);
 
     // A proposed lesson reaches nobody; an accepted one reaches every run after.
-    app.post("/items/SB-1/rerun", &p.staff, json!({ "station": "plan" }))
+    app.post("/items/AC-1/rerun", &p.staff, json!({ "station": "plan" }))
         .await;
-    let unread = job_of(&app, "SB-1", "plan").await;
+    let unread = job_of(&app, "AC-1", "plan").await;
     assert!(
         !unread
             .station
@@ -149,7 +149,7 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
     let (status, accepted) = app
         .call(
             reqwest::Method::PATCH,
-            &format!("/orgs/SB/lessons/{id}"),
+            &format!("/orgs/AC/lessons/{id}"),
             &p.staff,
             Some(json!({ "status": "active",
                          "text": "Never change the export when fixing a report." })),
@@ -157,9 +157,9 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK, "{accepted}");
     assert_eq!(accepted["decided_by"], "sam@board.example");
-    app.post("/items/SB-1/rerun", &p.staff, json!({ "station": "plan" }))
+    app.post("/items/AC-1/rerun", &p.staff, json!({ "station": "plan" }))
         .await;
-    let taught = job_of(&app, "SB-1", "plan").await;
+    let taught = job_of(&app, "AC-1", "plan").await;
     assert!(
         taught
             .station
@@ -175,7 +175,7 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
 
     // Retired, it is gone from the next run; a decision has to make sense.
     let decide = |status: &'static str| {
-        let path = format!("/orgs/SB/lessons/{id}");
+        let path = format!("/orgs/AC/lessons/{id}");
         let token = p.staff.clone();
         let app = &app;
         async move {
@@ -191,9 +191,9 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
     };
     assert_eq!(decide("retired").await, StatusCode::OK);
     assert_eq!(decide("rejected").await, StatusCode::UNPROCESSABLE_ENTITY);
-    app.post("/items/SB-1/rerun", &p.staff, json!({ "station": "plan" }))
+    app.post("/items/AC-1/rerun", &p.staff, json!({ "station": "plan" }))
         .await;
-    let forgot = job_of(&app, "SB-1", "plan").await;
+    let forgot = job_of(&app, "AC-1", "plan").await;
     assert!(
         !forgot
             .station
@@ -204,7 +204,7 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
     // Staff write one by hand: it is active at once; a full station takes no more.
     let (status, written) = app
         .post(
-            "/orgs/SB/lessons",
+            "/orgs/AC/lessons",
             &p.staff,
             json!({ "station": "spec", "text": "Name the ADR number only after checking open PRs." }),
         )
@@ -219,7 +219,7 @@ async fn feedback_teaches_a_station_a_lesson_staff_approve(pool: PgPool) {
     .await;
     let (status, _) = app
         .post(
-            "/orgs/SB/lessons",
+            "/orgs/AC/lessons",
             &p.staff,
             json!({ "station": "spec", "text": "One too many." }),
         )
@@ -237,7 +237,7 @@ async fn related_items_come_from_the_same_space(pool: PgPool) {
         async move {
             let (status, item) = app
                 .post(
-                    "/orgs/SB/items",
+                    "/orgs/AC/items",
                     &token,
                     json!({ "title": title, "body": body, "kind": "bug" }),
                 )
@@ -285,7 +285,7 @@ async fn a_stations_frontmatter_must_fit_it_and_never_reaches_the_agent(pool: Pg
     let p = org(&app).await;
     // The built-in one's frontmatter stays the board's.
     file(&app, &p, &p.reporter, "Totals overflow").await;
-    let triage = job_of(&app, "SB-1", "triage").await;
+    let triage = job_of(&app, "AC-1", "triage").await;
     assert!(!triage.station.instructions.contains("allowed-tools:"));
     assert!(
         triage
@@ -302,7 +302,7 @@ async fn a_stations_frontmatter_must_fit_it_and_never_reaches_the_agent(pool: Pg
     };
     let (status, refused) = app
         .put(
-            "/orgs/SB/stations/plan",
+            "/orgs/AC/stations/plan",
             &p.staff,
             json!({ "body": skill("Read, Bash", "You plan.") }),
         )
@@ -314,16 +314,16 @@ async fn a_stations_frontmatter_must_fit_it_and_never_reaches_the_agent(pool: Pg
     );
     let (status, saved) = app
         .put(
-            "/orgs/SB/stations/plan",
+            "/orgs/AC/stations/plan",
             &p.staff,
             json!({ "body": skill("Read, mcp__thrum__search_items", "You plan carefully.") }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // A version without frontmatter, as before ADR-0040, stands.
+    // A version without frontmatter, as before definitions had one, stands.
     let (status, _) = app
         .put(
-            "/orgs/SB/stations/spec",
+            "/orgs/AC/stations/spec",
             &p.staff,
             json!({ "body": "You write specs." }),
         )

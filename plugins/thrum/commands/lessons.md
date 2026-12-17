@@ -1,13 +1,13 @@
 ---
 description: Review what a thrum org's stations learnt from feedback, and accept, edit or reject each proposed lesson
-argument-hint: <org key, e.g. SB>
+argument-hint: <org key, e.g. AC>
 allowed-tools: Bash(thrumctl lessons:*), Bash(thrumctl lesson:*), Bash(thrumctl station show:*), Bash(thrumctl sort proposals:*), Bash(thrumctl sort accept:*), Bash(thrumctl sort reject:*)
 ---
 
 Review the proposed lessons of org **$ARGUMENTS** with the person. Use the `thrum` skill.
 
 1. `thrumctl lessons $ARGUMENTS --status proposed`. For each lesson, show its station, its
-   text, and the feedback it came from (`from SB-1: "…"`).
+   text, and the feedback it came from (`from AC-1: "…"`).
 2. For each one, recommend: accept as is, accept with a better wording (general, short, an
    instruction the station can follow on any item), or reject (it only concerns that item, or
    it contradicts an active lesson: check `thrumctl lessons $ARGUMENTS --station <s> --status

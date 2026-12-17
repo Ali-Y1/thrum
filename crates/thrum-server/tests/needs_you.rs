@@ -52,18 +52,18 @@ async fn the_reporters_answer_needs_the_reporter_not_staff(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     file(&app, &p, &p.reporter, "It is broken").await;
-    triage_needs_human(&app, &p, "SB-1", true).await;
+    triage_needs_human(&app, &p, "AC-1", true).await;
     assert_eq!(
-        app.item("SB-1", &p.staff).await["waiting"],
+        app.item("AC-1", &p.staff).await["waiting"],
         json!({ "kind": "reporter", "on": "reporter" })
     );
     // Staff did not file it, and a tester only answers what they filed.
     assert_eq!(
-        seen_by(&app, "SB-1", &[&p.reporter, &p.tester, &p.staff]).await,
+        seen_by(&app, "AC-1", &[&p.reporter, &p.tester, &p.staff]).await,
         [yes("reporter"), no("reporter"), no("reporter")]
     );
     // Another space never learns of it.
-    let (status, _) = app.get("/items/SB-1", &p.other_reporter).await;
+    let (status, _) = app.get("/items/AC-1", &p.other_reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -72,10 +72,10 @@ async fn a_tester_who_filed_the_item_is_its_reporter(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     file(&app, &p, &p.tester, "Tom found it").await;
-    triage_needs_human(&app, &p, "SB-1", true).await;
+    triage_needs_human(&app, &p, "AC-1", true).await;
     // The space's reporter may answer too; staff did not file it.
     assert_eq!(
-        seen_by(&app, "SB-1", &[&p.tester, &p.reporter, &p.staff]).await,
+        seen_by(&app, "AC-1", &[&p.tester, &p.reporter, &p.staff]).await,
         [yes("reporter"), yes("reporter"), no("reporter")]
     );
 }
@@ -85,20 +85,20 @@ async fn a_held_station_needs_staff_only(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     file(&app, &p, &p.reporter, "It is broken").await;
-    triage_needs_human(&app, &p, "SB-1", false).await;
+    triage_needs_human(&app, &p, "AC-1", false).await;
     assert_eq!(
-        app.item("SB-1", &p.reporter).await["waiting"],
+        app.item("AC-1", &p.reporter).await["waiting"],
         json!({ "kind": "held", "station": "triage", "verdict": "needs_human", "on": "staff" })
     );
     assert_eq!(
-        seen_by(&app, "SB-1", &[&p.staff, &p.reporter, &p.tester]).await,
+        seen_by(&app, "AC-1", &[&p.staff, &p.reporter, &p.tester]).await,
         [yes("staff"), no("staff"), no("staff")]
     );
     // The list says the same as the item, per reader.
     for (token, needs) in [(&p.staff, true), (&p.reporter, false)] {
-        let (status, list) = app.get("/orgs/SB/items", token).await;
+        let (status, list) = app.get("/orgs/AC/items", token).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        assert_eq!(list[0]["key"], "SB-1");
+        assert_eq!(list[0]["key"], "AC-1");
         assert_eq!(list[0]["needs_you"], needs);
     }
 }
@@ -107,15 +107,15 @@ async fn a_held_station_needs_staff_only(pool: PgPool) {
 async fn an_approval_needs_staff_only(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    // SB-1 waits in Spec for its approval.
+    // AC-1 waits in Spec for its approval.
     accepted(&app, &p).await;
     assert_eq!(
-        app.item("SB-1", &p.staff).await["waiting"],
+        app.item("AC-1", &p.staff).await["waiting"],
         json!({ "kind": "approval", "station": "spec", "on": "staff" })
     );
     // Its reporter filed it, but an approval is staff's.
     assert_eq!(
-        seen_by(&app, "SB-1", &[&p.staff, &p.reporter, &p.tester]).await,
+        seen_by(&app, "AC-1", &[&p.staff, &p.reporter, &p.tester]).await,
         [yes("staff"), no("staff"), no("staff")]
     );
 }
@@ -127,14 +127,14 @@ async fn the_test_needs_a_tester_only(pool: PgPool) {
     file(&app, &p, &p.reporter, "It is broken").await;
     // Straight to Test with nothing running: it waits for a tester.
     app.sql("UPDATE jobs SET status = 'cancelled'").await;
-    app.sql("UPDATE items SET state = 'test' WHERE key = 'SB-1'")
+    app.sql("UPDATE items SET state = 'test' WHERE key = 'AC-1'")
         .await;
     assert_eq!(
-        app.item("SB-1", &p.staff).await["waiting"],
+        app.item("AC-1", &p.staff).await["waiting"],
         json!({ "kind": "tester", "on": "tester" })
     );
     assert_eq!(
-        seen_by(&app, "SB-1", &[&p.tester, &p.reporter, &p.staff]).await,
+        seen_by(&app, "AC-1", &[&p.tester, &p.reporter, &p.staff]).await,
         [yes("tester"), no("tester"), no("tester")]
     );
 }
@@ -143,33 +143,33 @@ async fn the_test_needs_a_tester_only(pool: PgPool) {
 async fn an_epic_counts_what_waits_for_its_reader_among_what_they_see(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    file(&app, &p, &p.reporter, "Asks the reporter").await; // SB-1, Acme
-    file(&app, &p, &p.reporter, "Held for staff").await; // SB-2, Acme
+    file(&app, &p, &p.reporter, "Asks the reporter").await; // AC-1, Acme
+    file(&app, &p, &p.reporter, "Held for staff").await; // AC-2, Acme
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Staff's own, held", "body": "b", "kind": "task" }),
         )
-        .await; // SB-3, internal
+        .await; // AC-3, internal
     assert_eq!(status, StatusCode::OK, "{body}");
-    triage_needs_human(&app, &p, "SB-1", true).await;
-    triage_needs_human(&app, &p, "SB-2", false).await;
-    triage_needs_human(&app, &p, "SB-3", false).await;
+    triage_needs_human(&app, &p, "AC-1", true).await;
+    triage_needs_human(&app, &p, "AC-2", false).await;
+    triage_needs_human(&app, &p, "AC-3", false).await;
     let (status, body) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.staff,
             json!({ "title": "Goal", "body": "The goal.", "kind": "epic", "space_id": p.acme }),
         )
-        .await; // SB-4, Acme
+        .await; // AC-4, Acme
     assert_eq!(status, StatusCode::OK, "{body}");
-    for member in ["SB-1", "SB-2", "SB-3"] {
+    for member in ["AC-1", "AC-2", "AC-3"] {
         let (status, body) = app
             .put(
                 &format!("/items/{member}/epic"),
                 &p.staff,
-                json!({ "epic": "SB-4" }),
+                json!({ "epic": "AC-4" }),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -189,35 +189,35 @@ async fn an_epic_counts_what_waits_for_its_reader_among_what_they_see(pool: PgPo
     };
 
     // Staff: the two held members, not the reporter's answer.
-    let staff = app.item("SB-4", &p.staff).await;
+    let staff = app.item("AC-4", &p.staff).await;
     assert_eq!(staff["needs_you"], false, "an epic waits for nobody itself");
     assert_eq!(staff["progress"]["needs_you"], 2);
     assert_eq!(
         needs(&staff),
         [
-            ("SB-3".to_owned(), true),
-            ("SB-2".to_owned(), true),
-            ("SB-1".to_owned(), false)
+            ("AC-3".to_owned(), true),
+            ("AC-2".to_owned(), true),
+            ("AC-1".to_owned(), false)
         ]
     );
     assert_eq!(staff["members"][2]["waiting"]["on"], "reporter");
 
     // The reporter: their answer only; the internal held member is neither listed nor
     // counted.
-    let reporter = app.item("SB-4", &p.reporter).await;
+    let reporter = app.item("AC-4", &p.reporter).await;
     assert_eq!(reporter["progress"]["needs_you"], 1);
     assert_eq!(reporter["progress"]["total"], 2);
     assert_eq!(
         needs(&reporter),
-        [("SB-2".to_owned(), false), ("SB-1".to_owned(), true)]
+        [("AC-2".to_owned(), false), ("AC-1".to_owned(), true)]
     );
     assert_eq!(reporter["members"][0]["waiting"]["on"], "staff");
 
     // The tester: nothing is theirs.
-    let tester = app.item("SB-4", &p.tester).await;
+    let tester = app.item("AC-4", &p.tester).await;
     assert_eq!(tester["progress"]["needs_you"], 0);
     assert_eq!(
         needs(&tester),
-        [("SB-2".to_owned(), false), ("SB-1".to_owned(), false)]
+        [("AC-2".to_owned(), false), ("AC-1".to_owned(), false)]
     );
 }

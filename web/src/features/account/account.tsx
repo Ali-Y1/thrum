@@ -187,7 +187,7 @@ function NewOrgDialog({ session, close }: { session: Session; close: (value?: Or
         </>
       }
     >
-      <Field label="Key" value={key} onChange={setKey} hint="SB — items are SB-1, SB-2, …" error={errors.key} autoFocus testId="org.key" />
+      <Field label="Key" value={key} onChange={setKey} hint="AC — items are AC-1, AC-2, …" error={errors.key} autoFocus testId="org.key" />
       <Field label="Name" value={name} onChange={setName} error={errors.name} testId="org.name" />
       <Field
         label="Monthly agent budget (USD)"

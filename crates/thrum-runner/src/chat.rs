@@ -719,7 +719,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": "00000000-0000-0000-0000-000000000007",
             "chat_id": "00000000-0000-0000-0000-000000000001",
-            "org": "SB",
+            "org": "AC",
             "owner": { "name": "Ana", "role": "reporter", "space": { "id": "x", "name": "Acme" } },
             "message": { "id": 3, "author": "person", "body": "And refunds?", "proposals": [] },
             "history": [
@@ -727,8 +727,8 @@ mod tests {
                 { "id": 2, "author": "assistant", "body": "Proposed.", "proposals": [
                     { "action": { "kind": "file_item", "project": "app", "item_kind": "bug",
                                   "title": "Totals overflow", "body": "" },
-                      "status": "confirmed", "result": "SB-4", "item": "SB-4" } ] },
-                { "id": 3, "author": "board", "body": "Filed SB-4.", "proposals": [] }
+                      "status": "confirmed", "result": "AC-4", "item": "AC-4" } ] },
+                { "id": 3, "author": "board", "body": "Filed AC-4.", "proposals": [] }
             ],
             "session": null, "model": "claude-sonnet-5-5", "effort": "medium",
             "max_usd_micros": 50000, "max_steps": 12,
@@ -834,17 +834,17 @@ mod tests {
         assert!(p.contains(
             "Ana, a reporter of Acme: they see that space's items only, never an internal one."
         ));
-        assert!(p.contains("thrumctl board SB -q \"words\""));
+        assert!(p.contains("thrumctl board AC -q \"words\""));
         assert!(p.contains("**Find items with the board's tools first.**"));
         assert!(p.contains("- `search_items` — the items they may see most like what you write"));
         assert!(p.contains("It searches\n  by meaning as well as by words"));
-        assert!(p.contains("({org}-12".replace("{org}", "SB").as_str()));
+        assert!(p.contains("({org}-12".replace("{org}", "AC").as_str()));
         assert!(p.contains("- `read_item` — one item by its key"));
         assert!(!p.contains("<!--"), "no marker reaches the agent");
         assert!(p.contains("Run it with Bash for the rest:"));
         assert!(p.contains("thrumctl show KEY"));
         assert!(p.contains(&format!("thrumctl chat propose {} '", t.id)));
-        assert!(p.contains("\"kind\":\"say\",\"item\":\"SB-12\""));
+        assert!(p.contains("\"kind\":\"say\",\"item\":\"AC-12\""));
         assert!(!p.contains("\"kind\":\"move\""), "only the allowed actions");
         assert!(p.contains(
             "They see each proposal as a card\nunder your answer, with Confirm and Reject and \
@@ -853,15 +853,15 @@ mod tests {
         assert!(p.contains("do not restate the expiry, the time\nin UTC, or \"confirm it below\""));
         assert!(p.contains("Keep your answer short and plain."));
         assert!(p.contains("Use Markdown only for lists and bold labels"));
-        assert!(p.contains("Write item keys bare, as SB-12, never as a link or in backticks"));
+        assert!(p.contains("Write item keys bare, as AC-12, never as a link or in backticks"));
         assert!(!p.contains("confirm it below to file it"));
         assert!(p.contains(
-            "  - proposed file_item \"Totals overflow\": confirmed, SB-4\n**board**: Filed SB-4."
+            "  - proposed file_item \"Totals overflow\": confirmed, AC-4\n**board**: Filed AC-4."
         ));
         assert!(p.ends_with("# The person's message\n\nAnd refunds?\n"));
 
         let r = resumed(&t);
-        assert!(r.contains("Since your last answer:\n**board**: Filed SB-4.\n"));
+        assert!(r.contains("Since your last answer:\n**board**: Filed AC-4.\n"));
         assert!(r.contains(&format!("thrumctl chat propose {} '", t.id)));
         assert!(
             !r.contains("The org's instructions"),
@@ -941,8 +941,8 @@ mod tests {
         );
         // No tag: the answer as it was.
         assert_eq!(
-            take_title("- **SB-1**: in build\n"),
-            ("- **SB-1**: in build\n".to_owned(), None)
+            take_title("- **AC-1**: in build\n"),
+            ("- **AC-1**: in build\n".to_owned(), None)
         );
         // Malformed: no title, and no tag text left.
         let long = format!("Done.\n<chat-title>{}</chat-title>", "x".repeat(81));

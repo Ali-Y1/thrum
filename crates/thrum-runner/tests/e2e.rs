@@ -93,7 +93,7 @@ impl Board {
         let item = self
             .ok(
                 reqwest::Method::POST,
-                "/orgs/SB/items",
+                "/orgs/AC/items",
                 &self.reporter,
                 Some(json!({ "title": title, "body": "The totals sit outside the box.", "kind": "bug" })),
             )
@@ -204,21 +204,21 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut Config)) -> Board {
             reqwest::Method::POST,
             "/orgs",
             &admin,
-            Some(json!({ "key": "SB", "name": "Sample" })),
+            Some(json!({ "key": "AC", "name": "Sample" })),
         )
         .await;
     b.webhook_secret = org["webhook_secret"].as_str().unwrap().to_owned();
     let space = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/spaces",
+            "/orgs/AC/spaces",
             &admin,
             Some(json!({ "name": "Acme" })),
         )
         .await;
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/members",
+        "/orgs/AC/members",
         &admin,
         Some(
             json!({ "email": "ana@acme.example", "name": "Ana", "password": "long-enough-password-123",
@@ -230,7 +230,7 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut Config)) -> Board {
     let runner = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &admin,
             Some(json!({ "name": "test-device", "kind": "device", "labels": [] })),
         )
@@ -251,12 +251,10 @@ async fn a_scripted_triage_runs_end_to_end(pool: PgPool) {
 
     let key = b.file("Totals outside the box").await;
     let prompt_copy = b.dir.join("prompt.txt");
-    // The agent reads its variables under both names: CAIRN_* is what a station file written
-    // before the rename names.
     let agent = b.script(
         "triage.sh",
         &format!(
-            "cat > {prompt}\necho \"station=$THRUM_STATION item=$CAIRN_ITEM_KEY\" > \"$THRUM_OUT_DIR/notes.txt\"\ntest -s \"$CAIRN_JOB_FILE\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON",
+            "cat > {prompt}\necho \"station=$THRUM_STATION item=$THRUM_ITEM_KEY\" > \"$THRUM_OUT_DIR/notes.txt\"\ntest -s \"$THRUM_JOB_FILE\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON",
             prompt = prompt_copy.display()
         ),
     );
@@ -269,7 +267,7 @@ async fn a_scripted_triage_runs_end_to_end(pool: PgPool) {
 
     let prompt = std::fs::read_to_string(&prompt_copy).unwrap();
     assert!(prompt.contains(
-        "You are the triage station of thrum, working on item SB-1: Totals outside the box."
+        "You are the triage station of thrum, working on item AC-1: Totals outside the box."
     ));
     assert!(prompt.contains("The totals sit outside the box."));
     assert!(
@@ -296,7 +294,7 @@ async fn a_scripted_triage_runs_end_to_end(pool: PgPool) {
         .text()
         .await
         .unwrap();
-    assert_eq!(notes, "station=triage item=SB-1\n");
+    assert_eq!(notes, "station=triage item=AC-1\n");
     assert!(
         !b.dir
             .join("work")
@@ -324,7 +322,7 @@ async fn a_station_runs_with_its_secrets_and_reports_none_of_them(pool: PgPool) 
     ] {
         b.ok(
             reqwest::Method::PUT,
-            &format!("/orgs/SB/secrets/{name}"),
+            &format!("/orgs/AC/secrets/{name}"),
             &b.staff,
             Some(json!({ "value": VALUE, "stations": stations })),
         )
@@ -337,7 +335,7 @@ async fn a_station_runs_with_its_secrets_and_reports_none_of_them(pool: PgPool) 
     let agent = b.script(
         "triage.sh",
         &format!(
-            "cat > {prompt}\nprintf '%s|%s' \"$STAGE_TOKEN\" \"${{BUILD_ONLY:-none}}\" > {seen}\necho \"token=$STAGE_TOKEN\" > \"$CAIRN_OUT_DIR/notes.txt\"\ncat <<JSON\n{answer}\nJSON",
+            "cat > {prompt}\nprintf '%s|%s' \"$STAGE_TOKEN\" \"${{BUILD_ONLY:-none}}\" > {seen}\necho \"token=$STAGE_TOKEN\" > \"$THRUM_OUT_DIR/notes.txt\"\ncat <<JSON\n{answer}\nJSON",
             prompt = prompt_copy.display(),
             seen = seen.display(),
         ),
@@ -399,7 +397,7 @@ async fn encoded_secrets_are_redacted_and_a_binary_file_holding_one_is_refused(p
     const VALUE: &str = "stage-token-0123456789";
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/secrets/STAGE_TOKEN",
+        "/orgs/AC/secrets/STAGE_TOKEN",
         &b.staff,
         Some(json!({ "value": VALUE, "stations": ["triage"] })),
     )
@@ -441,7 +439,7 @@ async fn encoded_secrets_are_redacted_and_a_binary_file_holding_one_is_refused(p
     let agent = b.script(
         "binary.sh",
         &format!(
-            "cat > /dev/null\nprintf '\\377\\376%s\\000' \"$STAGE_TOKEN\" > \"$CAIRN_OUT_DIR/dump.bin\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON"
+            "cat > /dev/null\nprintf '\\377\\376%s\\000' \"$STAGE_TOKEN\" > \"$THRUM_OUT_DIR/dump.bin\"\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON"
         ),
     );
     let outcome = run_once(&b.runner(&["sh", &agent], false), None)
@@ -540,7 +538,7 @@ async fn every_failure_still_leaves_one_artifact(pool: PgPool) {
     workflow["stations"]["plan"][0]["budget"]["seconds"] = json!(1);
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/workflow",
+        "/orgs/AC/workflow",
         &b.staff,
         Some(workflow),
     )
@@ -599,7 +597,7 @@ async fn the_runner_checks_out_the_repositories(pool: PgPool) {
     git(&repo, &["commit", "-q", "-m", "first"]);
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/projects/main/repositories",
+        "/orgs/AC/projects/main/repositories",
         &b.staff,
         Some(json!({ "name": "demo", "url": format!("file://{}", repo.display()) })),
     )
@@ -634,7 +632,7 @@ async fn a_clone_that_keeps_failing_says_why(pool: PgPool) {
     let missing = b.dir.join("no-such-repo");
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/projects/main/repositories",
+        "/orgs/AC/projects/main/repositories",
         &b.staff,
         Some(json!({ "name": "gone", "url": format!("file://{}", missing.display()) })),
     )
@@ -839,7 +837,7 @@ async fn the_build_pushes_its_branch_and_opens_a_draft_pull_request(pool: PgPool
     git(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/projects/main/repositories",
+        "/orgs/AC/projects/main/repositories",
         &b.staff,
         Some(
             json!({ "name": "app", "url": format!("file://{}", bare.display()),
@@ -852,7 +850,7 @@ async fn the_build_pushes_its_branch_and_opens_a_draft_pull_request(pool: PgPool
         .and(path("/repos/example/app/pulls"))
         .and(header("authorization", "Bearer gh-test-token"))
         .and(body_partial_json(json!({
-            "head": "thrum/sb-1", "base": "main", "draft": true,
+            "head": "thrum/ac-1", "base": "main", "draft": true,
             "title": "fix(statement): keep the totals inside their box",
         })))
         .respond_with(
@@ -898,7 +896,7 @@ async fn the_build_pushes_its_branch_and_opens_a_draft_pull_request(pool: PgPool
     let pusher = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &b.staff,
             Some(json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] })),
         )
@@ -928,17 +926,17 @@ async fn the_build_pushes_its_branch_and_opens_a_draft_pull_request(pool: PgPool
 
     // The branch on the remote: the agent's commit, then the spec the runner committed for it.
     let git_dir = format!("--git-dir={}", bare.display());
-    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "thrum/sb-1"]);
+    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "thrum/ac-1"]);
     assert_eq!(
         log.lines().collect::<Vec<_>>(),
         [
-            "docs(specs): record the spec of SB-1",
+            "docs(specs): record the spec of AC-1",
             "fix(statement): grow the totals box",
             "first"
         ]
     );
-    let spec = git_out(&b.dir, &[&git_dir, "show", "thrum/sb-1:specs/SB-1/spec.md"]);
-    assert!(spec.starts_with("# SB-1: Totals outside the box"), "{spec}");
+    let spec = git_out(&b.dir, &[&git_dir, "show", "thrum/ac-1:specs/AC-1/spec.md"]);
+    assert!(spec.starts_with("# AC-1: Totals outside the box"), "{spec}");
     assert!(spec.contains("## Requirements"), "{spec}");
     let main = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "main"]);
     assert_eq!(main.trim(), "first", "main is untouched");
@@ -953,8 +951,8 @@ case "$THRUM_STATION" in
   spec) printf '%s' '{"verdict":"pass","summary":"Two parts.","body":"## Why\nProfit.\n\n## Requirements\n- Given XOF, when the invoice opens, then profit is in XOF.\n\n## Design\nA function.\n\n## Tasks\n- [ ] function\n- [ ] table\n\n## Verification\nOpen it.","parts":[{"title":"calc-core profit","repository":"api","tasks":"- [ ] function"},{"title":"invoice table","repository":"web","tasks":"- [ ] table","after":[1]}]}' ;;
   build)
     case "$THRUM_ITEM_KEY" in
-      SB-1.1) mine=api; other=web ;;
-      SB-1.2) mine=web; other=api ;;
+      AC-1.1) mine=api; other=web ;;
+      AC-1.2) mine=web; other=api ;;
     esac
     # The agent starts inside its own repository: git run from beside it is never approved.
     test "$(pwd -P)" = "$(cd "$THRUM_WORKDIR/$mine" && pwd -P)"
@@ -991,7 +989,7 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
         git(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
         b.ok(
             reqwest::Method::POST,
-            "/orgs/SB/projects/main/repositories",
+            "/orgs/AC/projects/main/repositories",
             &b.staff,
             Some(
                 json!({ "name": name, "url": format!("file://{}", bare.display()),
@@ -1002,7 +1000,7 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
         bares.push(bare);
     }
     let github = MockServer::start().await;
-    for (name, n, key) in [("api", 5, "sb-1.1"), ("web", 6, "sb-1.2")] {
+    for (name, n, key) in [("api", 5, "ac-1.1"), ("web", 6, "ac-1.2")] {
         Mock::given(method("POST"))
             .and(path(format!("/repos/example/{name}/pulls")))
             .and(body_partial_json(
@@ -1051,7 +1049,7 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
     let pusher = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &b.staff,
             Some(json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] })),
         )
@@ -1071,7 +1069,7 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
         ),
         "the api part: {outcome:?}"
     );
-    assert_eq!(b.item("SB-1.1").await["state"], "build");
+    assert_eq!(b.item("AC-1.1").await["state"], "build");
     assert_eq!(b.item(&key).await["state"], "build");
     // The web part waits for the api part's merge; nothing else is queued for this runner.
     assert_eq!(run_once(&cfg, None).await.unwrap(), Outcome::Idle);
@@ -1081,18 +1079,18 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
             &[&format!("--git-dir={}", bare.display()), "branch", "--list"],
         )
     };
-    assert!(branches(&bares[0]).contains("thrum/sb-1.1"));
+    assert!(branches(&bares[0]).contains("thrum/ac-1.1"));
     assert!(
-        !branches(&bares[1]).contains("thrum/sb-1.1"),
+        !branches(&bares[1]).contains("thrum/ac-1.1"),
         "the web is untouched"
     );
 
     // The board cannot see the merge here; staff say so and the web part builds.
     b.ok(
         reqwest::Method::POST,
-        "/items/SB-1.2/unblock",
+        "/items/AC-1.2/unblock",
         &b.staff,
-        Some(json!({ "blocker": "SB-1.1", "reason": "api#5 is merged" })),
+        Some(json!({ "blocker": "AC-1.1", "reason": "api#5 is merged" })),
     )
     .await;
     let outcome = run_once(&cfg, None).await.unwrap();
@@ -1106,7 +1104,7 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
         ),
         "the web part: {outcome:?}"
     );
-    let web = b.item("SB-1.2").await;
+    let web = b.item("AC-1.2").await;
     assert_eq!(
         web["links"][0]["url"],
         "https://github.com/example/web/pull/6"
@@ -1116,12 +1114,12 @@ async fn each_part_builds_in_its_own_repository_in_turn(pool: PgPool) {
         &[
             &format!("--git-dir={}", bares[1].display()),
             "show",
-            "thrum/sb-1.2:specs/SB-1.2/spec.md",
+            "thrum/ac-1.2:specs/AC-1.2/spec.md",
         ],
     );
-    assert!(spec.contains("part 2 of SB-1"), "{spec}");
+    assert!(spec.contains("part 2 of AC-1"), "{spec}");
     assert!(
-        !branches(&bares[0]).contains("thrum/sb-1.2"),
+        !branches(&bares[0]).contains("thrum/ac-1.2"),
         "the api is untouched"
     );
 }
@@ -1132,7 +1130,7 @@ async fn the_agent_gets_the_screenshots(pool: PgPool) {
     let shot = b
         .http
         .post(format!(
-            "{}/api/v1/orgs/SB/files?name=totals%20box.png&media_type=image/png",
+            "{}/api/v1/orgs/AC/files?name=totals%20box.png&media_type=image/png",
             b.url
         ))
         .bearer_auth(&b.reporter)
@@ -1146,7 +1144,7 @@ async fn the_agent_gets_the_screenshots(pool: PgPool) {
     let item = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &b.reporter,
             Some(
                 json!({ "title": "Totals overflow", "body": "See the picture.", "kind": "bug",
@@ -1204,12 +1202,12 @@ case "$THRUM_STATION" in
     cd "$THRUM_WORKDIR/api"
     test "$(git rev-parse --abbrev-ref HEAD)" = "$THRUM_BRANCH"
     case "$THRUM_ITEM_KEY" in
-      SB-1.1)
+      AC-1.1)
         echo "the function" >> lib.txt
         git add lib.txt
         git -c user.name=agent -c user.email=agent@example.com commit -q -m "feat(profit): add the function"
         printf '%s' '{{"verdict":"pass","summary":"Done.","body":"## Changes\nlib.txt\n\n## Tests\nnone needed: 0 run","pull_request":{{"title":"feat(profit): add the function"}}}}' ;;
-      SB-1.2)
+      AC-1.2)
         test -s lib.txt
         echo "the table" >> table.txt
         git add table.txt
@@ -1293,7 +1291,7 @@ impl Stack {
     }
 }
 
-/// SB-1 split by its spec into SB-1.1 and SB-1.2, both in api, the second stacked on the
+/// AC-1 split by its spec into AC-1.1 and AC-1.2, both in api, the second stacked on the
 /// first; both built, each with its draft pull request (api#5, api#6).
 async fn stacked(pool: PgPool) -> Stack {
     use wiremock::matchers::{body_partial_json, header, method, path};
@@ -1303,7 +1301,7 @@ async fn stacked(pool: PgPool) -> Stack {
     let (bare, seed) = remote(&b, "api");
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/projects/main/repositories",
+        "/orgs/AC/projects/main/repositories",
         &b.staff,
         Some(
             json!({ "name": "api", "url": format!("file://{}", bare.display()),
@@ -1314,14 +1312,14 @@ async fn stacked(pool: PgPool) -> Stack {
     let github = MockServer::start().await;
     for (head, base, title, n) in [
         (
-            "thrum/sb-1.1",
+            "thrum/ac-1.1",
             "main",
             "[api 1/2] feat(profit): add the function",
             5,
         ),
         (
-            "thrum/sb-1.2",
-            "thrum/sb-1.1",
+            "thrum/ac-1.2",
+            "thrum/ac-1.1",
             "[api 2/2] feat(profit): show the table",
             6,
         ),
@@ -1364,7 +1362,7 @@ async fn stacked(pool: PgPool) -> Stack {
     let pusher = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &b.staff,
             Some(json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] })),
         )
@@ -1373,7 +1371,7 @@ async fn stacked(pool: PgPool) -> Stack {
     builder.token = pusher["token"].as_str().unwrap().to_owned();
     builder.github_api = github.uri();
     builder.github_token = Some("gh-test-token".to_owned());
-    for part in ["SB-1.1", "SB-1.2"] {
+    for part in ["AC-1.1", "AC-1.2"] {
         let outcome = run_once(&builder, None).await.unwrap();
         assert!(passed(&outcome), "{part}: {outcome:?}");
     }
@@ -1398,7 +1396,7 @@ async fn a_stacked_part_builds_on_its_base_and_targets_it(pool: PgPool) {
             reqwest::Method::GET,
             &format!(
                 "/artifacts/{}",
-                b.item("SB-1").await["stations"]
+                b.item("AC-1").await["stations"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -1423,7 +1421,7 @@ async fn a_stacked_part_builds_on_its_base_and_targets_it(pool: PgPool) {
     assert_eq!(spec["parts"][1]["thinking"], json!({ "effort": "low" }));
 
     // The lower part: on main, titled with its place, its build run as the spec's next asked.
-    let lower = s.job("SB-1.1");
+    let lower = s.job("AC-1.1");
     assert_eq!(lower["schema"], "job/v3");
     assert_eq!(lower["item"]["repositories"][0].get("base"), None);
     assert_eq!(
@@ -1435,8 +1433,8 @@ async fn a_stacked_part_builds_on_its_base_and_targets_it(pool: PgPool) {
         (&json!("sonnet"), &json!("medium"), &json!("artifact"))
     );
     // The upper part: on the lower part's branch, with its own thinking.
-    let upper = s.job("SB-1.2");
-    assert_eq!(upper["item"]["repositories"][0]["base"], "thrum/sb-1.1");
+    let upper = s.job("AC-1.2");
+    assert_eq!(upper["item"]["repositories"][0]["base"], "thrum/ac-1.1");
     assert_eq!(
         upper["item"]["part_of"]["stack"],
         json!({ "index": 2, "size": 2 })
@@ -1445,9 +1443,9 @@ async fn a_stacked_part_builds_on_its_base_and_targets_it(pool: PgPool) {
         (&upper["station"]["effort"], &upper["station"]["chosen_by"]),
         (&json!("low"), &json!("artifact"))
     );
-    let prompt = std::fs::read_to_string(b.dir.join("prompt-SB-1.2.txt")).unwrap();
+    let prompt = std::fs::read_to_string(b.dir.join("prompt-AC-1.2.txt")).unwrap();
     assert!(
-        prompt.contains("It builds on `thrum/sb-1.1`, the branch of the part below it in api"),
+        prompt.contains("It builds on `thrum/ac-1.1`, the branch of the part below it in api"),
         "{prompt}"
     );
     assert!(prompt.contains("Never rebase"), "{prompt}");
@@ -1458,17 +1456,17 @@ async fn a_stacked_part_builds_on_its_base_and_targets_it(pool: PgPool) {
 
     // The branch on the remote starts from the lower part's, which stays as it was.
     assert_eq!(
-        s.log("thrum/sb-1.2", &[]),
+        s.log("thrum/ac-1.2", &[]),
         [
-            "docs(specs): record the spec of SB-1.2",
+            "docs(specs): record the spec of AC-1.2",
             "feat(profit): show the table",
-            "docs(specs): record the spec of SB-1.1",
+            "docs(specs): record the spec of AC-1.1",
             "feat(profit): add the function",
             "first"
         ]
     );
-    assert_eq!(s.log("thrum/sb-1.1", &[]).len(), 3);
-    let part = b.item("SB-1.2").await;
+    assert_eq!(s.log("thrum/ac-1.1", &[]).len(), 3);
+    let part = b.item("AC-1.2").await;
     assert_eq!(
         part["links"],
         json!([{ "kind": "pull_request", "url": "https://github.com/example/api/pull/6",
@@ -1492,13 +1490,13 @@ async fn a_part_behind_its_base_merges_it_before_building(pool: PgPool) {
     // Its pull request is open already: the runner finds it again.
     Mock::given(method("POST"))
         .and(path("/repos/example/api/pulls"))
-        .and(body_partial_json(json!({ "head": "thrum/sb-1.2" })))
+        .and(body_partial_json(json!({ "head": "thrum/ac-1.2" })))
         .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "message": "exists" })))
         .mount(&s.github)
         .await;
     Mock::given(method("GET"))
         .and(path("/repos/example/api/pulls"))
-        .and(query_param("head", "example:thrum/sb-1.2"))
+        .and(query_param("head", "example:thrum/ac-1.2"))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!([{ "html_url": "https://github.com/example/api/pull/6" }])),
@@ -1510,7 +1508,7 @@ async fn a_part_behind_its_base_merges_it_before_building(pool: PgPool) {
     // The lower part's review sent it back, and it got a commit; GitHub says so.
     push_to(
         &s.seed,
-        "thrum/sb-1.1",
+        "thrum/ac-1.1",
         "rounding.txt",
         "rounded\n",
         "fix(profit): round the function",
@@ -1519,13 +1517,13 @@ async fn a_part_behind_its_base_merges_it_before_building(pool: PgPool) {
         "action": "synchronize",
         "pull_request": {
             "html_url": "https://github.com/example/api/pull/5", "title": "x", "draft": true,
-            "merged": false, "head": { "ref": "thrum/sb-1.1" },
+            "merged": false, "head": { "ref": "thrum/ac-1.1" },
         },
     });
     let bytes = serde_json::to_vec(&event).unwrap();
     let res = b
         .http
-        .post(format!("{}/api/v1/forge/github/SB", b.url))
+        .post(format!("{}/api/v1/forge/github/AC", b.url))
         .header("x-github-event", "pull_request")
         .header(
             "x-hub-signature-256",
@@ -1536,40 +1534,40 @@ async fn a_part_behind_its_base_merges_it_before_building(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(b.item("SB-1.2").await["part_of"]["behind"], true);
+    assert_eq!(b.item("AC-1.2").await["part_of"]["behind"], true);
 
     b.ok(
         reqwest::Method::POST,
-        "/items/SB-1.2/rerun",
+        "/items/AC-1.2/rerun",
         &b.staff,
         Some(json!({ "station": "build" })),
     )
     .await;
     let outcome = run_once(&s.builder, None).await.unwrap();
     assert!(passed(&outcome), "{outcome:?}");
-    assert_eq!(s.job("SB-1.2")["item"]["part_of"]["behind"], true);
-    let prompt = std::fs::read_to_string(b.dir.join("prompt-SB-1.2.txt")).unwrap();
+    assert_eq!(s.job("AC-1.2")["item"]["part_of"]["behind"], true);
+    let prompt = std::fs::read_to_string(b.dir.join("prompt-AC-1.2.txt")).unwrap();
     assert!(
-        prompt.contains("the runner merged `origin/thrum/sb-1.1` into `thrum/sb-1.2`"),
+        prompt.contains("the runner merged `origin/thrum/ac-1.1` into `thrum/ac-1.2`"),
         "{prompt}"
     );
 
     // A merge commit, then the agent's work on top; nothing rewritten.
-    let log = s.log("thrum/sb-1.2", &["--first-parent"]);
+    let log = s.log("thrum/ac-1.2", &["--first-parent"]);
     assert_eq!(
         log[..3],
         [
             "feat(profit): show the table",
-            "Merge remote-tracking branch 'origin/thrum/sb-1.1' into thrum/sb-1.2",
-            "docs(specs): record the spec of SB-1.2",
+            "Merge remote-tracking branch 'origin/thrum/ac-1.1' into thrum/ac-1.2",
+            "docs(specs): record the spec of AC-1.2",
         ]
     );
-    assert_eq!(s.log("thrum/sb-1.2", &["--merges"]).len(), 1);
+    assert_eq!(s.log("thrum/ac-1.2", &["--merges"]).len(), 1);
     assert!(
-        s.log("thrum/sb-1.2", &[])
+        s.log("thrum/ac-1.2", &[])
             .contains(&"fix(profit): round the function".to_owned())
     );
-    let part = b.item("SB-1.2").await;
+    let part = b.item("AC-1.2").await;
     assert_eq!(part["part_of"]["behind"], false, "caught up");
     s.github.verify().await;
 }
@@ -1578,18 +1576,18 @@ async fn a_part_behind_its_base_merges_it_before_building(pool: PgPool) {
 async fn a_conflict_with_the_base_hands_over_without_the_agent(pool: PgPool) {
     let s = stacked(pool).await;
     let b = &s.b;
-    let before = s.log("thrum/sb-1.2", &[]);
+    let before = s.log("thrum/ac-1.2", &[]);
     // The lower part now writes the file the upper part wrote, differently.
     push_to(
         &s.seed,
-        "thrum/sb-1.1",
+        "thrum/ac-1.1",
         "table.txt",
         "another table\n",
         "fix(profit): a table of its own",
     );
     b.ok(
         reqwest::Method::POST,
-        "/items/SB-1.2/rerun",
+        "/items/AC-1.2/rerun",
         &b.staff,
         Some(json!({ "station": "build" })),
     )
@@ -1605,19 +1603,19 @@ async fn a_conflict_with_the_base_hands_over_without_the_agent(pool: PgPool) {
         ),
         "{outcome:?}"
     );
-    assert_eq!(s.runs("SB-1.2"), 1, "the agent did not run again");
-    let a = b.last_artifact("SB-1.2").await;
+    assert_eq!(s.runs("AC-1.2"), 1, "the agent did not run again");
+    let a = b.last_artifact("AC-1.2").await;
     let body = a["body"].as_str().unwrap();
     assert!(body.starts_with("## Handover\n\n"), "{body}");
     assert!(body.contains("- `table.txt`"), "{body}");
     assert!(
-        body.contains("git merge --no-ff origin/thrum/sb-1.1"),
+        body.contains("git merge --no-ff origin/thrum/ac-1.1"),
         "{body}"
     );
-    assert!(body.contains("thrumctl run SB-1.2 build"), "{body}");
-    assert_eq!(s.log("thrum/sb-1.2", &[]), before, "nothing was pushed");
+    assert!(body.contains("thrumctl run AC-1.2 build"), "{body}");
+    assert_eq!(s.log("thrum/ac-1.2", &[]), before, "nothing was pushed");
     assert_eq!(
-        b.item("SB-1.2").await["waiting"],
+        b.item("AC-1.2").await["waiting"],
         json!({ "kind": "held", "station": "build", "verdict": "needs_human", "on": "staff" })
     );
 }
@@ -1738,7 +1736,7 @@ esac"#
     assert_eq!(bodies, ["Thank you, staff plan it next."]);
 }
 
-/// A triage that writes its question as prose, not as `{"reply": …}` (SB-170): nothing reaches
+/// A triage that writes its question as prose, not as `{"reply": …}` (AC-170): nothing reaches
 /// the reporter, and the same session is asked once for the JSON object.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn prose_in_a_conversation_is_asked_again_and_never_posted(pool: PgPool) {
@@ -1972,7 +1970,7 @@ async fn a_members_plan_reads_its_epic_under_epic(pool: PgPool) {
     let epic = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &b.staff,
             Some(
                 json!({ "title": "Statements fit on a phone", "kind": "epic",
@@ -2031,58 +2029,42 @@ async fn a_members_plan_reads_its_epic_under_epic(pool: PgPool) {
     );
 }
 
-/// A runner set up before the rename: `CAIRN_SERVER` and `CAIRN_RUNNER_TOKEN` still
-/// reach the board, with a warning, and a `THRUM_*` variable wins over its twin.
+/// The binary reaches its board through `THRUM_SERVER` and `THRUM_RUNNER_TOKEN` alone, and
+/// says which is missing when one is.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
-async fn the_binary_reads_its_cairn_variables_with_a_warning(pool: PgPool) {
+async fn the_binary_reads_its_board_from_the_environment(pool: PgPool) {
     let b = board(pool).await;
     let run = |vars: Vec<(&'static str, String)>| {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrum-runner"));
         cmd.args(["--once", "--wait-seconds", "0", "--work-dir"])
             .arg(b.dir.join("binary-work"));
-        for name in [
-            "THRUM_SERVER",
-            "THRUM_RUNNER_TOKEN",
-            "CAIRN_SERVER",
-            "CAIRN_RUNNER_TOKEN",
-        ] {
+        for name in ["THRUM_SERVER", "THRUM_RUNNER_TOKEN"] {
             cmd.env_remove(name);
         }
         cmd.envs(vars);
         cmd.output()
     };
 
-    // No job waits: the runner asked the board and exits 3.
-    let old = run(vec![
-        ("CAIRN_SERVER", b.url.clone()),
-        ("CAIRN_RUNNER_TOKEN", b.runner_token.clone()),
-    ])
-    .await
-    .unwrap();
-    let stderr = String::from_utf8_lossy(&old.stderr);
-    assert_eq!(old.status.code(), Some(3), "{stderr}");
-    assert!(
-        stderr.contains("THRUM_SERVER is not set; reading CAIRN_SERVER instead."),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("THRUM_RUNNER_TOKEN is not set; reading CAIRN_RUNNER_TOKEN instead."),
-        "{stderr}"
-    );
+    let missing = run(vec![("THRUM_RUNNER_TOKEN", b.runner_token.clone())])
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert_eq!(missing.status.code(), Some(2), "a usage error: {stderr}");
+    assert!(stderr.contains("--server"), "{stderr}");
     assert!(!stderr.contains(&b.runner_token), "never the token itself");
 
-    let both = run(vec![
+    // No job waits: the runner asked the board and exits 3.
+    let set = run(vec![
         ("THRUM_SERVER", b.url.clone()),
-        ("CAIRN_SERVER", "http://127.0.0.1:9".to_owned()),
         ("THRUM_RUNNER_TOKEN", b.runner_token.clone()),
     ])
     .await
     .unwrap();
-    let stderr = String::from_utf8_lossy(&both.stderr);
-    assert_eq!(both.status.code(), Some(3), "{stderr}");
-    assert!(
-        stderr.contains("CAIRN_SERVER is set but ignored: THRUM_SERVER is set too and wins."),
-        "{stderr}"
+    assert_eq!(
+        set.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&set.stderr)
     );
 }
 
@@ -2108,10 +2090,10 @@ case "$THRUM_STATION" in
     fi
     printf '%s' '{"verdict":"pass","summary":"The box grows.","body":"## Changes\nREADME.md\n\n## Tests\nnone needed: 0 run","pull_request":{"title":"fix(statement): keep the totals inside their box","body":"Grows the box."}}' ;;
   check)
-    test "$(git rev-parse --abbrev-ref HEAD)" = thrum/sb-1
+    test "$(git rev-parse --abbrev-ref HEAD)" = thrum/ac-1
     printf '%s' '{"verdict":"pass","summary":"Gates pass.","body":"## Gates\nnone: 0 run\n\n## Diff summary\nREADME.md","links":[{"kind":"pull_request","url":"https://github.com/example/app/pull/3"}]}' ;;
   review)
-    test "$(git rev-parse --abbrev-ref HEAD)" = thrum/sb-1
+    test "$(git rev-parse --abbrev-ref HEAD)" = thrum/ac-1
     git diff origin/main...HEAD | grep -q 'the box grows'
     if grep -q '"rounds": 0' "$THRUM_JOB_FILE"; then
       printf '%s' '{"verdict":"fail","summary":"The box ignores the sign.","body":"## Findings\n- major README.md:2\n- nit README.md:1\n\n## Contracts\nUnchanged.","findings":[{"severity":"major","file":"README.md","line":2,"problem":"the box ignores the sign","fix":"count it"},{"severity":"nit","file":"README.md","line":1,"problem":"terse","fix":"say more"}]}'
@@ -2141,7 +2123,7 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
     git(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/projects/main/repositories",
+        "/orgs/AC/projects/main/repositories",
         &b.staff,
         Some(
             json!({ "name": "app", "url": format!("file://{}", bare.display()),
@@ -2151,7 +2133,7 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
     .await;
     b.ok(
         reqwest::Method::PATCH,
-        "/orgs/SB/projects/main",
+        "/orgs/AC/projects/main",
         &b.staff,
         Some(json!({ "auto_fix": true })),
     )
@@ -2173,7 +2155,7 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
         .await;
     Mock::given(method("GET"))
         .and(path("/repos/example/app/pulls"))
-        .and(query_param("head", "example:thrum/sb-1"))
+        .and(query_param("head", "example:thrum/ac-1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "html_url": pull }])))
         .mount(&github)
         .await;
@@ -2194,7 +2176,7 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
                     ])
                 && v["body"]
                     .as_str()
-                    .is_some_and(|b| b.starts_with("**thrum review** of SB-1 · fail"))
+                    .is_some_and(|b| b.starts_with("**thrum review** of AC-1 · fail"))
         })
         .respond_with(
             ResponseTemplate::new(200)
@@ -2211,7 +2193,7 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
             v["event"] == "COMMENT"
                 && v["comments"] == json!([])
                 && v["body"].as_str().is_some_and(|b| {
-                    b.starts_with("**thrum review** of SB-1 · pass · after 1 of 3 fix rounds")
+                    b.starts_with("**thrum review** of AC-1 · pass · after 1 of 3 fix rounds")
                         && b.contains("- **minor** `README.md`: no tests **Fix:** add one")
                 })
         })
@@ -2228,7 +2210,7 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
     let pusher = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             &b.staff,
             Some(json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] })),
         )
@@ -2306,19 +2288,19 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
 
     // The fix is a commit on top of the branch: nothing was rebased or forced.
     let git_dir = format!("--git-dir={}", bare.display());
-    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "thrum/sb-1"]);
+    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "thrum/ac-1"]);
     assert_eq!(
         log.lines().collect::<Vec<_>>(),
         [
             "fix(statement): count the sign",
-            "docs(specs): record the spec of SB-1",
+            "docs(specs): record the spec of AC-1",
             "fix(statement): grow the totals box",
             "first"
         ]
     );
 }
 
-/// SB-1, imported from Jira OPS-685, already has a pull request and a branch in web: the triage
+/// AC-1, imported from Jira OPS-685, already has a pull request and a branch in web: the triage
 /// and the plan are told before they start, and what the triage links stays on the item.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn triage_and_plan_see_the_work_already_started(pool: PgPool) {
@@ -2355,7 +2337,7 @@ async fn triage_and_plan_see_the_work_already_started(pool: PgPool) {
     push_to(&seed, "wip/OPS-685-try", "try.txt", "a try\n", "wip");
     b.ok(
         reqwest::Method::POST,
-        "/orgs/SB/projects/main/repositories",
+        "/orgs/AC/projects/main/repositories",
         &b.staff,
         Some(
             json!({ "name": "web", "url": format!("file://{}", bare.display()),
@@ -2389,7 +2371,7 @@ async fn triage_and_plan_see_the_work_already_started(pool: PgPool) {
     let item = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &b.reporter,
             Some(
                 json!({ "title": "Account form from the party", "body": "Prefill it.",
@@ -2423,7 +2405,7 @@ async fn triage_and_plan_see_the_work_already_started(pool: PgPool) {
             prompt.contains("## Work that may already exist"),
             "{station}: {prompt}"
         );
-        assert!(prompt.contains("`SB-1`, `OPS-685`"), "{station}: {prompt}");
+        assert!(prompt.contains("`AC-1`, `OPS-685`"), "{station}: {prompt}");
         assert!(
             prompt.contains(
                 "- Pull request #239 https://github.com/example/web/pull/239, draft: fix: account \
@@ -2518,16 +2500,16 @@ async fn a_follow_ups_triage_reads_what_its_origin_shipped_as(pool: PgPool) {
 // ---------------------------------------------------------------------------------------
 // The board chat
 
-/// The org's chat file (SB's example), and a chat of the reporter's with one message in it.
+/// The org's chat file (AC's example), and a chat of the reporter's with one message in it.
 async fn chat_with(b: &Board, message: &str) -> String {
     let file: Value =
         serde_json::from_str(include_str!("../../../docs/examples/chat-example.json")).unwrap();
-    b.ok(reqwest::Method::PUT, "/orgs/SB/chat", &b.staff, Some(file))
+    b.ok(reqwest::Method::PUT, "/orgs/AC/chat", &b.staff, Some(file))
         .await;
     let chat = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/chats",
+            "/orgs/AC/chats",
             &b.reporter,
             Some(json!({})),
         )
@@ -2677,7 +2659,7 @@ async fn a_chat_turn_runs_on_its_own_token_and_the_next_one_resumes_it(pool: PgP
     assert_eq!(server["args"], json!(["mcp"]));
     assert_eq!(
         server["env"],
-        json!({ "THRUM_SERVER": b.url, "THRUM_CHAT_ORG": "SB", "THRUM_CHAT_TOKEN": token })
+        json!({ "THRUM_SERVER": b.url, "THRUM_CHAT_ORG": "AC", "THRUM_CHAT_TOKEN": token })
     );
     assert_eq!(
         std::fs::read_to_string(b.dir.join("chat-mcp-mode-1.txt"))
@@ -2713,14 +2695,14 @@ async fn a_chat_turn_runs_on_its_own_token_and_the_next_one_resumes_it(pool: PgP
     assert_eq!(reply["model"], Value::Null);
     assert_eq!(reply["cost_usd_micros"], Value::Null);
     let (_, chats) = b
-        .call(reqwest::Method::GET, "/orgs/SB/chats", &b.reporter, None)
+        .call(reqwest::Method::GET, "/orgs/AC/chats", &b.reporter, None)
         .await;
     assert_eq!(chats["today"]["spent_usd_micros"], 12_300);
     assert_eq!(chats["chats"][0]["title"], "Refund bugs");
     assert_eq!(page["assistant"]["state"], "idle");
     // The turn's token died with its reply.
     let (status, _) = b
-        .call(reqwest::Method::GET, "/orgs/SB/items", &token, None)
+        .call(reqwest::Method::GET, "/orgs/AC/items", &token, None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
@@ -2801,7 +2783,7 @@ exit 1"#,
         "The assistant could not answer: the assistant used up its budget for this turn"
     );
     let (_, chats) = b
-        .call(reqwest::Method::GET, "/orgs/SB/chats", &b.reporter, None)
+        .call(reqwest::Method::GET, "/orgs/AC/chats", &b.reporter, None)
         .await;
     assert_eq!(chats["today"]["spent_usd_micros"], 60_000);
     assert_eq!(
@@ -2849,14 +2831,7 @@ async fn the_binary_takes_chat_turns_only_when_configured(pool: PgPool) {
         cmd.args(["--once", "--wait-seconds", "0", "--work-dir"])
             .arg(b.dir.join("binary-work"))
             .args(["--", "sh", &agent]);
-        for name in [
-            "THRUM_RUNNER_CHAT",
-            "CAIRN_RUNNER_CHAT",
-            "CAIRN_SERVER",
-            "CAIRN_RUNNER_TOKEN",
-        ] {
-            cmd.env_remove(name);
-        }
+        cmd.env_remove("THRUM_RUNNER_CHAT");
         cmd.env("THRUM_SERVER", &b.url)
             .env("THRUM_RUNNER_TOKEN", &b.runner_token)
             .env("THRUM_GITHUB_TOKEN", "ghp-the-runners-own-1234");
@@ -2974,7 +2949,7 @@ async fn the_mcp_server_answers_a_chats_search_as_its_owner(pool: PgPool) {
     let internal = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &b.staff,
             Some(json!({ "title": "Statement totals in exports", "body": "Internal.", "kind": "task" })),
         )
@@ -3001,7 +2976,7 @@ async fn the_mcp_server_answers_a_chats_search_as_its_owner(pool: PgPool) {
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrum-runner"))
         .arg("mcp")
         .env("THRUM_SERVER", &b.url)
-        .env("THRUM_CHAT_ORG", "SB")
+        .env("THRUM_CHAT_ORG", "AC")
         .env("THRUM_CHAT_TOKEN", &token)
         .env_remove("THRUM_JOB_ID")
         .env_remove("THRUM_JOB_TOKEN")
@@ -3121,7 +3096,7 @@ async fn a_runner_that_takes_tasks_judges_a_tuning(pool: PgPool) {
     let (status, _) = b
         .call(
             reqwest::Method::POST,
-            "/orgs/SB/related/tune",
+            "/orgs/AC/related/tune",
             &b.staff,
             Some(json!({})),
         )
@@ -3221,14 +3196,14 @@ async fn a_runner_that_runs_routines_reports_findings(pool: PgPool) {
     .await;
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/secrets/GRAFANA_TOKEN",
+        "/orgs/AC/secrets/GRAFANA_TOKEN",
         &b.staff,
         Some(json!({ "value": "glsa_routine_secret", "connections": true })),
     )
     .await;
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/connections/grafana",
+        "/orgs/AC/connections/grafana",
         &b.staff,
         Some(
             json!({ "title": "Grafana", "description": "Production logs.",
@@ -3247,7 +3222,7 @@ async fn a_runner_that_runs_routines_reports_findings(pool: PgPool) {
     });
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/routines/prod-errors",
+        "/orgs/AC/routines/prod-errors",
         &b.staff,
         Some(routine),
     )
@@ -3255,7 +3230,7 @@ async fn a_runner_that_runs_routines_reports_findings(pool: PgPool) {
     let (status, run) = b
         .call(
             reqwest::Method::POST,
-            "/orgs/SB/routines/prod-errors/run",
+            "/orgs/AC/routines/prod-errors/run",
             &b.staff,
             Some(json!({})),
         )
@@ -3333,7 +3308,7 @@ async fn a_runner_that_may_start_commands_checks_a_connection(pool: PgPool) {
     .await;
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/secrets/DB_PASSWORD",
+        "/orgs/AC/secrets/DB_PASSWORD",
         &b.staff,
         Some(json!({ "value": "pw-routine-1234", "connections": true })),
     )
@@ -3352,7 +3327,7 @@ read -r rest"#,
     );
     b.ok(
         reqwest::Method::PUT,
-        "/orgs/SB/connections/local-db",
+        "/orgs/AC/connections/local-db",
         &b.staff,
         Some(
             json!({ "title": "Local DB", "server": { "type": "stdio", "command": "sh",
@@ -3363,7 +3338,7 @@ read -r rest"#,
     let checking = b
         .ok(
             reqwest::Method::POST,
-            "/orgs/SB/connections/local-db/check",
+            "/orgs/AC/connections/local-db/check",
             &b.staff,
             Some(json!({})),
         )
@@ -3381,7 +3356,7 @@ read -r rest"#,
     let view = b
         .ok(
             reqwest::Method::GET,
-            "/orgs/SB/connections/local-db",
+            "/orgs/AC/connections/local-db",
             &b.staff,
             None,
         )

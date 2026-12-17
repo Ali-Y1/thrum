@@ -168,10 +168,10 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
     )
     .await;
     answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
 
-    // The spec splits SB-1: the web part waits for the api part to be merged.
+    // The spec splits AC-1: the web part waits for the api part to be merged.
     let spec = lease(&app, &p.runner).await.expect("the spec");
     let mut written = artifact(&spec.job, Verdict::Pass, SPEC_PASS);
     written.parts = vec![
@@ -190,7 +190,7 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
     assert_eq!(status, StatusCode::OK, "{body}");
 
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert_eq!(
@@ -201,31 +201,31 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
     assert!(kinds(&item).contains(&"split".to_owned()));
     let parts = item["parts"].as_array().unwrap();
     assert_eq!(parts.len(), 2);
-    assert_eq!(parts[0]["key"], "SB-1.1");
+    assert_eq!(parts[0]["key"], "AC-1.1");
     assert_eq!(parts[0]["repository"], "api");
     assert_eq!(
         (parts[0]["blocked"].clone(), parts[0]["working"].clone()),
         (json!(false), json!(true))
     );
-    assert_eq!(parts[1]["key"], "SB-1.2");
+    assert_eq!(parts[1]["key"], "AC-1.2");
     assert_eq!(
         (parts[1]["blocked"].clone(), parts[1]["working"].clone()),
         (json!(true), json!(false))
     );
-    let web = app.item("SB-1.2", &p.staff).await;
+    let web = app.item("AC-1.2", &p.staff).await;
     assert_eq!(web["state"], "build");
-    assert_eq!(web["part_of"]["key"], "SB-1");
+    assert_eq!(web["part_of"]["key"], "AC-1");
     assert_eq!(web["waiting"], json!({ "kind": "blocked", "on": null }));
     assert_eq!(
         web["needs_you"], false,
         "a link waits for another item, not a person"
     );
-    assert_eq!(web["blocked_by"][0]["key"], "SB-1.1");
+    assert_eq!(web["blocked_by"][0]["key"], "AC-1.1");
     assert_eq!(web["blocked_by"][0]["until"], "merged");
     assert!(!web["reruns"].as_array().unwrap().contains(&json!("build")));
     let (status, refused) = app
         .post(
-            "/items/SB-1.2/claim",
+            "/items/AC-1.2/claim",
             &p.staff,
             json!({ "station": "build" }),
         )
@@ -235,30 +235,30 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
         refused["message"]
             .as_str()
             .unwrap()
-            .contains("SB-1.1 to be merged")
+            .contains("AC-1.1 to be merged")
     );
 
     // Reporters see the item they filed, not the parts staff split it into.
-    let (status, _) = app.get("/items/SB-1.1", &p.reporter).await;
+    let (status, _) = app.get("/items/AC-1.1", &p.reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (_, list) = app.get("/orgs/SB/items", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.reporter).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
     // A part's conversation is its parent's.
     app.post(
-        "/items/SB-1/messages",
+        "/items/AC-1/messages",
         &p.reporter,
         json!({ "body": "XOF on both sides." }),
     )
     .await;
-    let (_, said) = app.get("/items/SB-1.1/messages", &p.staff).await;
+    let (_, said) = app.get("/items/AC-1.1/messages", &p.staff).await;
     assert_eq!(said["messages"][0]["body"], "XOF on both sides.");
 
     // The api part's build reads its share, the parent's plan and spec, and the conversation.
-    let job = build(&app, &builder, "SB-1.1", API_PR).await;
+    let job = build(&app, &builder, "AC-1.1", API_PR).await;
     let share = job.item.part_of.as_ref().expect("a part");
-    assert_eq!(share.parent.to_string(), "SB-1");
+    assert_eq!(share.parent.to_string(), "AC-1");
     assert_eq!(share.repository, "api");
-    assert_eq!(share.siblings[0].key.to_string(), "SB-1.2");
+    assert_eq!(share.siblings[0].key.to_string(), "AC-1.2");
     let spec_id = job.approved[&StationKind::Spec];
     assert_eq!(spec_id, written.id);
     assert!(job.readable_artifacts.contains(&spec_id));
@@ -269,19 +269,19 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
             .iter()
             .any(|m| m.body == "XOF on both sides.")
     );
-    let parent = app.item("SB-1", &p.staff).await;
+    let parent = app.item("AC-1", &p.staff).await;
     assert_eq!(
         parent["state"], "build",
         "it stays in Build while its parts are built"
     );
     assert_eq!(
         parent["parts"][1]["after"],
-        json!(["SB-1.1"]),
+        json!(["AC-1.1"]),
         "the graph's edge"
     );
     let (status, _) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.staff,
             json!({ "to": "spec", "reason": "x" }),
         )
@@ -293,23 +293,23 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
     );
 
     // The forge finds the part by its pull request; the merge starts the web part's build.
-    reviewed(&app, &p, &builder, API_PR, "thrum/sb-1.1").await;
-    assert_eq!(app.item("SB-1.1", &p.staff).await["state"], "review");
-    merged(&app, &p, API_PR, "thrum/sb-1.1").await;
-    let api = app.item("SB-1.1", &p.staff).await;
+    reviewed(&app, &p, &builder, API_PR, "thrum/ac-1.1").await;
+    assert_eq!(app.item("AC-1.1", &p.staff).await["state"], "review");
+    merged(&app, &p, API_PR, "thrum/ac-1.1").await;
+    let api = app.item("AC-1.1", &p.staff).await;
     assert_eq!(api["state"], "test");
     assert_eq!(
         stations_queued(&api),
         Vec::<String>::new(),
         "a part is tested with its parent"
     );
-    let web = app.item("SB-1.2", &p.staff).await;
+    let web = app.item("AC-1.2", &p.staff).await;
     assert_eq!(web["blocked"], false);
     assert_eq!(stations_queued(&web), ["build"]);
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "build");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
 
     // A pull request naming the parent does not move it or link to it.
-    build(&app, &builder, "SB-1.2", WEB_PR).await;
+    build(&app, &builder, "AC-1.2", WEB_PR).await;
     let (_, forge) = webhook(
         &app,
         &p,
@@ -317,8 +317,8 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
         pull_request(
             "opened",
             WEB_PR,
-            "thrum/sb-1.2",
-            "fix(invoice): SB-1 profit",
+            "thrum/ac-1.2",
+            "fix(invoice): AC-1 profit",
             false,
         ),
     )
@@ -327,7 +327,7 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
         .as_array()
         .unwrap()
         .iter()
-        .filter(|i| i["key"] == "SB-1")
+        .filter(|i| i["key"] == "AC-1")
         .collect();
     assert!(ignored[0]["ignored"].as_str().unwrap().contains("parts"));
     let leased = lease(&app, &builder).await.expect("the check gate");
@@ -346,8 +346,8 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
         "## Findings\nNone.\n\n## Contracts\nKept.",
     )
     .await;
-    merged(&app, &p, WEB_PR, "thrum/sb-1.2").await;
-    let parent = app.item("SB-1", &p.staff).await;
+    merged(&app, &p, WEB_PR, "thrum/ac-1.2").await;
+    let parent = app.item("AC-1", &p.staff).await;
     assert_eq!(parent["state"], "test", "every part is merged");
     assert_eq!(stations_queued(&parent), ["verify"]);
     assert!(parent["links"].as_array().unwrap().is_empty());
@@ -355,12 +355,12 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
     // The tester passes the parent; its parts ship with it. Staff close what shipped (a
     // release does it by its commits, tests/releases.rs), and the parent follows.
     let (status, shipped) = app
-        .post("/items/SB-1/moves", &p.tester, json!({ "to": "ship" }))
+        .post("/items/AC-1/moves", &p.tester, json!({ "to": "ship" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{shipped}");
-    assert_eq!(app.item("SB-1.1", &p.staff).await["state"], "ship");
-    assert_eq!(app.item("SB-1.2", &p.staff).await["state"], "ship");
-    for part in ["SB-1.1", "SB-1.2"] {
+    assert_eq!(app.item("AC-1.1", &p.staff).await["state"], "ship");
+    assert_eq!(app.item("AC-1.2", &p.staff).await["state"], "ship");
+    for part in ["AC-1.1", "AC-1.2"] {
         let (status, body) = app
             .post(
                 &format!("/items/{part}/moves"),
@@ -370,7 +370,7 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    let parent = app.item("SB-1", &p.staff).await;
+    let parent = app.item("AC-1", &p.staff).await;
     assert_eq!(parent["state"], "close");
     assert_eq!(parent["outcome"], "done");
     let follows: Vec<&Value> = parent["timeline"]
@@ -397,7 +397,7 @@ async fn a_part_sent_back_to_spec_comes_back_on_its_parents_spec(pool: PgPool) {
     )
     .await;
     answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     let spec = lease(&app, &p.runner).await.expect("the spec");
     let mut written = artifact(&spec.job, Verdict::Pass, SPEC_PASS);
@@ -408,14 +408,14 @@ async fn a_part_sent_back_to_spec_comes_back_on_its_parents_spec(pool: PgPool) {
     let (status, body) = submit(&app, &spec, &written).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
 
     // Staff hold the api part in Spec: its queued build is cancelled.
     let (status, part1) = app
         .post(
-            "/items/SB-1.1/moves",
+            "/items/AC-1.1/moves",
             &p.staff,
             json!({ "to": "spec", "reason": "hold it" }),
         )
@@ -426,13 +426,13 @@ async fn a_part_sent_back_to_spec_comes_back_on_its_parents_spec(pool: PgPool) {
 
     // The part has no spec of its own; its parent's approved spec lets it back into Build.
     let (status, part1) = app
-        .post("/items/SB-1.1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1.1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{part1}");
     assert_eq!(part1["state"], "build");
     assert_eq!(stations_queued(&part1), vec!["build".to_owned()]);
     assert_eq!(
-        app.item("SB-1", &p.staff).await["parts"]
+        app.item("AC-1", &p.staff).await["parts"]
             .as_array()
             .unwrap()
             .len(),
@@ -448,11 +448,11 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     repositories(&app, &p).await;
     let builder = pusher(&app, &p).await;
     accepted(&app, &p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
-    // SB-1's case: the build did the api half and left the rest under Remaining.
-    build(&app, &builder, "SB-1", API_PR).await;
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "build");
+    // AC-1's case: the build did the api half and left the rest under Remaining.
+    build(&app, &builder, "AC-1", API_PR).await;
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
 
     let api = json!({ "title": "calc-core profit", "repository": "api", "tasks": "- [ ] item_profit",
                       "pull_request": API_PR });
@@ -460,14 +460,14 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
                       "after": [1] });
     let (status, _) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.reporter,
             json!({ "parts": [api, web] }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = app
-        .post("/items/SB-1/parts", &p.staff, json!({ "parts": [web] }))
+        .post("/items/AC-1/parts", &p.staff, json!({ "parts": [web] }))
         .await;
     assert_eq!(
         status,
@@ -478,7 +478,7 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     stranger["pull_request"] = json!("https://github.com/example/api/pull/99");
     let (status, _) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.staff,
             json!({ "parts": [stranger, web] }),
         )
@@ -486,12 +486,12 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     assert_eq!(
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
-        "a pull request SB-1 does not have"
+        "a pull request AC-1 does not have"
     );
 
     let (status, item) = app
         .post(
-            "/items/SB-1/parts",
+            "/items/AC-1/parts",
             &p.staff,
             json!({ "parts": [api, web] }),
         )
@@ -501,14 +501,14 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
         item["links"].as_array().unwrap().is_empty(),
         "the part took the pull request"
     );
-    let api = app.item("SB-1.1", &p.staff).await;
+    let api = app.item("AC-1.1", &p.staff).await;
     assert_eq!(api["state"], "build");
     assert!(
         stations_queued(&api).is_empty(),
         "its build already ran on the item"
     );
     assert_eq!(api["links"][0]["url"], API_PR);
-    let web = app.item("SB-1.2", &p.staff).await;
+    let web = app.item("AC-1.2", &p.staff).await;
     assert_eq!(web["state"], "build");
     assert_eq!(web["blocked"], true);
     assert!(stations_queued(&web).is_empty());
@@ -516,7 +516,7 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     // A part is not split again, and waits for a sibling to be merged only.
     let (status, _) = app
         .post(
-            "/items/SB-1.1/parts",
+            "/items/AC-1.1/parts",
             &p.staff,
             json!({ "parts": [
             { "title": "a", "repository": "api", "tasks": "x" },
@@ -526,17 +526,17 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, refused) = app
         .post(
-            "/items/SB-1.2/blockers",
+            "/items/AC-1.2/blockers",
             &p.staff,
-            json!({ "blocker": "SB-1.1", "until": "verified" }),
+            json!({ "blocker": "AC-1.1", "until": "verified" }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let (status, _) = app
         .post(
-            "/items/SB-1.1/blockers",
+            "/items/AC-1.1/blockers",
             &p.staff,
-            json!({ "blocker": "SB-1", "until": "merged" }),
+            json!({ "blocker": "AC-1", "until": "merged" }),
         )
         .await;
     assert_eq!(
@@ -548,9 +548,9 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     // The board cannot see the merge; staff say so, and the web build starts.
     let (status, _) = app
         .post(
-            "/items/SB-1.2/unblock",
+            "/items/AC-1.2/unblock",
             &p.staff,
-            json!({ "blocker": "SB-1.1", "reason": " " }),
+            json!({ "blocker": "AC-1.1", "reason": " " }),
         )
         .await;
     assert_eq!(
@@ -560,9 +560,9 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     );
     let (status, web) = app
         .post(
-            "/items/SB-1.2/unblock",
+            "/items/AC-1.2/unblock",
             &p.staff,
-            json!({ "blocker": "SB-1.1", "reason": "api#5 is merged" }),
+            json!({ "blocker": "AC-1.1", "reason": "api#5 is merged" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{web}");
@@ -573,13 +573,13 @@ async fn staff_split_a_built_item_by_hand_and_drop_a_link(pool: PgPool) {
     // Closing the parent closes its open parts with it.
     let (status, closed) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.staff,
-            json!({ "to": "close", "reason": "Replaced by SB-9." }),
+            json!({ "to": "close", "reason": "Replaced by AC-9." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{closed}");
-    for key in ["SB-1.1", "SB-1.2"] {
+    for key in ["AC-1.1", "AC-1.2"] {
         let part = app.item(key, &p.staff).await;
         assert_eq!(part["state"], "close", "{key}");
         assert_eq!(part["outcome"], "wont_do", "{key}");
@@ -593,24 +593,24 @@ async fn an_item_waits_for_another_without_a_circle(pool: PgPool) {
     let p = org(&app).await;
     accepted(&app, &p).await;
     let (_, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(stations_queued(&item), ["build"]);
     file(&app, &p, &p.reporter, "Release notes").await;
 
     let (status, _) = app
         .post(
-            "/items/SB-1/blockers",
+            "/items/AC-1/blockers",
             &p.reporter,
-            json!({ "blocker": "SB-2", "until": "released" }),
+            json!({ "blocker": "AC-2", "until": "released" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, blocked) = app
         .post(
-            "/items/SB-1/blockers",
+            "/items/AC-1/blockers",
             &p.staff,
-            json!({ "blocker": "SB-2", "until": "released" }),
+            json!({ "blocker": "AC-2", "until": "released" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{blocked}");
@@ -620,10 +620,10 @@ async fn an_item_waits_for_another_without_a_circle(pool: PgPool) {
         "the build no one took is cancelled"
     );
     let (status, _) = app
-        .post("/items/SB-1/claim", &p.staff, json!({ "station": "build" }))
+        .post("/items/AC-1/claim", &p.staff, json!({ "station": "build" }))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    for (key, blocker) in [("SB-2", "SB-1"), ("SB-1", "SB-1"), ("SB-1", "SB-99")] {
+    for (key, blocker) in [("AC-2", "AC-1"), ("AC-1", "AC-1"), ("AC-1", "AC-99")] {
         let (status, _) = app
             .post(
                 &format!("/items/{key}/blockers"),
@@ -638,14 +638,14 @@ async fn an_item_waits_for_another_without_a_circle(pool: PgPool) {
         );
     }
     // Other stations run as usual on a blocked item.
-    let (_, waiting) = app.get("/items/SB-2", &p.staff).await;
+    let (_, waiting) = app.get("/items/AC-2", &p.staff).await;
     assert_eq!(waiting["blocked"], false);
 
     let (status, free) = app
         .post(
-            "/items/SB-1/unblock",
+            "/items/AC-1/unblock",
             &p.staff,
-            json!({ "blocker": "SB-2", "reason": "Shipped another way." }),
+            json!({ "blocker": "AC-2", "reason": "Shipped another way." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{free}");
@@ -723,7 +723,7 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
     )
     .await;
     answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
 
     // A v3 spec: two api parts stacked, a web part stacked across repositories (it starts
@@ -747,18 +747,18 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
     let (status, body) = submit(&app, &spec, &written).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
 
-    // The parts are rows of SB-1, keyed by it; the org's counter is not used.
+    // The parts are rows of AC-1, keyed by it; the org's counter is not used.
     let rows = item["parts"].as_array().unwrap();
     assert_eq!(
         keys_of(&item["parts"]),
-        ["SB-1.1", "SB-1.2", "SB-1.3", "SB-1.4"]
+        ["AC-1.1", "AC-1.2", "AC-1.3", "AC-1.4"]
     );
     let row = |n: usize, field: &str| rows[n][field].clone();
-    assert_eq!(row(0, "branch"), "thrum/sb-1.1");
+    assert_eq!(row(0, "branch"), "thrum/ac-1.1");
     assert_eq!(
         (
             row(0, "stack"),
@@ -775,11 +775,11 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
     );
     assert_eq!(
         row(1, "waits"),
-        json!([{ "key": "SB-1.1", "until": "stack", "reached": false }])
+        json!([{ "key": "AC-1.1", "until": "stack", "reached": false }])
     );
     assert_eq!(
         row(2, "waits"),
-        json!([{ "key": "SB-1.1", "until": "stack", "reached": true }]),
+        json!([{ "key": "AC-1.1", "until": "stack", "reached": true }]),
         "a stack across repositories holds nothing"
     );
     assert_eq!(row(3, "waits")[0]["until"], "merged");
@@ -796,7 +796,7 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         working,
         [(false, true), (true, false), (false, true), (true, false)]
     );
-    let (_, insights) = app.get("/orgs/SB/insights?days=30", &p.staff).await;
+    let (_, insights) = app.get("/orgs/AC/insights?days=30", &p.staff).await;
     let open: i64 = insights["open"]
         .as_array()
         .unwrap()
@@ -804,12 +804,12 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         .map(|c| c["items"].as_i64().unwrap())
         .sum();
     assert_eq!(open, 1, "parts are not cards: {insights}");
-    assert_eq!(insights["working"], 1, "SB-1 works through its parts");
+    assert_eq!(insights["working"], 1, "AC-1 works through its parts");
 
     // Each part's build runs with what the spec asked for it, under the build's ceiling.
-    let first = build(&app, &builder, "SB-1.1", API_PR).await;
+    let first = build(&app, &builder, "AC-1.1", API_PR).await;
     assert_eq!(first.schema, JobSchema::V3);
-    assert_eq!(first.item.branch.as_deref(), Some("thrum/sb-1.1"));
+    assert_eq!(first.item.branch.as_deref(), Some("thrum/ac-1.1"));
     assert_eq!(base_of(&first, "api"), None);
     let share = first.item.part_of.as_ref().unwrap();
     assert_eq!(share.stack, Some(StackPlace { index: 1, size: 2 }));
@@ -827,7 +827,7 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
             false
         )
     );
-    let web = build(&app, &builder, "SB-1.3", WEB_PR).await;
+    let web = build(&app, &builder, "AC-1.3", WEB_PR).await;
     assert_eq!(base_of(&web, "web"), None, "another repository: no base");
     assert_eq!(
         (
@@ -838,9 +838,9 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         (Some("sonnet"), Some(Effort::High), true),
         "the spec's next, capped by the build step"
     );
-    // SB-1.1's build passed: SB-1.2 builds on its branch.
-    let upper = build(&app, &builder, "SB-1.2", API_PR_2).await;
-    assert_eq!(base_of(&upper, "api"), Some("thrum/sb-1.1".to_owned()));
+    // AC-1.1's build passed: AC-1.2 builds on its branch.
+    let upper = build(&app, &builder, "AC-1.2", API_PR_2).await;
+    assert_eq!(base_of(&upper, "api"), Some("thrum/ac-1.1".to_owned()));
     assert_eq!(base_of(&upper, "web"), None);
     assert_eq!(
         upper.item.blocked_by[0].until,
@@ -850,9 +850,9 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         upper.item.part_of.as_ref().unwrap().stack,
         Some(StackPlace { index: 2, size: 2 })
     );
-    let part = app.item("SB-1.2", &p.staff).await;
-    assert_eq!(part["part_of"]["base"], "thrum/sb-1.1");
-    assert_eq!(part["branch"], "thrum/sb-1.2");
+    let part = app.item("AC-1.2", &p.staff).await;
+    assert_eq!(part["part_of"]["base"], "thrum/ac-1.1");
+    assert_eq!(part["branch"], "thrum/ac-1.2");
     let build_thinking: Vec<&Value> = part["thinking"]
         .as_array()
         .unwrap()
@@ -871,13 +871,13 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
             json!({ "model": "opus", "effort": "max" })
         )
     );
-    // `merged` still waits, though SB-1.1's build passed.
-    let note = app.item("SB-1.4", &p.staff).await;
+    // `merged` still waits, though AC-1.1's build passed.
+    let note = app.item("AC-1.4", &p.staff).await;
     assert_eq!(note["blocked"], true);
     assert!(stations_queued(&note).is_empty());
     let (status, _) = app
         .put(
-            "/items/SB-1.2/thinking",
+            "/items/AC-1.2/thinking",
             &p.staff,
             json!({ "station": "verify", "effort": "low" }),
         )
@@ -888,7 +888,7 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         "verify runs on the item"
     );
 
-    // New commits on SB-1.1's pull request: SB-1.2 is behind until its next build passes.
+    // New commits on AC-1.1's pull request: AC-1.2 is behind until its next build passes.
     let (status, body) = webhook(
         &app,
         &p,
@@ -896,14 +896,14 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         pull_request(
             "synchronize",
             API_PR,
-            "thrum/sb-1.1",
+            "thrum/ac-1.1",
             "fix(profit): x",
             false,
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let parent = app.item("SB-1", &p.staff).await;
+    let parent = app.item("AC-1", &p.staff).await;
     let behind: Vec<bool> = parent["parts"]
         .as_array()
         .unwrap()
@@ -911,16 +911,16 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         .map(|r| r["behind"].as_bool().unwrap())
         .collect();
     assert_eq!(behind, [false, true, false, false]);
-    assert!(kinds(&app.item("SB-1.2", &p.staff).await).contains(&"behind".to_owned()));
+    assert!(kinds(&app.item("AC-1.2", &p.staff).await).contains(&"behind".to_owned()));
     let (status, body) = app
         .post(
-            "/items/SB-1.2/rerun",
+            "/items/AC-1.2/rerun",
             &p.staff,
-            json!({ "station": "build", "feedback": "Take SB-1.1's fix." }),
+            json!({ "station": "build", "feedback": "Take AC-1.1's fix." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let again = build(&app, &builder, "SB-1.2", API_PR_2).await;
+    let again = build(&app, &builder, "AC-1.2", API_PR_2).await;
     assert!(again.item.part_of.as_ref().unwrap().behind);
     assert_eq!(
         (
@@ -931,11 +931,11 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         (upper.station.model, upper.station.effort, true),
         "a send back keeps the choice"
     );
-    let part = app.item("SB-1.2", &p.staff).await;
+    let part = app.item("AC-1.2", &p.staff).await;
     assert_eq!(part["part_of"]["behind"], false);
     assert!(kinds(&part).contains(&"caught_up".to_owned()));
 
-    // SB-1.1 gets another commit before it merges: SB-1.2 is behind again.
+    // AC-1.1 gets another commit before it merges: AC-1.2 is behind again.
     let (status, body) = webhook(
         &app,
         &p,
@@ -943,7 +943,7 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
         pull_request(
             "synchronize",
             API_PR,
-            "thrum/sb-1.1",
+            "thrum/ac-1.1",
             "fix(profit): x",
             false,
         ),
@@ -951,18 +951,18 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        app.item("SB-1.2", &p.staff).await["part_of"]["behind"],
+        app.item("AC-1.2", &p.staff).await["part_of"]["behind"],
         true
     );
 
-    // SB-1.1 is merged: the merged wait is met, SB-1.2 now targets the default branch, and
+    // AC-1.1 is merged: the merged wait is met, AC-1.2 now targets the default branch, and
     // without a GitHub token its pull request is left for staff to retarget.
-    merged(&app, &p, API_PR, "thrum/sb-1.1").await;
-    assert_eq!(app.item("SB-1.1", &p.staff).await["state"], "test");
-    let note = app.item("SB-1.4", &p.staff).await;
+    merged(&app, &p, API_PR, "thrum/ac-1.1").await;
+    assert_eq!(app.item("AC-1.1", &p.staff).await["state"], "test");
+    let note = app.item("AC-1.4", &p.staff).await;
     assert_eq!(note["blocked"], false);
     assert_eq!(stations_queued(&note), ["build"]);
-    let part = app.item("SB-1.2", &p.staff).await;
+    let part = app.item("AC-1.2", &p.staff).await;
     assert_eq!(part["part_of"]["base"], Value::Null);
     let skipped: Vec<&Value> = part["timeline"]
         .as_array()
@@ -973,21 +973,21 @@ async fn parts_are_rows_keyed_by_their_item_and_stack_in_one_repository(pool: Pg
     assert_eq!(skipped.len(), 1, "{part}");
     assert_eq!(skipped[0]["data"]["url"], API_PR_2);
 
-    // SB-1.2 is merged in turn: a merged part is behind nothing.
-    merged(&app, &p, API_PR_2, "thrum/sb-1.2").await;
-    let part = app.item("SB-1.2", &p.staff).await;
+    // AC-1.2 is merged in turn: a merged part is behind nothing.
+    merged(&app, &p, API_PR_2, "thrum/ac-1.2").await;
+    let part = app.item("AC-1.2", &p.staff).await;
     assert_eq!(part["state"], "test");
     assert_eq!(
         part["part_of"]["behind"], false,
         "a merged part is not behind"
     );
 
-    // The next item is SB-2: parts never took a number from the counter.
+    // The next item is AC-2: parts never took a number from the counter.
     file(&app, &p, &p.reporter, "Release notes").await;
-    let (_, staff_list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, staff_list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(
         keys_of(&staff_list),
-        ["SB-2", "SB-1"],
+        ["AC-2", "AC-1"],
         "lists show items only, for staff too"
     );
 }
@@ -999,26 +999,26 @@ async fn staff_change_a_wait_to_a_stack(pool: PgPool) {
     repositories(&app, &p).await;
     let builder = pusher(&app, &p).await;
     accepted(&app, &p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     let parts = json!({ "parts": [
         { "title": "a", "repository": "api", "tasks": "- [ ] a" },
         { "title": "b", "repository": "api", "tasks": "- [ ] b", "after": [1] },
         { "title": "c", "repository": "api", "tasks": "- [ ] c", "after": [{ "part": 2, "wait": "stack" }] },
     ] });
-    let (status, item) = app.post("/items/SB-1/parts", &p.staff, parts).await;
+    let (status, item) = app.post("/items/AC-1/parts", &p.staff, parts).await;
     assert_eq!(status, StatusCode::OK, "{item}");
-    assert_eq!(keys_of(&item["parts"]), ["SB-1.1", "SB-1.2", "SB-1.3"]);
+    assert_eq!(keys_of(&item["parts"]), ["AC-1.1", "AC-1.2", "AC-1.3"]);
     assert_eq!(item["parts"][1]["waits"][0]["until"], "merged");
-    build(&app, &builder, "SB-1.1", API_PR).await;
-    assert_eq!(app.item("SB-1.2", &p.staff).await["blocked"], true);
+    build(&app, &builder, "AC-1.1", API_PR).await;
+    assert_eq!(app.item("AC-1.2", &p.staff).await["blocked"], true);
 
     // A stack is between parts of one item, on one branch per repository.
     let (status, refused) = app
         .post(
-            "/items/SB-1.3/blockers",
+            "/items/AC-1.3/blockers",
             &p.staff,
-            json!({ "blocker": "SB-1.1", "until": "stack" }),
+            json!({ "blocker": "AC-1.1", "until": "stack" }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
@@ -1026,30 +1026,30 @@ async fn staff_change_a_wait_to_a_stack(pool: PgPool) {
         refused["message"]
             .as_str()
             .unwrap()
-            .contains("already stacks on SB-1.2")
+            .contains("already stacks on AC-1.2")
     );
     let (status, _) = app
         .post(
-            "/items/SB-1/blockers",
+            "/items/AC-1/blockers",
             &p.staff,
-            json!({ "blocker": "SB-1.1", "until": "stack" }),
+            json!({ "blocker": "AC-1.1", "until": "stack" }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // The merged wait becomes a stack: SB-1.1's build passed, so SB-1.2's starts.
+    // The merged wait becomes a stack: AC-1.1's build passed, so AC-1.2's starts.
     let (status, part) = app
         .post(
-            "/items/SB-1.2/blockers",
+            "/items/AC-1.2/blockers",
             &p.staff,
-            json!({ "blocker": "SB-1.1", "until": "stack" }),
+            json!({ "blocker": "AC-1.1", "until": "stack" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{part}");
     assert_eq!(part["blocked_by"][0]["until"], "stack");
     assert_eq!(stations_queued(&part), ["build"]);
-    let job = build(&app, &builder, "SB-1.2", API_PR_2).await;
-    assert_eq!(base_of(&job, "api"), Some("thrum/sb-1.1".to_owned()));
+    let job = build(&app, &builder, "AC-1.2", API_PR_2).await;
+    assert_eq!(base_of(&job, "api"), Some("thrum/ac-1.1".to_owned()));
 }
 
 /// GitHub as the history sync reads it: `pulls` answers the list, `merged` the pull
@@ -1088,7 +1088,7 @@ async fn the_history_sync_moves_parts_and_retargets_the_stack_without_a_webhook(
             .and(path(format!("/repos/example/api/pulls/{number}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "state": "open", "commits": 1, "additions": 2, "deletions": 0,
-                "base": { "ref": if number == 7 { "thrum/sb-1.1" } else { "main" },
+                "base": { "ref": if number == 7 { "thrum/ac-1.1" } else { "main" },
                           "repo": { "default_branch": "main" } },
             })))
             .mount(&github)
@@ -1122,27 +1122,27 @@ async fn the_history_sync_moves_parts_and_retargets_the_stack_without_a_webhook(
     repositories(&app, &p).await;
     let builder = pusher(&app, &p).await;
     accepted(&app, &p).await;
-    app.post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     let parts = json!({ "parts": [
         { "title": "a", "repository": "api", "tasks": "- [ ] a" },
         { "title": "b", "repository": "api", "tasks": "- [ ] b", "after": [{ "part": 1, "wait": "stack" }] },
     ] });
-    let (status, item) = app.post("/items/SB-1/parts", &p.staff, parts).await;
+    let (status, item) = app.post("/items/AC-1/parts", &p.staff, parts).await;
     assert_eq!(status, StatusCode::OK, "{item}");
-    build(&app, &builder, "SB-1.1", API_PR).await;
-    build(&app, &builder, "SB-1.2", API_PR_2).await;
+    build(&app, &builder, "AC-1.1", API_PR).await;
+    build(&app, &builder, "AC-1.2", API_PR_2).await;
 
-    // The first read: SB-1.1's pull request is merged, SB-1.2's open for review.
+    // The first read: AC-1.1's pull request is merged, AC-1.2's open for review.
     github_api(
         &github,
         json!([pull(7, "open", false, "b1"), pull(5, "closed", true, "a1")]),
         Some(1),
     )
     .await;
-    let (status, synced) = app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
+    let (status, synced) = app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{synced}");
-    let lower = app.item("SB-1.1", &p.staff).await;
+    let lower = app.item("AC-1.1", &p.staff).await;
     assert_eq!(lower["state"], "test");
     let from_sync: Vec<&Value> = lower["timeline"]
         .as_array()
@@ -1153,7 +1153,7 @@ async fn the_history_sync_moves_parts_and_retargets_the_stack_without_a_webhook(
     assert_eq!(from_sync.len(), 1, "{lower}");
     assert_eq!(from_sync[0]["data"]["via"], "sync");
     assert_eq!(from_sync[0]["data"]["event"], "pull_request.merged");
-    let upper = app.item("SB-1.2", &p.staff).await;
+    let upper = app.item("AC-1.2", &p.staff).await;
     assert_eq!(upper["state"], "review");
     let retargeted: Vec<&Value> = upper["timeline"]
         .as_array()
@@ -1163,25 +1163,25 @@ async fn the_history_sync_moves_parts_and_retargets_the_stack_without_a_webhook(
         .collect();
     assert_eq!(
         retargeted[0]["data"],
-        json!({ "url": API_PR_2, "by": "SB-1.1", "from": "thrum/sb-1.1", "to": "main" })
+        json!({ "url": API_PR_2, "by": "AC-1.1", "from": "thrum/ac-1.1", "to": "main" })
     );
-    assert_eq!(app.item("SB-1", &p.staff).await["state"], "build");
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
 
-    // The next read: SB-1.2's is merged too, and the item follows its parts to Test. Reading
-    // SB-1.1's merge again changes nothing.
+    // The next read: AC-1.2's is merged too, and the item follows its parts to Test. Reading
+    // AC-1.1's merge again changes nothing.
     github_api(
         &github,
         json!([pull(7, "closed", true, "b1"), pull(5, "closed", true, "a1")]),
         None,
     )
     .await;
-    app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
-    assert_eq!(app.item("SB-1.2", &p.staff).await["state"], "test");
-    let parent = app.item("SB-1", &p.staff).await;
+    app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
+    assert_eq!(app.item("AC-1.2", &p.staff).await["state"], "test");
+    let parent = app.item("AC-1", &p.staff).await;
     assert_eq!(parent["state"], "test", "every part is merged");
     assert_eq!(stations_queued(&parent), ["verify"]);
-    app.post("/orgs/SB/history/sync", &p.staff, json!({})).await;
-    let lower = app.item("SB-1.1", &p.staff).await;
+    app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
+    let lower = app.item("AC-1.1", &p.staff).await;
     let forge_events = lower["timeline"]
         .as_array()
         .unwrap()

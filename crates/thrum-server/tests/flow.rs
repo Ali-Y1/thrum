@@ -29,7 +29,7 @@ async fn say_as_agent(app: &TestApp, job: &Leased, body: &str) -> Value {
 async fn runner_with(app: &TestApp, staff: &str, name: &str, labels: Value) -> String {
     let (status, r) = app
         .post(
-            "/orgs/SB/runners",
+            "/orgs/AC/runners",
             staff,
             json!({ "name": name, "kind": "device", "labels": labels }),
         )
@@ -69,15 +69,15 @@ async fn from_conversation_to_draft_pull_request(pool: PgPool) {
     let asked = say_as_agent(&app, &triage, "Which statement, and on which screen?").await;
     assert_eq!(asked["from"], "agent");
     assert_eq!(asked["name"], Value::Null);
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["status"], "waiting");
     app.post(
-        "/items/SB-1/messages",
+        "/items/AC-1/messages",
         &p.reporter,
         json!({ "body": "March, on my phone." }),
     )
     .await;
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["status"], "working");
     let after = asked["id"].as_i64().unwrap();
     let (status, heard) = app
@@ -99,13 +99,13 @@ async fn from_conversation_to_draft_pull_request(pool: PgPool) {
 
     // Validated by the chat; the plan runs next in the same column. Staff send it back once,
     // then approve.
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(item["reruns"], json!(["triage", "plan"]));
     let first = answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
     let (status, item) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.staff,
             json!({ "station": "plan", "feedback": "Leave the export alone." }),
         )
@@ -139,7 +139,7 @@ async fn from_conversation_to_draft_pull_request(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "spec" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "spec" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert_eq!(item["state"], "spec");
@@ -176,14 +176,14 @@ async fn from_conversation_to_draft_pull_request(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    app.post("/items/SB-1/rerun", &p.staff, json!({ "station": "spec" }))
+    app.post("/items/AC-1/rerun", &p.staff, json!({ "station": "spec" }))
         .await;
     answer(&app, &p.runner, StationKind::Spec, Verdict::Pass, SPEC_PASS).await;
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
 
@@ -209,7 +209,7 @@ async fn from_conversation_to_draft_pull_request(pool: PgPool) {
     });
     let (status, body) = submit(&app, &build, &built).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "build");
     assert_eq!(
         item["links"],
@@ -241,24 +241,24 @@ async fn send_back_rules(pool: PgPool) {
 
     let (status, _) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.reporter,
             json!({ "station": "triage" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = app
-        .post("/items/SB-1/rerun", &p.staff, json!({ "station": "spec" }))
+        .post("/items/AC-1/rerun", &p.staff, json!({ "station": "spec" }))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["message"], "the spec station does not run in plan");
-    let item = app.item("SB-1", &p.reporter).await;
+    let item = app.item("AC-1", &p.reporter).await;
     assert_eq!(item["reruns"], json!([]), "reporters are offered none");
 
     // Running the conversation again cancels the open run first: one job stays.
     let (status, item) = app
         .post(
-            "/items/SB-1/rerun",
+            "/items/AC-1/rerun",
             &p.staff,
             json!({ "station": "triage" }),
         )
@@ -307,7 +307,7 @@ async fn long_polls_answer_as_soon_as_something_changes(pool: PgPool) {
     let listening = tokio::spawn(async move {
         let started = Instant::now();
         let body: Value = reqwest::Client::new()
-            .get(format!("{url}/api/v1/items/SB-1/messages?wait=20"))
+            .get(format!("{url}/api/v1/items/AC-1/messages?wait=20"))
             .bearer_auth(reporter)
             .send()
             .await
@@ -351,7 +351,7 @@ async fn long_polls_answer_as_soon_as_something_changes(pool: PgPool) {
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     app.post(
-        "/items/SB-1/messages",
+        "/items/AC-1/messages",
         &p.reporter,
         json!({ "body": "March." }),
     )
@@ -379,11 +379,11 @@ async fn an_org_sets_how_long_its_triage_waits(pool: PgPool) {
     let patch = |token: String, body: Value| {
         let app = &app;
         async move {
-            app.call(reqwest::Method::PATCH, "/orgs/SB", &token, Some(body))
+            app.call(reqwest::Method::PATCH, "/orgs/AC", &token, Some(body))
                 .await
         }
     };
-    let (_, detail) = app.get("/orgs/SB", &p.reporter).await;
+    let (_, detail) = app.get("/orgs/AC", &p.reporter).await;
     assert_eq!(detail["triage_idle_seconds"], Value::Null);
     assert_eq!(detail["triage_idle_default_seconds"], 600);
 
@@ -408,12 +408,12 @@ async fn an_org_sets_how_long_its_triage_waits(pool: PgPool) {
     let (status, set) = patch(p.staff.clone(), json!({ "triage_idle_seconds": 900 })).await;
     assert_eq!(status, StatusCode::OK, "{set}");
     assert_eq!(set["name"], "Sample books");
-    let (_, detail) = app.get("/orgs/SB", &p.staff).await;
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
     assert_eq!(detail["triage_idle_seconds"], 900);
 
     // The item's conversation, its runner's job and a staff claim all read it.
     file(&app, &p, &p.reporter, "One").await;
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["idle_seconds"], 900);
     let job = lease(&app, &p.runner).await.unwrap();
     assert_eq!(job.job.conversation.as_ref().unwrap().idle_seconds, 900);
@@ -421,21 +421,21 @@ async fn an_org_sets_how_long_its_triage_waits(pool: PgPool) {
     // A rename keeps it; null returns to the board's default.
     let (status, _) = patch(p.staff.clone(), json!({ "name": "Books" })).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, detail) = app.get("/orgs/SB", &p.staff).await;
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
     assert_eq!(
         (&detail["name"], &detail["triage_idle_seconds"]),
         (&json!("Books"), &json!(900))
     );
     let (status, _) = patch(p.staff.clone(), json!({ "triage_idle_seconds": null })).await;
     assert_eq!(status, StatusCode::OK);
-    let (_, detail) = app.get("/orgs/SB", &p.staff).await;
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
     assert_eq!(detail["triage_idle_seconds"], Value::Null);
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["idle_seconds"], 600);
     file(&app, &p, &p.staff, "Two").await;
     let (status, claimed) = app
         .post(
-            "/items/SB-2/claim",
+            "/items/AC-2/claim",
             &p.staff,
             json!({ "station": "triage" }),
         )
@@ -449,12 +449,12 @@ async fn the_assistant_is_offline_without_a_runner(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     file(&app, &p, &p.reporter, "One").await;
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["status"], "offline");
     assert_eq!(view["assistant"]["idle_seconds"], 600);
     // The reporter can still write; the first runner up reads it.
     app.post(
-        "/items/SB-1/messages",
+        "/items/AC-1/messages",
         &p.reporter,
         json!({ "body": "Also on the April one." }),
     )
@@ -462,7 +462,7 @@ async fn the_assistant_is_offline_without_a_runner(pool: PgPool) {
     // A runner seen in the last minute counts as online.
     app.sql("UPDATE runners SET last_seen_at = now() WHERE name = 'laptop'")
         .await;
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["status"], "starting");
     let job = lease(&app, &p.runner).await.unwrap();
     let conversation = job.job.conversation.clone().unwrap();
@@ -476,15 +476,15 @@ async fn the_assistant_is_offline_without_a_runner(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["status"], "failed");
     app.post(
-        "/items/SB-1/rerun",
+        "/items/AC-1/rerun",
         &p.staff,
         json!({ "station": "triage" }),
     )
     .await;
-    let (_, view) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, view) = app.get("/items/AC-1/messages", &p.reporter).await;
     assert_eq!(view["assistant"]["status"], "starting");
 }
 
@@ -499,10 +499,10 @@ async fn migration_0002_moves_comments_into_the_conversation(pool: PgPool) {
     sqlx::raw_sql(
         "INSERT INTO users (id, email, name, is_admin) VALUES ('00000000-0000-0000-0000-000000000001', 'a@x', 'Ana', false);
          INSERT INTO projects (id, key, name, workflow, webhook_secret, handoff_secret)
-           VALUES ('00000000-0000-0000-0000-000000000002', 'SB', 'S', '{}', 'w', 'h');
+           VALUES ('00000000-0000-0000-0000-000000000002', 'AC', 'S', '{}', 'w', 'h');
          INSERT INTO organizations (id, project_id, name) VALUES ('00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000002', 'Acme');
          INSERT INTO items (id, project_id, number, key, organization_id, kind, title, body, state)
-           VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000002', 1, 'SB-1', '00000000-0000-0000-0000-000000000003', 'bug', 't', 'b', 'submitted');
+           VALUES ('00000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000002', 1, 'AC-1', '00000000-0000-0000-0000-000000000003', 'bug', 't', 'b', 'submitted');
          INSERT INTO events (item_id, kind, actor_kind, actor_user_id, data) VALUES
            ('00000000-0000-0000-0000-000000000004', 'filed', 'reporter', '00000000-0000-0000-0000-000000000001', '{}'),
            ('00000000-0000-0000-0000-000000000004', 'comment', 'agent', NULL, '{\"body\": \"Which statement?\"}'),
@@ -575,7 +575,7 @@ async fn upload(
     bytes: &[u8],
 ) -> (StatusCode, Value) {
     app.post_raw(
-        &format!("/orgs/SB/files?name={name}&media_type={media_type}"),
+        &format!("/orgs/AC/files?name={name}&media_type={media_type}"),
         &[("authorization", format!("Bearer {token}"))],
         bytes.to_vec(),
     )
@@ -593,14 +593,14 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     assert_eq!(shot["bytes"], 8);
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             &p.reporter,
             json!({ "title": "Totals overflow", "body": "See the picture.", "kind": "bug",
                     "files": [shot] }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
-    let (_, said) = app.get("/items/SB-1/messages", &p.reporter).await;
+    let (_, said) = app.get("/items/AC-1/messages", &p.reporter).await;
     let first = &said["messages"][0];
     assert_eq!(first["from"], "reporter");
     assert_eq!(first["body"], "");
@@ -626,7 +626,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     let res = app
         .http
         .get(format!(
-            "{}/api/v1/items/SB-1/messages/{message_id}/files/0",
+            "{}/api/v1/items/AC-1/messages/{message_id}/files/0",
             app.url
         ))
         .bearer_auth(&p.tester)
@@ -645,7 +645,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     let res = app
         .http
         .get(format!(
-            "{}/api/v1/items/SB-1/messages/{message_id}/files/0",
+            "{}/api/v1/items/AC-1/messages/{message_id}/files/0",
             app.url
         ))
         .bearer_auth(&p.other_reporter)
@@ -665,7 +665,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     .await;
     let (status, message) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.reporter,
             json!({ "files": [pdf] }),
         )
@@ -675,7 +675,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     let res = app
         .http
         .get(format!(
-            "{}/api/v1/items/SB-1/messages/{id}/files/0",
+            "{}/api/v1/items/AC-1/messages/{id}/files/0",
             app.url
         ))
         .bearer_auth(&p.reporter)
@@ -696,7 +696,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.reporter,
             json!({ "body": " ", "files": [] }),
         )
@@ -704,7 +704,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, body) = app
         .post(
-            "/items/SB-1/messages",
+            "/items/AC-1/messages",
             &p.tester,
             json!({ "files": [shot] }),
         )
@@ -720,7 +720,7 @@ async fn screenshots_in_the_conversation(pool: PgPool) {
 async fn the_board_hears_a_card_start_and_stop_working(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let (status, first) = app.get("/orgs/SB/changes", &p.staff).await;
+    let (status, first) = app.get("/orgs/AC/changes", &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     let seen = first["version"].as_u64().unwrap();
 
@@ -730,7 +730,7 @@ async fn the_board_hears_a_card_start_and_stop_working(pool: PgPool) {
     let waiting = tokio::spawn(async move {
         let started = Instant::now();
         let body: Value = reqwest::Client::new()
-            .get(format!("{url}/api/v1/orgs/SB/changes?seen={seen}&wait=20"))
+            .get(format!("{url}/api/v1/orgs/AC/changes?seen={seen}&wait=20"))
             .bearer_auth(staff)
             .send()
             .await
@@ -749,11 +749,11 @@ async fn the_board_hears_a_card_start_and_stop_working(pool: PgPool) {
 
     // The card says a station waits, then that it runs, then nothing.
     let card = |list: &Value| list[0]["jobs"].clone();
-    let (_, list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(card(&list)[0]["station"], "triage");
     assert_eq!(card(&list)[0]["status"], "queued");
     let job = lease(&app, &p.runner).await.unwrap();
-    let (_, list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(card(&list)[0]["status"], "leased");
     submit(
         &app,
@@ -761,20 +761,20 @@ async fn the_board_hears_a_card_start_and_stop_working(pool: PgPool) {
         &artifact(&job.job, Verdict::NeedsHuman, "## Handover\nMoney."),
     )
     .await;
-    let (_, list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(card(&list), json!([]));
 
     // A board that saw an older count does not wait.
     let started = Instant::now();
     let (_, now) = app
         .get(
-            &format!("/orgs/SB/changes?seen={after_filing}&wait=20"),
+            &format!("/orgs/AC/changes?seen={after_filing}&wait=20"),
             &p.staff,
         )
         .await;
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(now["version"].as_u64().unwrap() > after_filing);
-    let (status, _) = app.get("/orgs/SB/changes", &p.other_reporter).await;
+    let (status, _) = app.get("/orgs/AC/changes", &p.other_reporter).await;
     assert_eq!(status, StatusCode::OK, "members of the org may listen");
 }
 
@@ -784,21 +784,21 @@ async fn staff_take_the_build_into_their_own_session(pool: PgPool) {
     let p = org(&app).await;
     common::accepted(&app, &p).await;
     let (status, item) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "build" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
     assert_eq!(item["jobs"][0]["station"], "build");
 
     let (status, _) = app
         .post(
-            "/items/SB-1/claim",
+            "/items/AC-1/claim",
             &p.reporter,
             json!({ "station": "build" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, claimed) = app
-        .post("/items/SB-1/claim", &p.staff, json!({ "station": "build" }))
+        .post("/items/AC-1/claim", &p.staff, json!({ "station": "build" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{claimed}");
     assert_eq!(claimed["lease_seconds"], 14_400);
@@ -811,18 +811,18 @@ async fn staff_take_the_build_into_their_own_session(pool: PgPool) {
     let token = claimed["job_token"].as_str().unwrap().to_owned();
 
     // The card says who has it; nobody else takes it meanwhile.
-    let (_, list) = app.get("/orgs/SB/items", &p.staff).await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
     assert_eq!(list[0]["jobs"][0]["status"], "leased");
     assert_eq!(list[0]["jobs"][0]["claimed"], true);
     assert_eq!(list[0]["jobs"][0]["by"], "sam@board.example");
     let (status, _) = app
-        .post("/items/SB-1/claim", &p.staff, json!({ "station": "build" }))
+        .post("/items/AC-1/claim", &p.staff, json!({ "station": "build" }))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let pusher = {
         let (_, r) = app
             .post(
-                "/orgs/SB/runners",
+                "/orgs/AC/runners",
                 &p.staff,
                 json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] }),
             )
@@ -859,7 +859,7 @@ async fn staff_take_the_build_into_their_own_session(pool: PgPool) {
     });
     let (status, body) = submit(&app, &leased, &built).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-1", &p.staff).await;
+    let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "build");
     assert!(kinds(&item).contains(&"claimed".to_owned()));
 
@@ -868,19 +868,19 @@ async fn staff_take_the_build_into_their_own_session(pool: PgPool) {
     file(&app, &p, &p.reporter, "Two").await;
     let (status, chat) = app
         .post(
-            "/items/SB-2/claim",
+            "/items/AC-2/claim",
             &p.staff,
             json!({ "station": "triage" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{chat}");
     let (status, plan) = app
-        .post("/items/SB-2/claim", &p.staff, json!({ "station": "plan" }))
+        .post("/items/AC-2/claim", &p.staff, json!({ "station": "plan" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{plan}");
     assert_eq!(plan["job"]["station"]["kind"], "plan");
     let (status, _) = app
-        .post("/items/SB-2/claim", &p.staff, json!({ "station": "spec" }))
+        .post("/items/AC-2/claim", &p.staff, json!({ "station": "spec" }))
         .await;
     assert_eq!(
         status,

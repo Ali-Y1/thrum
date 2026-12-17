@@ -1,12 +1,11 @@
 ---
 name: thrum
-description: How to drive the thrum board (called cairn until 2026-10-23) from this session with thrumctl, and how to answer a station's job here instead of a runner (one artifact per job, the sections each station writes, never merging). Use for any thrum or cairn item key (SB-1, CA-3) or when the person asks about the board.
+description: How to drive the thrum board from this session with thrumctl, and how to answer a station's job here instead of a runner (one artifact per job, the sections each station writes, never merging). Use for any thrum item key (AC-1, CA-3) or when the person asks about the board.
 ---
 
 # thrum from Claude Code
 
-thrum is the person's task board. It was called cairn until 2026-10-23: `cairnctl` and `/cairn:…` are now `thrumctl` and
-`/thrum:…`. Items move through seven columns: **Plan** (the chat validates the report, then the
+thrum is the person's task board. Items move through seven columns: **Plan** (the chat validates the report, then the
 plan; staff approve it) → **Spec** (staff approve it) → **Build** (branch and draft pull
 request) → **Review** (check, then review, once the pull request is ready) → **Test** (merged,
 on stage; a tester passes or fails it) → **Ship** (release notes; the release closes it) →
@@ -15,11 +14,11 @@ release, close) is an AI run inside a column; a column's stations run in order, 
 one before passed. Normally a runner does it; with this plugin the person's own session does,
 with them watching.
 
-`thrumctl` talks to the board. Keys may be typed `sb1`, `sb-1` or `SB-1`.
+`thrumctl` talks to the board. Keys may be typed `ac1`, `ac-1` or `AC-1`.
 
 | Command | Does |
 |---|---|
-| `thrumctl board [ORG] [--needs-you] [-q WORDS] [--priority P,…] [--label L,…] [--kind K,…] [--sort S] [--epic EPIC\|none]` | items by state (`-q` every word in the key, title or body; `--priority` any of them; `--label` all of them; `--kind` bug, feature, task, epic; `--sort` priority, newest, oldest, updated, key), with what is working on them; a split item's parts as rows under it; epics first, as cards; an epic's members stand in their columns tagged `[SB-4]` (the default) or, when you grouped it, are its card's rows and not listed again; `--epic EPIC` that epic and its members only, `--epic none` the items in no epic; `▶` marks what waits for you, by your role, and `--needs-you` (alias `--mine`) lists only those |
+| `thrumctl board [ORG] [--needs-you] [-q WORDS] [--priority P,…] [--label L,…] [--kind K,…] [--sort S] [--epic EPIC\|none]` | items by state (`-q` every word in the key, title or body; `--priority` any of them; `--label` all of them; `--kind` bug, feature, task, epic; `--sort` priority, newest, oldest, updated, key), with what is working on them; a split item's parts as rows under it; epics first, as cards; an epic's members stand in their columns tagged `[AC-4]` (the default) or, when you grouped it, are its card's rows and not listed again; `--epic EPIC` that epic and its members only, `--epic none` the items in no epic; `▶` marks what waits for you, by your role, and `--needs-you` (alias `--mine`) lists only those |
 | `thrumctl show KEY` | state, contract, latest artifact per station, moves, its parts' rows, its decisions and each station's thinking (staff), conversation |
 | `thrumctl related KEY` | the items like it, as its stations get them, with how alike; staff |
 | `thrumctl tune ORG [--start \| --accept ID \| --reject ID]` | related items tuning: the org's floor and identifier rule and the latest runs; start one, or accept or reject what one proposed; staff |
@@ -93,7 +92,7 @@ never put a value in a command, a file or a message.
    folder holds `secrets.env` (readable by the person alone). Load it only for the commands
    that need it, `set -a; . <dir>/secrets.env; set +a; <command>` in one shell call, and
    never `cat` it, print a value, or put one in a file, commit, message or your answer.
-   `cairnctl submit` takes their values out of the answer anyway (as they are, base64, hex,
+   `thrumctl submit` takes their values out of the answer anyway (as they are, base64, hex,
    URL-encoded, JSON-escaped) and deletes `secrets.env` once the answer is accepted. A
    runner's agent gets the same secrets as environment variables; a binary file holding one
    is refused.
@@ -115,10 +114,10 @@ never put a value in a command, a file or a message.
 ## Parts
 
 An item whose work needs several pull requests is split into **parts**. A part is a row of
-its item, keyed by the item's key and its number: **SB-11.1**, SB-11.2 (never a card of its
+its item, keyed by the item's key and its number: **AC-11.1**, AC-11.2 (never a card of its
 own; `thrumctl board` shows the rows under the item). Each part has one repository, its
-tasks, one branch (`thrum/sb-11.1`; `cairn/sb-11.1` when filed by an earlier version) and one pull
-request, and its own build, check and review; `thrumctl show SB-11.1` reads one. The parent follows its parts: it goes to Test once
+tasks, one branch (`thrum/ac-11.1`) and one pull
+request, and its own build, check and review; `thrumctl show AC-11.1` reads one. The parent follows its parts: it goes to Test once
 every part is merged, and a tester passes or fails it there. Build a part, never the parent;
 on a part, change only its repository, and do only its own tasks: the spec is the whole
 item's, the part's share is its tasks.
@@ -209,7 +208,7 @@ its CLAUDE.md and, when present, `.claude/skills/review/SKILL.md`.
 
 ## Epics
 
-An **epic** (kind `epic`, keyed like any item, `SB-25`) groups items of one project under one
+An **epic** (kind `epic`, keyed like any item, `AC-25`) groups items of one project under one
 goal: its body says the goal, the scope and what "done" means. Each member keeps its own
 plan, spec, build and stations; the epic runs none, has no conversation, and is never claimed,
 built or moved through the columns. It is **open** until every member is closed, then

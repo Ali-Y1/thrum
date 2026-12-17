@@ -14,34 +14,34 @@
     },
     {
       "name": "module",
-      "instructions": "Which part of the accounting product does this item concern? Choose the module the change or the fault lives in; none when it concerns no module of the product.",
+      "instructions": "Which part of the product does this item concern? Choose the module the change or the fault lives in; none when it concerns no module of the product.",
       "options": [
-        { "label": "mod-invoice", "criteria": "Invoices and their items: tickets, hotels, services, the customer receivable and the supplier payable of each item, serial numbers." },
-        { "label": "mod-refund", "criteria": "Refund notes and credit notes: refunding an invoice item to the customer and from the supplier." },
-        { "label": "mod-voucher", "criteria": "Vouchers: receipts, payments, credit and debit vouchers, expenses, journal entries, allocation and settlement." },
-        { "label": "mod-reports", "criteria": "Reports and dashboards: trial balance, ledgers, statements, profit and loss, balance sheet, cash flow, aging." },
-        { "label": "mod-accounts", "criteria": "The chart of accounts and sub-accounts: customers, suppliers, employees, account types and parents." },
+        { "label": "mod-billing", "criteria": "Invoices, subscriptions and plans: what a customer is charged, when, and the documents that say so." },
+        { "label": "mod-payments", "criteria": "Taking and returning money: checkout, payment methods, refunds, failed and disputed payments." },
+        { "label": "mod-orders", "criteria": "Orders and their lines: placing, changing, cancelling and fulfilling them, and their history." },
+        { "label": "mod-reports", "criteria": "Reports and dashboards: the figures, charts and lists people read to follow the business." },
+        { "label": "mod-accounts", "criteria": "Customer and user accounts: profiles, organizations and the people in them." },
         { "label": "mod-api", "criteria": "The public API and integrations other systems call: service accounts, endpoints, webhooks." },
-        { "label": "mod-setup", "criteria": "Company and organization setup: settings, currencies and exchange rates, branches, users, roles and permissions, plans." },
+        { "label": "mod-setup", "criteria": "Setup: settings, currencies, languages, users, roles and permissions, plans." },
         { "label": "mod-security", "criteria": "Security and privacy: sign-in, sessions, MFA, access control, data protection, audit logs." },
-        { "label": "mod-import", "criteria": "Importing data: legacy migration from a client's old system, spreadsheet and CSV imports." },
-        { "label": "mod-bank", "criteria": "Banks and cash: bank accounts, bank reconciliation, cash boxes." },
-        { "label": "mod-export", "criteria": "Exports: Excel, PDF and CSV downloads of lists and reports." },
+        { "label": "mod-import", "criteria": "Importing data: from another system, spreadsheet and CSV imports." },
+        { "label": "mod-integrations", "criteria": "Connections to outside services: email, payment providers, storage, single sign-on." },
+        { "label": "mod-export", "criteria": "Exports: spreadsheet, PDF and CSV downloads of lists and reports." },
         { "label": "none", "criteria": "No module of the product: tooling, process, infrastructure, or a general question." }
       ]
     }
   ],
   "priority": {
-    "instructions": "How soon should this item be worked on? The core modules are invoice, refund, voucher and reports; the others are side modules. Weigh what triage established with the reporter: whether money or data is wrong, and whether someone's work is blocked.",
+    "instructions": "How soon should this item be worked on? The core modules are billing, payments, orders and reports; the others are side modules. Weigh what triage established with the reporter: whether money or data is wrong, and whether someone's work is blocked.",
     "criteria": {
-      "urgent": "An error in invoices, refunds, vouchers or reports where money or data is wrong, or where a client's work is blocked.",
+      "urgent": "An error in billing, payments, orders or reports where money or data is wrong, or where a customer's work is blocked.",
       "high": "Any other error in a core module; an error in a side module that blocks someone's work; any security problem.",
       "normal": "A feature, suggestion or research in a core module; an error in a side module that blocks nobody.",
       "low": "A feature or suggestion in a side module; research outside the core modules."
     }
   },
   "thinking": {
-    "instructions": "How hard is this item to plan, specify, build and review? Judge the size of the change, how many parts of the system it touches, and how much accounting reasoning (money, ledger postings, exchange rates) it needs.",
+    "instructions": "How hard is this item to plan, specify, build and review? Judge the size of the change, how many parts of the system it touches, and how much reasoning about money or data consistency it needs.",
     "complexity": [
       {
         "level": "trivial",
@@ -65,7 +65,7 @@
       },
       {
         "level": "involved",
-        "criteria": "A change across a module or two, a migration, or logic with several cases; some money or ledger reasoning.",
+        "criteria": "A change across a module or two, a migration, or logic with several cases; some reasoning about money or data consistency.",
         "stations": {
           "plan": { "model": "opus", "effort": "high" },
           "spec": { "model": "opus", "effort": "high" },
@@ -75,7 +75,7 @@
       },
       {
         "level": "complex",
-        "criteria": "A change across both repositories or many modules, ledger postings, exchange rates or settlement, or a design decision with lasting effects.",
+        "criteria": "A change across several repositories or many modules, money that moves between accounts, currencies, or a design decision with lasting effects.",
         "stations": {
           "plan": { "model": "opus", "effort": "xhigh" },
           "spec": { "model": "opus", "effort": "xhigh" },

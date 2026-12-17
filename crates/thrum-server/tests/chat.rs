@@ -22,7 +22,7 @@ use sqlx::PgPool;
 /// another's logins under load. Four at a time is enough to keep it quick.
 static AT_ONCE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
-fn sb_file() -> Value {
+fn ac_file() -> Value {
     serde_json::from_str(include_str!("../../../docs/examples/chat-example.json")).unwrap()
 }
 
@@ -34,7 +34,7 @@ async fn with_chat(app: &TestApp, p: &Org, file: Value) {
 }
 
 async fn new_chat(app: &TestApp, token: &str) -> String {
-    let (status, chat) = app.post("/orgs/SB/chats", token, json!({})).await;
+    let (status, chat) = app.post("/orgs/AC/chats", token, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{chat}");
     chat["id"].as_str().unwrap().to_owned()
 }
@@ -111,16 +111,16 @@ async fn the_chat_file_is_staffs_and_refused_whole(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let (status, _) = app.get("/orgs/SB/chat", &p.staff).await;
+    let (status, _) = app.get("/orgs/AC/chat", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let mut bad = sb_file();
+    let mut bad = ac_file();
     bad["models"]["claude-opus-5-5"] =
         json!({ "input_per_mtok": "15.00", "output_per_mtok": "75.00" });
     bad["tiers"][2]["model"] = json!("claude-opus-5-5");
     bad["actions"]["reporter"] = json!(["file_item", "priority"]);
     bad["limits"]["timezone"] = json!("Mars/Olympus");
-    let (status, body) = app.put("/orgs/SB/chat", &p.staff, bad).await;
+    let (status, body) = app.put("/orgs/AC/chat", &p.staff, bad).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         body["details"],
@@ -132,10 +132,10 @@ async fn the_chat_file_is_staffs_and_refused_whole(pool: PgPool) {
         ])
     );
 
-    let (status, _) = app.put("/orgs/SB/chat", &p.reporter, sb_file()).await;
+    let (status, _) = app.put("/orgs/AC/chat", &p.reporter, ac_file()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    with_chat(&app, &p, sb_file()).await;
-    let (status, view) = app.get("/orgs/SB/chat", &p.staff).await;
+    with_chat(&app, &p, ac_file()).await;
+    let (status, view) = app.get("/orgs/AC/chat", &p.staff).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["version"], 1);
     assert_eq!(
@@ -144,15 +144,15 @@ async fn the_chat_file_is_staffs_and_refused_whole(pool: PgPool) {
     );
     assert_eq!(view["key"], false);
     assert_eq!(view["created_by"], "sam@board.example");
-    let (status, _) = app.get("/orgs/SB/chat", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/chat", &p.reporter).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Removed: 204, and the org has no chat.
-    let (status, _) = app.put("/orgs/SB/chat", &p.staff, Value::Null).await;
+    let (status, _) = app.put("/orgs/AC/chat", &p.staff, Value::Null).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = app.get("/orgs/SB/chat", &p.staff).await;
+    let (status, _) = app.get("/orgs/AC/chat", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -161,21 +161,21 @@ async fn a_chat_is_its_owners_alone(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let (status, _) = app.post("/orgs/SB/chats", &p.reporter, json!({})).await;
+    let (status, _) = app.post("/orgs/AC/chats", &p.reporter, json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "no chat file, no chat");
-    let mut staff_only = sb_file();
+    let mut staff_only = ac_file();
     staff_only["roles"] = json!(["staff"]);
     with_chat(&app, &p, staff_only).await;
-    let (status, _) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (status, _) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,
         "a role the file does not list"
     );
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
 
     let chat = new_chat(&app, &p.reporter).await;
-    let (status, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (status, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(list["chats"].as_array().unwrap().len(), 1);
     assert_eq!(list["allowed"], true);
@@ -190,7 +190,7 @@ async fn a_chat_is_its_owners_alone(pool: PgPool) {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = say(&app, other, &chat, "hello").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        let (status, list) = app.get("/orgs/SB/chats", other).await;
+        let (status, list) = app.get("/orgs/AC/chats", other).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(list["chats"], json!([]));
     }
@@ -217,7 +217,7 @@ async fn a_turn_is_leased_answered_and_shown(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let chat = new_chat(&app, &p.reporter).await;
     let (status, mine) = say(
         &app,
@@ -247,7 +247,7 @@ async fn a_turn_is_leased_answered_and_shown(pool: PgPool) {
     // No key: the file's default, at once.
     assert_eq!(turn["model"], "claude-sonnet-5-5");
     assert_eq!(turn["effort"], "medium");
-    assert_eq!(turn["org"], "SB");
+    assert_eq!(turn["org"], "AC");
     assert_eq!(turn["owner"]["role"], "reporter");
     assert_eq!(turn["owner"]["space"]["name"], "Acme");
     assert_eq!(
@@ -332,11 +332,11 @@ async fn a_turn_is_leased_answered_and_shown(pool: PgPool) {
         .await;
     assert_eq!(bodies(&after).len(), 1);
     assert_eq!(after["changed"], false);
-    let (_, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(list["today"]["spent_usd_micros"], 1200);
-    let (_, sb) = app.get("/orgs/SB", &p.staff).await;
+    let (_, ac) = app.get("/orgs/AC", &p.staff).await;
     assert_eq!(
-        sb["spent_this_month_usd_micros"], 1200,
+        ac["spent_this_month_usd_micros"], 1200,
         "chat spend counts in the month"
     );
 
@@ -363,10 +363,10 @@ async fn the_long_poll_wakes_on_a_reply_and_on_a_decided_proposal(pool: PgPool) 
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     file(&app, &p, &p.reporter, "Invoice totals wrong").await;
     let chat = new_chat(&app, &p.reporter).await;
-    say(&app, &p.reporter, &chat, "Add a note to SB-1").await;
+    say(&app, &p.reporter, &chat, "Add a note to AC-1").await;
     let last = messages(&app, &p.reporter, &chat).await["messages"][0]["id"]
         .as_i64()
         .unwrap();
@@ -394,7 +394,7 @@ async fn the_long_poll_wakes_on_a_reply_and_on_a_decided_proposal(pool: PgPool) 
         &app,
         &turn,
         &token,
-        json!({ "kind": "say", "item": "SB-1", "body": "It is the VAT column." }),
+        json!({ "kind": "say", "item": "AC-1", "body": "It is the VAT column." }),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{proposal}");
@@ -444,7 +444,7 @@ async fn a_reporters_chat_token_reads_as_the_reporter_and_writes_nothing(pool: P
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let own = file(&app, &p, &p.reporter, "Acme's invoice").await;
     let globex = file(&app, &p, &p.other_reporter, "Globex's refund").await;
     let internal = file(&app, &p, &p.staff, "Internal clean-up").await;
@@ -468,7 +468,7 @@ async fn a_reporters_chat_token_reads_as_the_reporter_and_writes_nothing(pool: P
         let (status, _) = app.get(&format!("/items/{hidden}"), &token).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     }
-    let (status, list) = app.get("/orgs/SB/items", &token).await;
+    let (status, list) = app.get("/orgs/AC/items", &token).await;
     assert_eq!(status, StatusCode::OK);
     let keys: Vec<&str> = list
         .as_array()
@@ -477,7 +477,7 @@ async fn a_reporters_chat_token_reads_as_the_reporter_and_writes_nothing(pool: P
         .map(|i| i["key"].as_str().unwrap())
         .collect();
     assert_eq!(keys, [own.as_str()]);
-    let (status, _) = app.get("/orgs/SB/chat", &token).await;
+    let (status, _) = app.get("/orgs/AC/chat", &token).await;
     assert_eq!(
         status,
         StatusCode::FORBIDDEN,
@@ -504,7 +504,7 @@ async fn a_reporters_chat_token_reads_as_the_reporter_and_writes_nothing(pool: P
         .iter()
         .map(|m| m["org"].as_str().unwrap())
         .collect();
-    assert_eq!(orgs, ["SB"]);
+    assert_eq!(orgs, ["AC"]);
     let (_, orgs) = app.get("/orgs", &token).await;
     assert_eq!(orgs.as_array().unwrap().len(), 1);
     let (_, me) = app.get("/me", &p.reporter).await;
@@ -518,7 +518,7 @@ async fn a_reporters_chat_token_reads_as_the_reporter_and_writes_nothing(pool: P
     for (method, path, body) in [
         (
             Method::POST,
-            "/orgs/SB/items".to_owned(),
+            "/orgs/AC/items".to_owned(),
             json!({ "title": "t", "kind": "bug" }),
         ),
         (
@@ -531,14 +531,14 @@ async fn a_reporters_chat_token_reads_as_the_reporter_and_writes_nothing(pool: P
             format!("/chats/{chat}/messages"),
             json!({ "body": "hi" }),
         ),
-        (Method::POST, "/orgs/SB/chats".to_owned(), json!({})),
+        (Method::POST, "/orgs/AC/chats".to_owned(), json!({})),
         (
             Method::PATCH,
             format!("/chats/{chat}"),
             json!({ "title": "x" }),
         ),
         (Method::DELETE, format!("/chats/{chat}"), Value::Null),
-        (Method::PUT, "/orgs/SB/chat".to_owned(), sb_file()),
+        (Method::PUT, "/orgs/AC/chat".to_owned(), ac_file()),
     ] {
         let (status, body) = app.call(method.clone(), &path, &token, Some(body)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
@@ -551,7 +551,7 @@ async fn a_chat_token_cannot_read_or_change_its_owners_account_security(pool: Pg
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let chat = new_chat(&app, &p.reporter).await;
     say(&app, &p.reporter, &chat, "What is mine?").await;
     let (_, token) = lease_chat(&app, &p.runner).await.expect("a leased turn");
@@ -570,12 +570,12 @@ async fn an_admins_chat_token_reaches_its_chats_org_only(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     org_with(&app, json!({ "key": "XY", "name": "Other books" })).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let chat = new_chat(&app, &app.admin).await;
     say(&app, &app.admin, &chat, "Anything urgent?").await;
     let (turn, token) = lease_chat(&app, &p.runner).await.unwrap();
     assert_eq!(turn["owner"]["role"], "staff");
-    let (status, _) = app.get("/orgs/SB/runners", &token).await;
+    let (status, _) = app.get("/orgs/AC/runners", &token).await;
     assert_eq!(status, StatusCode::OK, "staff's reads, as for the admin");
     for path in ["/orgs/XY", "/orgs/XY/items", "/orgs/XY/runners"] {
         let (status, _) = app.get(path, &token).await;
@@ -594,7 +594,7 @@ async fn proposals_run_as_their_owner_once_confirmed(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let own = file(&app, &p, &p.reporter, "Acme's invoice").await["key"]
         .as_str()
         .unwrap()
@@ -604,7 +604,7 @@ async fn proposals_run_as_their_owner_once_confirmed(pool: PgPool) {
         .unwrap()
         .to_owned();
     let chat = new_chat(&app, &p.reporter).await;
-    say(&app, &p.reporter, &chat, "File a refund bug and note SB-1").await;
+    say(&app, &p.reporter, &chat, "File a refund bug and note AC-1").await;
     let (turn, token) = lease_chat(&app, &p.runner).await.unwrap();
 
     let (status, refused) = propose(
@@ -751,7 +751,7 @@ async fn a_confirmation_uses_the_owners_access_now(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let item = file(&app, &p, &p.reporter, "Acme's invoice").await["key"]
         .as_str()
         .unwrap()
@@ -770,7 +770,7 @@ async fn a_confirmation_uses_the_owners_access_now(pool: PgPool) {
         &app,
         &turn,
         &token,
-        json!({ "kind": "labels", "item": item, "add": ["mod-invoice"] }),
+        json!({ "kind": "labels", "item": item, "add": ["mod-billing"] }),
     )
     .await;
     reply(&app, &turn, &token, json!({ "body": "Two changes." })).await;
@@ -822,7 +822,7 @@ async fn caps_refuse_a_message_with_a_board_line(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    let mut f = sb_file();
+    let mut f = ac_file();
     f["limits"]["daily_usd_micros_per_user"] = json!(1000);
     with_chat(&app, &p, f).await;
     let chat = new_chat(&app, &p.reporter).await;
@@ -842,14 +842,14 @@ async fn caps_refuse_a_message_with_a_board_line(pool: PgPool) {
         why.starts_with("You reached today's chat limit ($0.0015 of $0.001); it resets at "),
         "{why}"
     );
-    let zone = sb_file()["limits"]["timezone"].as_str().unwrap().to_owned();
+    let zone = ac_file()["limits"]["timezone"].as_str().unwrap().to_owned();
     assert!(why.ends_with(&format!(" 00:00 {zone}.")), "{why}");
     let page = messages(&app, &p.reporter, &chat).await;
     assert_eq!(
         bodies(&page).last().unwrap(),
         &("board".to_owned(), why.to_owned())
     );
-    let (_, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(list["allowed"], false);
     // Another person's day is their own.
     let theirs = new_chat(&app, &p.tester).await;
@@ -857,7 +857,7 @@ async fn caps_refuse_a_message_with_a_board_line(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
 
     // The org's monthly cap counts chat spend.
-    app.sql("UPDATE orgs SET monthly_cap_usd_micros = 1000 WHERE key = 'SB'")
+    app.sql("UPDATE orgs SET monthly_cap_usd_micros = 1000 WHERE key = 'AC'")
         .await;
     let staffs = new_chat(&app, &p.staff).await;
     let (status, refused) = say(&app, &p.staff, &staffs, "Hi").await;
@@ -873,7 +873,7 @@ async fn lost_and_unclaimed_turns_end_with_a_board_line(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let chat = new_chat(&app, &p.reporter).await;
     say(&app, &p.reporter, &chat, "Hello").await;
     let (turn, token) = lease_chat(&app, &p.runner).await.unwrap();
@@ -888,7 +888,7 @@ async fn lost_and_unclaimed_turns_end_with_a_board_line(pool: PgPool) {
     let expire = "UPDATE chat_turns SET lease_expires_at = now() - interval '1 second' WHERE status = 'leased'";
     app.sql(expire).await;
     // The expired lease's token is dead at once.
-    let (status, _) = app.get("/orgs/SB/items", &token).await;
+    let (status, _) = app.get("/orgs/AC/items", &token).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     thrum_server::tick(&app.state).await.unwrap();
     let (turn2, _) = lease_chat(&app, &p.builder).await.expect("retried once");
@@ -939,7 +939,7 @@ async fn an_urgent_job_queued_first_goes_before_a_turn(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     file(&app, &p, &p.staff, "Prod is down").await;
     app.sql("UPDATE items SET priority = 'urgent'").await;
     let chat = new_chat(&app, &p.staff).await;
@@ -1003,7 +1003,7 @@ async fn jev_picks_the_tier_and_its_cost_counts(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let (app, jev) = spawn_jev(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     *jev.answer.lock().unwrap() = (
         200,
         json!({ "answers": { "complexity": { "type": "score", "confidence": 0.8,
@@ -1053,7 +1053,7 @@ async fn jev_picks_the_tier_and_its_cost_counts(pool: PgPool) {
     let (turn, _) = lease_after_jev(&app, &p.runner).await;
     assert_eq!(turn["model"], "claude-sonnet-5-5");
     assert_eq!(turn["effort"], "medium");
-    let (_, view) = app.get("/orgs/SB/chat", &p.staff).await;
+    let (_, view) = app.get("/orgs/AC/chat", &p.staff).await;
     assert_eq!(view["key"], true);
 }
 
@@ -1062,9 +1062,9 @@ async fn the_first_answer_names_the_chat_and_a_rename_is_kept(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let (status, created) = app
-        .post("/orgs/SB/chats", &p.reporter, json!({ "title": "  " }))
+        .post("/orgs/AC/chats", &p.reporter, json!({ "title": "  " }))
         .await;
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["title"], Value::Null, "a blank title is no title");
@@ -1076,7 +1076,7 @@ async fn the_first_answer_names_the_chat_and_a_rename_is_kept(pool: PgPool) {
         "What is the state of my invoice bug?",
     )
     .await;
-    let (_, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(list["chats"][0]["title"], Value::Null);
 
     let (turn, token) = lease_chat(&app, &p.runner).await.unwrap();
@@ -1110,7 +1110,7 @@ async fn the_first_answer_names_the_chat_and_a_rename_is_kept(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{answered}");
     let (_, view) = app.get(&format!("/chats/{chat}"), &p.reporter).await;
     assert_eq!(view["title"], "Invoice bug state", "trimmed");
-    let (_, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(list["chats"][0]["title"], "Invoice bug state");
 
     // Named once: a later answer's title does not replace it.
@@ -1169,7 +1169,7 @@ async fn a_proposal_records_its_items_title_and_value_before(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let item = file(&app, &p, &p.reporter, "Acme's invoice").await;
     let key = item["key"].as_str().unwrap().to_owned();
     let state = item["state"].as_str().unwrap().to_owned();
@@ -1185,7 +1185,7 @@ async fn a_proposal_records_its_items_title_and_value_before(pool: PgPool) {
         .post(
             &format!("/items/{key}/labels"),
             &p.staff,
-            json!({ "add": ["error", "mod-invoice"] }),
+            json!({ "add": ["error", "mod-billing"] }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -1203,8 +1203,8 @@ async fn a_proposal_records_its_items_title_and_value_before(pool: PgPool) {
             json!({ "priority": "normal" }),
         ),
         (
-            json!({ "kind": "labels", "item": key, "add": ["mod-refund"], "remove": ["error"] }),
-            json!({ "labels": ["error", "mod-invoice"] }),
+            json!({ "kind": "labels", "item": key, "add": ["mod-payments"], "remove": ["error"] }),
+            json!({ "labels": ["error", "mod-billing"] }),
         ),
         (
             json!({ "kind": "say", "item": key, "body": "Looking at it." }),
@@ -1260,7 +1260,7 @@ async fn model_effort_and_cost_are_staffs_only(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     for (owner, staff) in [(&p.reporter, false), (&p.tester, false), (&p.staff, true)] {
         let chat = new_chat(&app, owner).await;
         say(&app, owner, &chat, "Anything about refunds?").await;
@@ -1275,7 +1275,7 @@ async fn model_effort_and_cost_are_staffs_only(pool: PgPool) {
         assert_eq!(status, StatusCode::OK);
         let page = messages(&app, owner, &chat).await;
         let (_, view) = app.get(&format!("/chats/{chat}"), owner).await;
-        let (_, list) = app.get("/orgs/SB/chats", owner).await;
+        let (_, list) = app.get("/orgs/AC/chats", owner).await;
         let shown = [
             page["messages"][1].clone(),
             view["last_message"].clone(),
@@ -1335,7 +1335,7 @@ async fn answered(app: &TestApp, p: &Org, owner: &str, chat: &str, cost: u64) ->
 }
 
 fn limited(messages: u64, chat_usd: u64) -> Value {
-    let mut f = sb_file();
+    let mut f = ac_file();
     f["limits"]["max_messages_per_chat"] = json!(messages);
     f["limits"]["max_usd_micros_per_chat"] = json!(chat_usd);
     f
@@ -1370,7 +1370,7 @@ async fn a_chat_takes_as_many_messages_as_its_limit(pool: PgPool) {
     let (_, view) = app.get(&format!("/chats/{chat}"), &p.reporter).await;
     assert_eq!(view["person_messages"], 2);
     assert_eq!(view["spent_usd_micros"], 200);
-    let (_, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(list["limits"]["max_messages_per_chat"], 2);
     assert_eq!(
         list["allowed"], true,
@@ -1414,7 +1414,7 @@ async fn a_turns_ceiling_is_the_least_its_limits_leave(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     // The day has less left than the chat.
-    let mut f = sb_file();
+    let mut f = ac_file();
     f["limits"]["daily_usd_micros_per_user"] = json!(1_500_000);
     with_chat(&app, &p, f.clone()).await;
     let chat = new_chat(&app, &p.reporter).await;
@@ -1442,9 +1442,9 @@ async fn staff_set_a_members_limits_over_the_files(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();
     let app = spawn(pool).await;
     let p = org(&app).await;
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     let ana = member_id(&app, &p, "ana@acme.example").await;
-    let path = format!("/orgs/SB/members/{ana}/chat-limits");
+    let path = format!("/orgs/AC/members/{ana}/chat-limits");
     let (status, view) = app.get(&path, &p.staff).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(
@@ -1478,10 +1478,10 @@ async fn staff_set_a_members_limits_over_the_files(pool: PgPool) {
     assert!(view["updated_at"].is_string());
 
     // Hers apply to her chats; the tester keeps the file's.
-    let (_, list) = app.get("/orgs/SB/chats", &p.reporter).await;
+    let (_, list) = app.get("/orgs/AC/chats", &p.reporter).await;
     assert_eq!(list["limits"]["max_messages_per_chat"], 1);
     assert_eq!(list["today"]["cap_usd_micros"], 0, "0 is no daily cap");
-    let (_, theirs) = app.get("/orgs/SB/chats", &p.tester).await;
+    let (_, theirs) = app.get("/orgs/AC/chats", &p.tester).await;
     assert_eq!(theirs["limits"]["max_messages_per_chat"], 30);
     let chat = new_chat(&app, &p.reporter).await;
     answered(&app, &p, &p.reporter, &chat, 100).await;
@@ -1529,10 +1529,10 @@ async fn a_members_limits_are_staffs_and_this_orgs(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
     let ana = member_id(&app, &p, "ana@acme.example").await;
-    let path = format!("/orgs/SB/members/{ana}/chat-limits");
+    let path = format!("/orgs/AC/members/{ana}/chat-limits");
     let (status, _) = app.get(&path, &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "no chat file, no limits");
-    with_chat(&app, &p, sb_file()).await;
+    with_chat(&app, &p, ac_file()).await;
     for token in [&p.reporter, &p.tester] {
         let (status, _) = app.get(&path, token).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -1541,7 +1541,7 @@ async fn a_members_limits_are_staffs_and_this_orgs(pool: PgPool) {
             .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
-    // Another org's member, and nobody at all, are not SB's.
+    // Another org's member, and nobody at all, are not AC's.
     let (status, created) = app
         .post("/orgs", &app.admin, json!({ "key": "OT", "name": "Other" }))
         .await;
@@ -1558,7 +1558,7 @@ async fn a_members_limits_are_staffs_and_this_orgs(pool: PgPool) {
     let zed = zed["user"]["id"].as_str().unwrap().to_owned();
     let nobody = "00000000-0000-0000-0000-000000000042".to_owned();
     for id in [zed, nobody] {
-        let path = format!("/orgs/SB/members/{id}/chat-limits");
+        let path = format!("/orgs/AC/members/{id}/chat-limits");
         let (status, _) = app.get(&path, &p.staff).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = app

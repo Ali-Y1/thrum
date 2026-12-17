@@ -439,7 +439,7 @@ mod tests {
             part_of: None,
             in_epic: None,
             wont_do: false,
-            org: "SB",
+            org: "AC",
             project: "main",
             space: None,
         }
@@ -525,22 +525,22 @@ mod tests {
 
     #[test]
     fn an_item_joins_one_epic_of_its_own_project() {
-        let epic = side("SB-25", true);
-        assert_eq!(check_membership(&epic, &side("SB-4", false), false), Ok(()));
+        let epic = side("AC-25", true);
+        assert_eq!(check_membership(&epic, &side("AC-4", false), false), Ok(()));
         // Joining the epic it is in again breaks nothing.
         let member = Linked {
-            in_epic: Some("SB-25"),
-            ..side("SB-4", false)
+            in_epic: Some("AC-25"),
+            ..side("AC-4", false)
         };
         assert_eq!(check_membership(&epic, &member, false), Ok(()));
         // In another epic: refused, unless staff move it with a reason.
         let elsewhere = Linked {
-            in_epic: Some("SB-30"),
-            ..side("SB-4", false)
+            in_epic: Some("AC-30"),
+            ..side("AC-4", false)
         };
         let rule4 = MembershipError::AlreadyInEpic {
-            item: "SB-4".to_owned(),
-            epic: "SB-30".to_owned(),
+            item: "AC-4".to_owned(),
+            epic: "AC-30".to_owned(),
         };
         assert_eq!(
             check_membership(&epic, &elsewhere, false),
@@ -548,7 +548,7 @@ mod tests {
         );
         assert_eq!(
             rule4.to_string(),
-            "SB-4 already belongs to SB-30: give a reason to move it, or take it out of SB-30 first"
+            "AC-4 already belongs to AC-30: give a reason to move it, or take it out of AC-30 first"
         );
         assert_eq!(check_membership(&epic, &elsewhere, true), Ok(()));
     }
@@ -561,34 +561,34 @@ mod tests {
         // in another project.
         let target = Linked {
             project: "web",
-            ..side("SB-3", false)
+            ..side("AC-3", false)
         };
         let item = Linked {
             epic: true,
-            part_of: Some("SB-11"),
-            in_epic: Some("SB-30"),
-            ..side("SB-11.1", false)
+            part_of: Some("AC-11"),
+            in_epic: Some("AC-30"),
+            ..side("AC-11.1", false)
         };
         assert_eq!(
             check_membership(&target, &item, false),
             Err(vec![
                 NotAnEpic {
-                    target: "SB-3".to_owned()
+                    target: "AC-3".to_owned()
                 },
                 Nesting {
-                    item: "SB-11.1".to_owned()
+                    item: "AC-11.1".to_owned()
                 },
                 Part {
-                    item: "SB-11.1".to_owned(),
-                    parent: "SB-11".to_owned()
+                    item: "AC-11.1".to_owned(),
+                    parent: "AC-11".to_owned()
                 },
                 AlreadyInEpic {
-                    item: "SB-11.1".to_owned(),
-                    epic: "SB-30".to_owned()
+                    item: "AC-11.1".to_owned(),
+                    epic: "AC-30".to_owned()
                 },
                 OtherProject {
-                    item: "SB-11.1".to_owned(),
-                    epic: "SB-3".to_owned()
+                    item: "AC-11.1".to_owned(),
+                    epic: "AC-3".to_owned()
                 },
             ])
         );
@@ -600,10 +600,10 @@ mod tests {
             ..side("XX-1", true)
         };
         assert_eq!(
-            check_membership(&epic, &side("SB-4", false), true),
+            check_membership(&epic, &side("AC-4", false), true),
             Err(vec![
                 OtherOrg {
-                    item: "SB-4".to_owned(),
+                    item: "AC-4".to_owned(),
                     epic: "XX-1".to_owned()
                 },
                 WontDo {
@@ -613,11 +613,11 @@ mod tests {
         );
         assert_eq!(
             Part {
-                item: "SB-11.1".to_owned(),
-                parent: "SB-11".to_owned()
+                item: "AC-11.1".to_owned(),
+                parent: "AC-11".to_owned()
             }
             .to_string(),
-            "SB-11.1 is a part of SB-11: SB-11 joins the epic instead"
+            "AC-11.1 is a part of AC-11: AC-11 joins the epic instead"
         );
     }
 
@@ -625,17 +625,17 @@ mod tests {
     fn an_epic_in_a_space_holds_its_space_and_internal_items() {
         let epic = Linked {
             space: Some("acme"),
-            ..side("SB-50", true)
+            ..side("AC-50", true)
         };
         let of = |space| Linked {
             space,
-            ..side("SB-4", false)
+            ..side("AC-4", false)
         };
         assert_eq!(check_membership(&epic, &of(Some("acme")), false), Ok(()));
         assert_eq!(check_membership(&epic, &of(None), false), Ok(()));
         let other = MembershipError::OtherSpace {
-            item: "SB-4".to_owned(),
-            epic: "SB-50".to_owned(),
+            item: "AC-4".to_owned(),
+            epic: "AC-50".to_owned(),
         };
         assert_eq!(
             check_membership(&epic, &of(Some("globex")), false),
@@ -643,12 +643,12 @@ mod tests {
         );
         assert_eq!(
             other.to_string(),
-            "SB-4 is in another space than SB-50: an epic in a space holds that space's items \
+            "AC-4 is in another space than AC-50: an epic in a space holds that space's items \
              and internal ones"
         );
         // An internal epic holds any space's items.
         assert_eq!(
-            check_membership(&side("SB-25", true), &of(Some("globex")), false),
+            check_membership(&side("AC-25", true), &of(Some("globex")), false),
             Ok(())
         );
         // In order: after another project, before won't do.
@@ -664,12 +664,12 @@ mod tests {
             check_membership(&closed, &elsewhere, false),
             Err(vec![
                 MembershipError::OtherProject {
-                    item: "SB-4".to_owned(),
-                    epic: "SB-50".to_owned()
+                    item: "AC-4".to_owned(),
+                    epic: "AC-50".to_owned()
                 },
                 other,
                 MembershipError::WontDo {
-                    epic: "SB-50".to_owned()
+                    epic: "AC-50".to_owned()
                 },
             ])
         );
@@ -679,11 +679,11 @@ mod tests {
     fn an_item_moves_space_unless_a_part_or_its_epic_says_no() {
         use SpaceError::*;
         let item = Spaced {
-            key: "SB-4",
+            key: "AC-4",
             space: None,
         };
         let epic = |space| Spaced {
-            key: "SB-50",
+            key: "AC-50",
             space,
         };
         // Free: no epic, an internal epic, the epic's own space, internal.
@@ -703,26 +703,26 @@ mod tests {
         assert_eq!(
             check_space(&item, None, Some("globex"), Some(&epic(Some("acme"))), &[]),
             Err(vec![EpicElsewhere {
-                item: "SB-4".to_owned(),
-                epic: "SB-50".to_owned()
+                item: "AC-4".to_owned(),
+                epic: "AC-50".to_owned()
             }])
         );
         // An epic: every member of another space is named; internal members never are.
         let members = [
             Spaced {
-                key: "SB-1",
+                key: "AC-1",
                 space: Some("acme"),
             },
             Spaced {
-                key: "SB-2",
+                key: "AC-2",
                 space: None,
             },
             Spaced {
-                key: "SB-3",
+                key: "AC-3",
                 space: Some("globex"),
             },
             Spaced {
-                key: "SB-5",
+                key: "AC-5",
                 space: Some("initech"),
             },
         ];
@@ -731,35 +731,35 @@ mod tests {
             check_space(&e, None, Some("acme"), None, &members),
             Err(vec![
                 MemberElsewhere {
-                    epic: "SB-50".to_owned(),
-                    member: "SB-3".to_owned()
+                    epic: "AC-50".to_owned(),
+                    member: "AC-3".to_owned()
                 },
                 MemberElsewhere {
-                    epic: "SB-50".to_owned(),
-                    member: "SB-5".to_owned()
+                    epic: "AC-50".to_owned(),
+                    member: "AC-5".to_owned()
                 },
             ])
         );
         assert_eq!(check_space(&e, None, None, None, &members), Ok(()));
         // A part: refused, even to internal; listed first.
         let part = Spaced {
-            key: "SB-11.1",
+            key: "AC-11.1",
             space: Some("acme"),
         };
         assert_eq!(
-            check_space(&part, Some("SB-11"), None, None, &[]),
+            check_space(&part, Some("AC-11"), None, None, &[]),
             Err(vec![Part {
-                item: "SB-11.1".to_owned(),
-                parent: "SB-11".to_owned()
+                item: "AC-11.1".to_owned(),
+                parent: "AC-11".to_owned()
             }])
         );
         assert_eq!(
             Part {
-                item: "SB-11.1".to_owned(),
-                parent: "SB-11".to_owned()
+                item: "AC-11.1".to_owned(),
+                parent: "AC-11".to_owned()
             }
             .to_string(),
-            "SB-11.1 is a part of SB-11: a part is in its item's space; set SB-11's"
+            "AC-11.1 is a part of AC-11: a part is in its item's space; set AC-11's"
         );
     }
 

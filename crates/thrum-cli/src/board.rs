@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// An item key as people type it: `sb1`, `sb-1` and `SB-1` are all `SB-1`.
+/// An item key as people type it: `ac1`, `ac-1` and `AC-1` are all `AC-1`.
 pub fn normalize_key(text: &str) -> String {
     let t = text.trim().to_uppercase();
     if t.contains('-') {
@@ -91,7 +91,7 @@ pub enum EpicFilter {
     All,
     /// `--epic none`: the items in no epic, and no epic cards.
     None,
-    /// `--epic SB-25`: that epic's card and its members in their columns.
+    /// `--epic AC-25`: that epic's card and its members in their columns.
     One(String),
 }
 

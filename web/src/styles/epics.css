@@ -78,7 +78,7 @@
   min-width: 0;
   flex: 1 1 auto;
 }
-/* ADR-0041: the epic's colour, a small square before its key. */
+/* The epic's colour, a small square before its key. */
 .epic-swatch {
   display: inline-block;
 }

@@ -79,7 +79,7 @@ pub fn tools(reach: &Reach) -> Value {
             "description": read,
             "inputSchema": {
                 "type": "object",
-                "properties": { "key": { "type": "string", "description": "The item's key, e.g. SB-12." } },
+                "properties": { "key": { "type": "string", "description": "The item's key, e.g. AC-12." } },
                 "required": ["key"],
             },
         }),
@@ -392,7 +392,7 @@ mod tests {
                 "mcp__thrum__list_decisions"
             ]
         );
-        assert_eq!(urlencoding_key("SB-1.2/../x"), "SB-1.2..x");
+        assert_eq!(urlencoding_key("AC-1.2/../x"), "AC-1.2..x");
     }
 
     fn names(listed: &Value) -> Vec<String> {
@@ -406,15 +406,15 @@ mod tests {
 
     #[test]
     fn a_chat_turn_searches_and_reads_through_the_persons_endpoints() {
-        let c = chat_config("/usr/bin/thrum-runner", "https://board", "SB", "chat-t");
+        let c = chat_config("/usr/bin/thrum-runner", "https://board", "AC", "chat-t");
         let s = &c["mcpServers"]["thrum"];
         assert_eq!(s["args"], json!(["mcp"]));
         assert_eq!(
             s["env"],
-            json!({ "THRUM_SERVER": "https://board", "THRUM_CHAT_ORG": "SB", "THRUM_CHAT_TOKEN": "chat-t" })
+            json!({ "THRUM_SERVER": "https://board", "THRUM_CHAT_ORG": "AC", "THRUM_CHAT_TOKEN": "chat-t" })
         );
         assert_eq!(
-            names(&tools(&Reach::Chat("SB".to_owned()))),
+            names(&tools(&Reach::Chat("AC".to_owned()))),
             [SEARCH, READ],
             "no decisions: staff's, and a job's endpoint"
         );
@@ -427,17 +427,17 @@ mod tests {
             [SEARCH, READ]
         );
 
-        let chat = ToolBoard::new("https://board/", Reach::Chat("SB".to_owned()), "chat-t");
+        let chat = ToolBoard::new("https://board/", Reach::Chat("AC".to_owned()), "chat-t");
         assert_eq!(
             chat.request(SEARCH, &json!({ "query": " refunds are late " })),
             Ok((
-                "https://board/api/v1/orgs/SB/search".to_owned(),
+                "https://board/api/v1/orgs/AC/search".to_owned(),
                 vec![("q".to_owned(), "refunds are late".to_owned())]
             ))
         );
         assert_eq!(
-            chat.request(READ, &json!({ "key": "SB-12" })),
-            Ok(("https://board/api/v1/items/SB-12".to_owned(), Vec::new()))
+            chat.request(READ, &json!({ "key": "AC-12" })),
+            Ok(("https://board/api/v1/items/AC-12".to_owned(), Vec::new()))
         );
         assert_eq!(
             chat.request(DECISIONS, &json!({})),
@@ -453,8 +453,8 @@ mod tests {
             "https://board/api/v1/runner/jobs/j-1/search"
         );
         assert_eq!(
-            job.request(READ, &json!({ "key": "SB-1" })).unwrap().0,
-            "https://board/api/v1/runner/jobs/j-1/items/SB-1"
+            job.request(READ, &json!({ "key": "AC-1" })).unwrap().0,
+            "https://board/api/v1/runner/jobs/j-1/items/AC-1"
         );
         assert_eq!(
             job.request(DECISIONS, &json!({ "query": "layout" })),

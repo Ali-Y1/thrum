@@ -46,7 +46,7 @@ fn entries(item: &Value, kind: &str) -> Vec<Value> {
 async fn upload(app: &TestApp, token: &str, name: &str) -> Value {
     let (status, file) = app
         .post_raw(
-            &format!("/orgs/SB/files?name={name}&media_type=image/png"),
+            &format!("/orgs/AC/files?name={name}&media_type=image/png"),
             &[("authorization", format!("Bearer {token}"))],
             b"\x89PNG totals".to_vec(),
         )
@@ -55,7 +55,7 @@ async fn upload(app: &TestApp, token: &str, name: &str) -> Value {
     file
 }
 
-/// SB-1, `ORIGINAL`, filed by Acme's reporter: triage passes and the plan waits for approval
+/// AC-1, `ORIGINAL`, filed by Acme's reporter: triage passes and the plan waits for approval
 /// in Plan, open.
 async fn open_original(app: &TestApp, p: &Org) {
     file(app, p, &p.reporter, ORIGINAL).await;
@@ -86,7 +86,7 @@ async fn report(app: &TestApp, p: &Org, token: &str) -> Leased {
     let shot = upload(app, token, "phone.png").await;
     let (status, item) = app
         .post(
-            "/orgs/SB/items",
+            "/orgs/AC/items",
             token,
             json!({ "title": REPORT, "body": "On my phone the closing total is cut off.",
                     "kind": "bug", "context": { "page": "/reports/statement" },
@@ -129,87 +129,87 @@ async fn a_duplicate_of_an_open_item_closes_and_follows_it(pool: PgPool) {
         .iter()
         .map(|r| r.key.to_string())
         .collect();
-    assert_eq!(related, ["SB-1"]);
+    assert_eq!(related, ["AC-1"]);
 
-    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "SB-1").await;
+    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "AC-1").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // The pair is the golden set's surest mark.
     let marked: Vec<(String, String)> = sqlx::query_as(
         "SELECT verdict, source FROM related_marks m JOIN items i ON i.id = m.item_id \
-         JOIN items r ON r.id = m.related_id WHERE i.key = 'SB-2' AND r.key = 'SB-1'",
+         JOIN items r ON r.id = m.related_id WHERE i.key = 'AC-2' AND r.key = 'AC-1'",
     )
     .fetch_all(&app.state.db)
     .await
     .unwrap();
     assert_eq!(marked, [("related".to_owned(), "duplicate".to_owned())]);
 
-    // SB-2 is closed as won't do, a duplicate of SB-1; no close station runs on it.
-    let item = app.item("SB-2", &p.reporter).await;
+    // AC-2 is closed as won't do, a duplicate of AC-1; no close station runs on it.
+    let item = app.item("AC-2", &p.reporter).await;
     assert_eq!(item["state"], "close");
     assert_eq!(item["outcome"], "wont_do");
     assert_eq!(
         item["duplicate_of"],
-        json!({ "key": "SB-1", "title": ORIGINAL, "state": "plan", "outcome": null,
+        json!({ "key": "AC-1", "title": ORIGINAL, "state": "plan", "outcome": null,
                 "released_version": null })
     );
-    let data = json!({ "item": "SB-2", "original": "SB-1", "by": "triage" });
+    let data = json!({ "item": "AC-2", "original": "AC-1", "by": "triage" });
     assert_eq!(entries(&item, "duplicate"), std::slice::from_ref(&data));
     let moved = entries(&item, "moved");
-    assert_eq!(moved.last().unwrap()["duplicate_of"], "SB-1");
+    assert_eq!(moved.last().unwrap()["duplicate_of"], "AC-1");
     assert_eq!(moved.last().unwrap()["outcome"], "wont_do");
     assert!(lease(&app, &p.runner).await.is_none(), "no close station");
     assert_eq!(
-        last_said(&said(&app, &p.reporter, "SB-2").await),
+        last_said(&said(&app, &p.reporter, "AC-2").await),
         format!(
-            "Closed as a duplicate of SB-1: {ORIGINAL}. It is tracked there, and its updates \
+            "Closed as a duplicate of AC-1: {ORIGINAL}. It is tracked there, and its updates \
              will be posted here."
         )
     );
 
-    // SB-1 was also reported by Ana, and holds her evidence, in her name.
-    let original = app.item("SB-1", &p.reporter).await;
+    // AC-1 was also reported by Ana, and holds her evidence, in her name.
+    let original = app.item("AC-1", &p.reporter).await;
     let also = original["duplicates"].as_array().unwrap();
     assert_eq!(also.len(), 1);
-    assert_eq!(also[0]["key"], "SB-2");
+    assert_eq!(also[0]["key"], "AC-2");
     assert_eq!(also[0]["title"], REPORT);
     assert_eq!(also[0]["reporter"], "ana@acme.example");
     assert_eq!(also[0]["space"], "Acme");
     assert_eq!(entries(&original, "duplicate"), [data]);
-    let messages = said(&app, &p.reporter, "SB-1").await;
+    let messages = said(&app, &p.reporter, "AC-1").await;
     let note = messages.last().unwrap();
     assert_eq!(note["from"], "reporter");
     assert_eq!(note["name"], "ana@acme.example");
     assert_eq!(
         note["body"],
         format!(
-            "Also reported as SB-2: {REPORT}\n\nOn my phone the closing total is cut off.\n\n\
+            "Also reported as AC-2: {REPORT}\n\nOn my phone the closing total is cut off.\n\n\
              Context:\n- page: /reports/statement\n\nTriage: triage said fail."
         )
     );
     assert_eq!(note["files"][0]["name"], "phone.png");
 
-    // Its reporter hears where SB-1 goes, in SB-2's conversation.
-    app.sql("UPDATE items SET state = 'test' WHERE key = 'SB-1'")
+    // Its reporter hears where AC-1 goes, in AC-2's conversation.
+    app.sql("UPDATE items SET state = 'test' WHERE key = 'AC-1'")
         .await;
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "ship" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "ship" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        last_said(&said(&app, &p.reporter, "SB-2").await),
+        last_said(&said(&app, &p.reporter, "AC-2").await),
         format!(
-            "SB-1 ({ORIGINAL}), which this report duplicates, is fixed and waits for its release."
+            "AC-1 ({ORIGINAL}), which this report duplicates, is fixed and waits for its release."
         )
     );
-    app.sql("UPDATE items SET released_version = 'v1.5.0' WHERE key = 'SB-1'")
+    app.sql("UPDATE items SET released_version = 'v1.5.0' WHERE key = 'AC-1'")
         .await;
     let (status, body) = app
-        .post("/items/SB-1/moves", &p.staff, json!({ "to": "close" }))
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "close" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        last_said(&said(&app, &p.reporter, "SB-2").await),
-        format!("SB-1 ({ORIGINAL}), which this report duplicates, was released in v1.5.0.")
+        last_said(&said(&app, &p.reporter, "AC-2").await),
+        format!("AC-1 ({ORIGINAL}), which this report duplicates, was released in v1.5.0.")
     );
 }
 
@@ -221,41 +221,41 @@ async fn a_duplicate_of_an_item_closed_as_done_is_a_possible_regression(pool: Pg
     app.sql("UPDATE jobs SET status = 'cancelled'").await;
     app.sql(
         "UPDATE items SET state = 'close', outcome = 'done', released_version = 'v1.5.0' \
-         WHERE key = 'SB-1'",
+         WHERE key = 'AC-1'",
     )
     .await;
     let leased = report(&app, &p, &p.reporter).await;
-    assert_eq!(leased.job.related[0].key.to_string(), "SB-1");
+    assert_eq!(leased.job.related[0].key.to_string(), "AC-1");
 
     // The station said fail; the board still never closes it.
-    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "SB-1").await;
+    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "AC-1").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-2", &p.staff).await;
+    let item = app.item("AC-2", &p.staff).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(item["duplicate_of"], Value::Null);
-    assert_eq!(item["follows_up"]["key"], "SB-1");
+    assert_eq!(item["follows_up"]["key"], "AC-1");
     assert_eq!(
         item["waiting"],
         json!({ "kind": "held", "station": "triage", "verdict": "fail", "on": "staff" })
     );
-    let data = json!({ "origin": "SB-1", "follow_up": "SB-2", "released_version": "v1.5.0",
+    let data = json!({ "origin": "AC-1", "follow_up": "AC-2", "released_version": "v1.5.0",
                        "possible_regression": true });
     assert_eq!(entries(&item, "follow_up"), std::slice::from_ref(&data));
-    let original = app.item("SB-1", &p.reporter).await;
+    let original = app.item("AC-1", &p.reporter).await;
     assert_eq!(original["duplicates"], json!([]));
-    assert_eq!(original["follow_ups"][0]["key"], "SB-2");
+    assert_eq!(original["follow_ups"][0]["key"], "AC-2");
     assert_eq!(entries(&original, "follow_up"), [data]);
     assert_eq!(
-        last_said(&said(&app, &p.reporter, "SB-1").await),
-        format!("SB-2 reports what may be a regression of this after release v1.5.0: {REPORT}")
+        last_said(&said(&app, &p.reporter, "AC-1").await),
+        format!("AC-2 reports what may be a regression of this after release v1.5.0: {REPORT}")
     );
 
     // Staff ruling it a duplicate by hand meets the same rule.
     let (status, body) = app
         .put(
-            "/items/SB-2/duplicate-of",
+            "/items/AC-2/duplicate-of",
             &p.staff,
-            json!({ "of": "SB-1" }),
+            json!({ "of": "AC-1" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -271,7 +271,7 @@ async fn a_duplicate_of_a_wont_do_points_at_the_ruling_or_waits_for_staff(pool: 
     app.sql("UPDATE jobs SET status = 'cancelled'").await;
     let (status, body) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.staff,
             json!({ "to": "close", "reason": "The box clips long totals on purpose." }),
         )
@@ -293,15 +293,15 @@ async fn a_duplicate_of_a_wont_do_points_at_the_ruling_or_waits_for_staff(pool: 
 
     // The reporter accepts the ruling: closed, pointing at it.
     let leased = report(&app, &p, &p.reporter).await;
-    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "SB-1").await;
+    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "AC-1").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-2", &p.reporter).await;
+    let item = app.item("AC-2", &p.reporter).await;
     assert_eq!(item["state"], "close");
     assert_eq!(item["duplicate_of"]["outcome"], "wont_do");
     assert_eq!(
-        last_said(&said(&app, &p.reporter, "SB-2").await),
+        last_said(&said(&app, &p.reporter, "AC-2").await),
         format!(
-            "SB-1 ({ORIGINAL}) was ruled on before and will not be done: The box clips long \
+            "AC-1 ({ORIGINAL}) was ruled on before and will not be done: The box clips long \
              totals on purpose. This report is closed as its duplicate; any change to that \
              ruling will be posted here."
         )
@@ -314,52 +314,52 @@ async fn a_duplicate_of_a_wont_do_points_at_the_ruling_or_waits_for_staff(pool: 
         &leased,
         Verdict::NeedsHuman,
         "## Handover\nThe reporter says clipping hides the amount they need.\n",
-        "SB-1",
+        "AC-1",
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-3", &p.staff).await;
+    let item = app.item("AC-3", &p.staff).await;
     assert_eq!(item["state"], "plan");
     assert_eq!(item["duplicate_of"], Value::Null);
     assert_eq!(
         entries(&item, "duplicate_suspected"),
-        [json!({ "item": "SB-3", "original": "SB-1" })]
+        [json!({ "item": "AC-3", "original": "AC-1" })]
     );
     assert_eq!(item["waiting"]["on"], "staff");
     // Staff's alone.
-    let seen = app.item("SB-3", &p.tester).await;
+    let seen = app.item("AC-3", &p.tester).await;
     assert!(entries(&seen, "duplicate_suspected").is_empty());
 
-    // Staff rule on it: closed like SB-2.
+    // Staff rule on it: closed like AC-2.
     let (status, body) = app
         .put(
-            "/items/SB-3/duplicate-of",
+            "/items/AC-3/duplicate-of",
             &p.staff,
-            json!({ "of": "SB-2" }),
+            json!({ "of": "AC-2" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // SB-2 is itself a duplicate: SB-1 stands for it.
-    assert_eq!(body["duplicate_of"]["key"], "SB-1");
+    // AC-2 is itself a duplicate: AC-1 stands for it.
+    assert_eq!(body["duplicate_of"]["key"], "AC-1");
     assert_eq!(
         entries(&body, "duplicate"),
-        [json!({ "item": "SB-3", "original": "SB-1", "by": "staff" })]
+        [json!({ "item": "AC-3", "original": "AC-1", "by": "staff" })]
     );
-    let original = app.item("SB-1", &p.staff).await;
+    let original = app.item("AC-1", &p.staff).await;
     let keys: Vec<&str> = original["duplicates"]
         .as_array()
         .unwrap()
         .iter()
         .map(|d| d["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["SB-2", "SB-3"]);
+    assert_eq!(keys, ["AC-2", "AC-3"]);
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    // SB-1, internal: staff track it.
+    // AC-1, internal: staff track it.
     file(&app, &p, &p.staff, ORIGINAL).await;
     app.sql("UPDATE jobs SET status = 'cancelled'").await;
 
@@ -367,17 +367,17 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
     let leased = report(&app, &p, &p.reporter).await;
     assert!(leased.job.related.is_empty(), "{:?}", leased.job.related);
     // The two say the same by meaning: the board's search across spaces finds it.
-    embed(&app, &[("SB-1", "[1,0,0.1]"), ("SB-2", "[1,0,0.12]")]).await;
+    embed(&app, &[("AC-1", "[1,0,0.1]"), ("AC-2", "[1,0,0.12]")]).await;
     // Nor may it name it.
-    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "SB-1").await;
+    let (status, body) = rule(&app, &leased, Verdict::Fail, REASON, "AC-1").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert!(
         body.to_string()
-            .contains("SB-1 is not one of the job's related items"),
+            .contains("AC-1 is not one of the job's related items"),
         "{body}"
     );
 
-    // Its triage asks for something blocking; the board adds its question about SB-1.
+    // Its triage asks for something blocking; the board adds its question about AC-1.
     let mut a = artifact(
         &leased.job,
         Verdict::NeedsHuman,
@@ -397,7 +397,7 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
     }];
     let (status, body) = submit(&app, &leased, &a).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-2", &p.staff).await;
+    let item = app.item("AC-2", &p.staff).await;
     let decisions = item["decisions"].as_array().unwrap();
     let asked: Vec<(&str, bool)> = decisions
         .iter()
@@ -405,16 +405,16 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
         .collect();
     assert_eq!(
         asked,
-        [("duplicate-of-sb-1", false), ("layout", true)],
+        [("duplicate-of-ac-1", false), ("layout", true)],
         "{decisions:?}"
     );
     let board = decisions
         .iter()
-        .find(|d| d["key"] == "duplicate-of-sb-1")
+        .find(|d| d["key"] == "duplicate-of-ac-1")
         .unwrap();
     assert_eq!(
         board["question"],
-        format!("SB-2 may duplicate SB-1 (internal): {ORIGINAL}. Is it the same problem?")
+        format!("AC-2 may duplicate AC-1 (internal): {ORIGINAL}. Is it the same problem?")
     );
     let board_id = board["id"].as_str().unwrap().to_owned();
     let layout_id = decisions.iter().find(|d| d["key"] == "layout").unwrap()["id"]
@@ -422,14 +422,14 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
         .unwrap()
         .to_owned();
     // The reporter sees none of it.
-    let seen = app.item("SB-2", &p.reporter).await;
+    let seen = app.item("AC-2", &p.reporter).await;
     assert_eq!(seen["decisions"], json!([]));
     assert!(!seen.to_string().contains(ORIGINAL));
 
     // The station's own blocking decision reruns it, though the board's is still open.
     let (status, body) = app
         .post(
-            &format!("/items/SB-2/decisions/{layout_id}/answer"),
+            &format!("/items/AC-2/decisions/{layout_id}/answer"),
             &p.staff,
             json!({ "other": "The 2026 one." }),
         )
@@ -450,7 +450,7 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
     again.schema = ArtifactSchema::V3;
     let (status, body) = submit(&app, &rerun, &again).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-2", &p.staff).await;
+    let item = app.item("AC-2", &p.staff).await;
     let open: Vec<&Value> = item["decisions"]
         .as_array()
         .unwrap()
@@ -458,12 +458,12 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
         .filter(|d| d["status"] == "open")
         .collect();
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0]["key"], "duplicate-of-sb-1");
+    assert_eq!(open[0]["key"], "duplicate-of-ac-1");
     assert_ne!(open[0]["id"], board_id);
     let board_id = open[0]["id"].as_str().unwrap().to_owned();
 
-    // No lesson from the board's question; "Same problem" closes SB-2 as SB-1's duplicate.
-    let path = format!("/items/SB-2/decisions/{board_id}/answer");
+    // No lesson from the board's question; "Same problem" closes AC-2 as AC-1's duplicate.
+    let path = format!("/items/AC-2/decisions/{board_id}/answer");
     let (status, body) = app
         .post(&path, &p.staff, json!({ "choice": 0, "lesson": true }))
         .await;
@@ -471,7 +471,7 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
     let (status, body) = app.post(&path, &p.staff, json!({ "choice": 0 })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let item = app.item("SB-2", &p.reporter).await;
+    let item = app.item("AC-2", &p.reporter).await;
     assert_eq!(item["state"], "close");
     assert_eq!(item["outcome"], "wont_do");
     // The reporter learns it is tracked, never what tracks it.
@@ -482,35 +482,35 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
     );
     assert!(entries(&item, "duplicate").is_empty());
     assert!(!item.to_string().contains(ORIGINAL));
-    let messages = said(&app, &p.reporter, "SB-2").await;
+    let messages = said(&app, &p.reporter, "AC-2").await;
     assert_eq!(
         last_said(&messages),
         "Closed as a duplicate of a problem our team already tracks. Its updates will be \
          posted here."
     );
-    assert!(!messages.iter().any(|m| m.to_string().contains("SB-1")));
-    // Staff see the link and the evidence on SB-1.
-    let staff = app.item("SB-2", &p.staff).await;
-    assert_eq!(staff["duplicate_of"]["key"], "SB-1");
+    assert!(!messages.iter().any(|m| m.to_string().contains("AC-1")));
+    // Staff see the link and the evidence on AC-1.
+    let staff = app.item("AC-2", &p.staff).await;
+    assert_eq!(staff["duplicate_of"]["key"], "AC-1");
     assert_eq!(
         entries(&staff, "duplicate"),
-        [json!({ "item": "SB-2", "original": "SB-1", "by": "staff" })]
+        [json!({ "item": "AC-2", "original": "AC-1", "by": "staff" })]
     );
-    let original = app.item("SB-1", &p.staff).await;
+    let original = app.item("AC-1", &p.staff).await;
     assert_eq!(original["duplicates"][0]["space"], "Acme");
-    assert!(last_said(&said(&app, &p.staff, "SB-1").await).starts_with("Also reported as SB-2"));
+    assert!(last_said(&said(&app, &p.staff, "AC-1").await).starts_with("Also reported as AC-2"));
 
-    // SB-1 closing reaches SB-2's reporter without its key.
+    // AC-1 closing reaches AC-2's reporter without its key.
     let (status, body) = app
         .post(
-            "/items/SB-1/moves",
+            "/items/AC-1/moves",
             &p.staff,
             json!({ "to": "close", "reason": "Not ours to fix." }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        last_said(&said(&app, &p.reporter, "SB-2").await),
+        last_said(&said(&app, &p.reporter, "AC-2").await),
         "The problem this report duplicates was closed and will not be done."
     );
 }
@@ -519,73 +519,73 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
 async fn staff_rule_duplicates_across_spaces_without_crossing_evidence(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    open_original(&app, &p).await; // SB-1, Acme's
-    file(&app, &p, &p.other_reporter, REPORT).await; // SB-2, Globex's
+    open_original(&app, &p).await; // AC-1, Acme's
+    file(&app, &p, &p.other_reporter, REPORT).await; // AC-2, Globex's
     app.sql("UPDATE jobs SET status = 'cancelled' WHERE status = 'queued'")
         .await;
 
     // Reporters never rule; every broken rule at once.
     let (status, _) = app
         .put(
-            "/items/SB-2/duplicate-of",
+            "/items/AC-2/duplicate-of",
             &p.other_reporter,
-            json!({ "of": "SB-1" }),
+            json!({ "of": "AC-1" }),
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, body) = app
         .put(
-            "/items/SB-2/duplicate-of",
+            "/items/AC-2/duplicate-of",
             &p.staff,
-            json!({ "of": "SB-2" }),
+            json!({ "of": "AC-2" }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(
         body["details"],
-        json!(["SB-2 cannot duplicate itself"]),
+        json!(["AC-2 cannot duplicate itself"]),
         "{body}"
     );
     let (status, body) = app
         .put(
-            "/items/SB-2/duplicate-of",
+            "/items/AC-2/duplicate-of",
             &p.staff,
-            json!({ "of": "SB-99" }),
+            json!({ "of": "AC-99" }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
-    let before = said(&app, &p.staff, "SB-1").await.len();
+    let before = said(&app, &p.staff, "AC-1").await.len();
     let (status, body) = app
         .put(
-            "/items/SB-2/duplicate-of",
+            "/items/AC-2/duplicate-of",
             &p.staff,
-            json!({ "of": "SB-1" }),
+            json!({ "of": "AC-1" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "close");
     // Acme's conversation holds nothing of Globex's report; staff see the link.
-    assert_eq!(said(&app, &p.staff, "SB-1").await.len(), before);
+    assert_eq!(said(&app, &p.staff, "AC-1").await.len(), before);
     assert_eq!(
-        app.item("SB-1", &p.staff).await["duplicates"][0]["space"],
+        app.item("AC-1", &p.staff).await["duplicates"][0]["space"],
         "Globex"
     );
-    assert_eq!(app.item("SB-1", &p.reporter).await["duplicates"], json!([]));
+    assert_eq!(app.item("AC-1", &p.reporter).await["duplicates"], json!([]));
     assert_eq!(
-        app.item("SB-2", &p.other_reporter).await["duplicate_of"]["key"],
+        app.item("AC-2", &p.other_reporter).await["duplicate_of"]["key"],
         Value::Null
     );
     // A closed item is ruled on no more.
     let (status, body) = app
         .put(
-            "/items/SB-2/duplicate-of",
+            "/items/AC-2/duplicate-of",
             &p.staff,
-            json!({ "of": "SB-1" }),
+            json!({ "of": "AC-1" }),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["details"], json!(["SB-2 is closed already"]));
+    assert_eq!(body["details"], json!(["AC-2 is closed already"]));
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -596,11 +596,11 @@ async fn an_unlike_item_outside_the_space_is_no_question(pool: PgPool) {
     app.sql("UPDATE jobs SET status = 'cancelled'").await;
     let leased = report(&app, &p, &p.reporter).await;
     // Below the floor of 0.85: staff are not asked.
-    embed(&app, &[("SB-1", "[1,0,0]"), ("SB-2", "[1,1,0]")]).await;
+    embed(&app, &[("AC-1", "[1,0,0]"), ("AC-2", "[1,1,0]")]).await;
     let mut a = artifact(&leased.job, Verdict::Pass, TRIAGE_PASS);
     a.schema = ArtifactSchema::V3;
     let (status, body) = submit(&app, &leased, &a).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let item = app.item("SB-2", &p.staff).await;
+    let item = app.item("AC-2", &p.staff).await;
     assert_eq!(item["decisions"], json!([]), "{item}");
 }

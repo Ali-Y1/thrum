@@ -12,7 +12,7 @@ export interface OrgSecret {
   sessions: boolean;
   /** A connection may name it as ${NAME}. */
   connections: boolean;
-  /** A `THRUM_…` (or `CAIRN_…`) name the board reads itself, never delivered. */
+  /** A `THRUM_…` name the board reads itself, never delivered. */
   boardOwn: boolean;
   /** Sealed with the key the board seals with now. */
   keyMatches: boolean;

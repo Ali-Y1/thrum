@@ -9,20 +9,15 @@ import { isMfaNeeded, type AuthResult, type Json, type Me, type Org, type Space,
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-// Every stored name keeps the prefix `cairn.` from before the rename, so saved
-// choices survive it.
-export const kServer = 'cairn.server';
-/** Where builds in earlier versions kept the session token: deleted at start-up, never read. */
-export const kToken = 'cairn.token';
-// The stored name is an older one; it is kept so a saved choice survives.
-export const kOrg = 'cairn.project';
-export const kTheme = 'cairn.theme';
+export const kServer = 'thrum.server';
+export const kOrg = 'thrum.org';
+export const kTheme = 'thrum.theme';
 /** The space staff look at in org [key], on this device. */
-export const kSpace = (key: string) => `cairn.organization.${key}`;
+export const kSpace = (key: string) => `thrum.space.${key}`;
 /** The project the board and the insights of org [key] show, on this device. */
-export const kProjectFilter = (key: string) => `cairn.project-filter.${key}`;
+export const kProjectFilter = (key: string) => `thrum.project-filter.${key}`;
 /** Whether the board's epics lane is folded to a strip, on this device. */
-export const kEpicsFolded = 'cairn.epics-folded';
+export const kEpicsFolded = 'thrum.epics-folded';
 
 /**
  * The server used when none is saved: `VITE_THRUM_URL` when the build names one,
@@ -51,7 +46,7 @@ export function parseServer(server: string): string {
   return s.replace(/\/+$/, '');
 }
 
-/** The org key of an item key: `SB-12` → `SB`, `SB-12.1` → `SB`. */
+/** The org key of an item key: `AC-12` → `AC`, `AC-12.1` → `AC`. */
 export function orgOf(itemKey: string): string {
   const dash = itemKey.lastIndexOf('-');
   return dash < 0 ? itemKey : itemKey.slice(0, dash);
@@ -129,7 +124,6 @@ export class Session {
   constructor(storage: Storage | null, factory: ApiFactory = httpApi) {
     this.prefs = new SafeStorage(storage);
     this.factory = factory;
-    this.prefs.remove(kToken);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -317,7 +311,7 @@ export class Session {
 
   /**
    * Trades a one-time handoff code (`/#/exchange?code=…`) for a session. With
-   * [item] (`SB-12`), its org is chosen; true when it was.
+   * [item] (`AC-12`), its org is chosen; true when it was.
    */
   async exchange(code: string, item?: string | null): Promise<boolean> {
     let chosen = false;

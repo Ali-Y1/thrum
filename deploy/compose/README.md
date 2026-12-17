@@ -39,40 +39,10 @@ docker compose up -d
 The image must carry every migration the dump has run; a board older than its database
 refuses to start.
 
-## A host from before the rename
-
-The tool was called cairn until 2026-10-23: its compose project, volumes, database and role
-were all `cairn`. Such a host keeps them by adding to `.env`
-
-```
-COMPOSE_PROJECT_NAME=cairn
-THRUM_DB=cairn
-```
-
-and renaming its other variables from `CAIRN_*` to `THRUM_*`. The board container is now
-the `thrum` service: the first `docker compose up -d --remove-orphans` replaces the old
-`cairn` one (without `--remove-orphans` both keep running on the same database). To move to
-the new names instead, back up with `backup.sh`, start a fresh project without those two
-lines, and restore as above.
-
 ## Upgrading
 
-Wait for the `image` workflow of the commit to go green, put its full sha in
-`THRUM_IMAGE_SHA`, `docker compose up -d`. Only the `thrum` container restarts.
-## Moving the database to pgvector
-
-Migration 0026 creates the `vector` extension, so the `postgres` service must run an image that
-has it before a board with that migration starts; a board that cannot create it refuses to
-start. `pgvector/pgvector:0.8.7-pg18-trixie` is the official PostgreSQL 18 trixie image with
-the extension added, so the data directory is used as it is:
-
-1. `./backup.sh`.
-2. Pull the compose file that names the pgvector image (this repository's), keep the old
-   `THRUM_IMAGE_SHA`, and `docker compose up -d postgres`: only the database restarts.
-3. `docker compose exec -T postgres psql -U thrum -d thrum -c "CREATE EXTENSION IF NOT EXISTS
-   vector"` proves the image (`DROP EXTENSION vector` after, or leave it: the migration
-   tolerates it). Use the database user of `THRUM_DB` on a host set up as cairn.
-4. Then upgrade the board as below.
+Set `THRUM_IMAGE_TAG` to a release (`1.2.0`) or to `sha-<full sha>` of a green `image` run,
+then `docker compose up -d`. Only the `thrum` container restarts.
 
 ## Sign-in
 
@@ -173,15 +143,3 @@ GitHub too (the tab links the page).
 `15 3 * * * /opt/thrum/backup.sh >> /var/log/thrum-backup.log 2>&1` in the deploying user's
 crontab. Copies stay in `/var/backups/thrum` (made once, owned by that user) unless
 `THRUM_BACKUP_S3` names a bucket (needs the AWS CLI and an instance role on the host).
-
-## A board from before the public release
-
-Migrations 0016 and 0019 each lost one statement that set a value for one named org; a fresh database
-behaves the same. sqlx refuses to start when an applied file's checksum changed, so a board that
-already applied them needs its stored checksums updated, once, before it starts this version. The data
-those statements set stays. Take a backup, then:
-
-```sql
-UPDATE _sqlx_migrations SET checksum = decode('68a8a7084c77da6bd565bb80ba6f7c268958cd7fa6bec51059aca06048b010445a81a62b52bb3a84e8a906ac32a86a82', 'hex') WHERE version = 16;
-UPDATE _sqlx_migrations SET checksum = decode('869bc230fd0e54962a6d3baefb1900c99dd5e9d34caae987095dfda13865d4a4f9aeb35c889d4b39829fd99bc1e331e9', 'hex') WHERE version = 19;
-```
