@@ -1684,6 +1684,12 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
     let seed = data_encoding::BASE32_NOPAD
         .decode(begun["secret"].as_str().unwrap().as_bytes())
         .unwrap();
+    // A step about to end is waited out: should it end before the board checks, the code
+    // would be two steps old and refused.
+    let left = 30 - chrono::Utc::now().timestamp() % 30;
+    if left <= 3 {
+        tokio::time::sleep(std::time::Duration::from_secs(left as u64)).await;
+    }
     let step = chrono::Utc::now().timestamp() / 30;
     let done: Value = http
         .post(format!("{url}/api/v1/me/mfa/totp/confirm"))
@@ -1715,7 +1721,7 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
             assert_eq!(ways, ["totp", "recovery_code"]);
             Ok(format!(
                 " {} ",
-                thrum_server::identity::mfa::totp_code(&seed, step)
+                thrum_server::identity::mfa::totp_code(&seed, chrono::Utc::now().timestamp() / 30)
             ))
         })
         .await
