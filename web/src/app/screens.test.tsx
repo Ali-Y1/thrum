@@ -512,7 +512,7 @@ describe('priority and labels', () => {
 
   it('searches, filters by priority, kind and several labels, and sorts', async () => {
     const board = boardWith([
-      summaryJson({ key: 'SB-1', priority: 'urgent', labels: ['error', 'mod-refund'] }),
+      summaryJson({ key: 'SB-1', priority: 'urgent', labels: ['error', 'mod-payments'] }),
       summaryJson({ key: 'SB-2', priority: 'low', labels: ['feature'] }),
     ]);
     const { user } = await renderApp(board, '/');
@@ -527,8 +527,8 @@ describe('priority and labels', () => {
     await user.click(screen.getByTestId('filter.kind.bug'));
     await waitFor(() => expect(last().get('kind')).toBe('bug'));
     await user.selectOptions(screen.getByTestId('items.addLabel'), 'error');
-    await user.selectOptions(screen.getByTestId('items.addLabel'), 'mod-refund');
-    await waitFor(() => expect(last().get('label')).toBe('error,mod-refund'));
+    await user.selectOptions(screen.getByTestId('items.addLabel'), 'mod-payments');
+    await waitFor(() => expect(last().get('label')).toBe('error,mod-payments'));
     await user.selectOptions(screen.getByTestId('items.sort'), 'updated');
     await waitFor(() => expect(last().get('sort')).toBe('updated'));
     // Pressing a chosen priority again drops it; one press clears every filter, not the order.

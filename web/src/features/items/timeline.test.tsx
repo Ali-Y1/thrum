@@ -98,8 +98,8 @@ describe('describeEntry', () => {
     expect(
       say('labels', { added: ['error'], removed: [], by: 'sort', group: 'type', confidence: 0.95 }, 'system', null),
     ).toEqual(['The sort added error as labels', '95% sure']);
-    expect(say('labels', { added: ['mod-refund'], removed: [], group: 'module' })).toEqual([
-      'Ali added mod-refund as labels',
+    expect(say('labels', { added: ['mod-payments'], removed: [], group: 'module' })).toEqual([
+      'Ali added mod-payments as labels',
       "Answered the sort's module question",
     ]);
     expect(say('priority', { from: 'normal', to: 'high', by: 'sort', confidence: 0.9 }, 'system', null)).toEqual([

@@ -46,8 +46,8 @@ async fn staff_search_filter_and_sort_the_list(pool: PgPool) {
         assert_eq!(status, StatusCode::OK);
     }
     for (key, labels) in [
-        ("SB-1", json!(["error", "mod-refund"])),
-        ("SB-3", json!(["error", "mod-voucher"])),
+        ("SB-1", json!(["error", "mod-payments"])),
+        ("SB-3", json!(["error", "mod-orders"])),
         ("SB-2", json!(["feature", "mod-export"])),
     ] {
         app.post(
@@ -78,7 +78,7 @@ async fn staff_search_filter_and_sort_the_list(pool: PgPool) {
     assert_eq!(list("?priority=urgent,high").await, ["SB-1", "SB-3"]);
     assert_eq!(list("?kind=bug,task").await, ["SB-1", "SB-3", "SB-4"]);
     assert_eq!(list("?label=error").await, ["SB-1", "SB-3"]);
-    assert_eq!(list("?label=error,mod-voucher").await, ["SB-3"]);
+    assert_eq!(list("?label=error,mod-orders").await, ["SB-3"]);
     assert_eq!(list("?label=error&q=voucher&kind=bug").await, ["SB-3"]);
     // Sorts.
     assert_eq!(list("").await, ["SB-1", "SB-3", "SB-2", "SB-4"]);

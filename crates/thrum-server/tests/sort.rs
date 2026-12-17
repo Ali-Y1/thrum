@@ -190,8 +190,8 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
         200,
         answers(json!({
             "label-type": choice("error", 0.95, json!({ "error": 0.95, "feature": 0.05 })),
-            "label-module": choice("mod-invoice", 0.62,
-                json!({ "mod-invoice": 0.6, "mod-refund": 0.3, "none": 0.1 })),
+            "label-module": choice("mod-billing", 0.62,
+                json!({ "mod-billing": 0.6, "mod-payments": 0.3, "none": 0.1 })),
             "complexity": { "type": "score", "score": 2.1, "confidence": 0.8,
                 "probabilities": { "0": 0.0, "1": 0.1, "2": 0.7, "3": 0.2 } },
         })),
@@ -251,8 +251,8 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
     assert_eq!(
         d["options"],
         json!([
-            { "label": "mod-invoice", "effect": "60% likely", "recommended": true },
-            { "label": "mod-refund", "effect": "30% likely", "recommended": false },
+            { "label": "mod-billing", "effect": "60% likely", "recommended": true },
+            { "label": "mod-payments", "effect": "30% likely", "recommended": false },
         ])
     );
     // The complexity set the reasoning stations.
@@ -313,7 +313,7 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK, "{answered}");
     let item = app.item("SB-1", &p.staff).await;
-    assert_eq!(labels(&item), ["error", "mod-refund"]);
+    assert_eq!(labels(&item), ["error", "mod-payments"]);
     let by_staff = entries(&item, "labels").pop().unwrap();
     assert_eq!(by_staff["actor"]["kind"], "staff");
     assert_eq!(by_staff["data"]["group"], "module");
@@ -334,7 +334,7 @@ async fn a_sort_sets_what_it_is_sure_of_and_asks_the_rest(pool: PgPool) {
     let questions = jev.last()["questions"].clone();
     assert!(questions.get("label-module").is_none(), "{questions}");
     let item = app.item("SB-1", &p.staff).await;
-    assert_eq!(labels(&item), ["feature", "mod-refund"]);
+    assert_eq!(labels(&item), ["feature", "mod-payments"]);
     assert_eq!(
         entries(&item, "labels").pop().unwrap()["data"],
         json!({ "added": ["feature"], "removed": ["error"], "by": "sort", "group": "type",
@@ -392,7 +392,7 @@ async fn the_plan_waits_for_the_sort_and_the_priority_comes_after_triage(pool: P
     let sure = |priority: &str| {
         answers(json!({
             "label-type": choice("error", 0.95, json!({ "error": 0.95 })),
-            "label-module": choice("mod-invoice", 0.9, json!({ "mod-invoice": 0.9 })),
+            "label-module": choice("mod-billing", 0.9, json!({ "mod-billing": 0.9 })),
             "priority": choice(priority, 0.9, json!({ priority: 0.9 })),
             "complexity": { "type": "score", "score": 3.0, "confidence": 0.9,
                 "probabilities": { "3": 0.9, "2": 0.1 } },

@@ -1682,17 +1682,17 @@ mod tests {
     #[test]
     fn an_answer_ranks_its_options_and_a_score_names_its_likeliest_level() {
         let a: Answer = serde_json::from_value(json!({
-            "type": "choice", "choice": "mod-invoice", "confidence": 0.7,
-            "probabilities": { "mod-invoice": 0.6, "mod-refund": 0.3, "none": 0.1 }
+            "type": "choice", "choice": "mod-billing", "confidence": 0.7,
+            "probabilities": { "mod-billing": 0.6, "mod-payments": 0.3, "none": 0.1 }
         }))
         .unwrap();
-        let options = ["mod-refund", "mod-invoice", "none"].map(str::to_owned);
+        let options = ["mod-payments", "mod-billing", "none"].map(str::to_owned);
         let c = chosen(&a, &options).unwrap();
-        assert_eq!(c.choice, "mod-invoice");
+        assert_eq!(c.choice, "mod-billing");
         assert_eq!(c.confidence, 0.7);
         assert_eq!(
             c.ranked.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
-            ["mod-invoice", "mod-refund", "none"]
+            ["mod-billing", "mod-payments", "none"]
         );
         // A choice outside the options is no answer.
         assert!(chosen(&a, &options[..1]).is_none());

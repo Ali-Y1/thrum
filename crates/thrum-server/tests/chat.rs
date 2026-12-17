@@ -770,7 +770,7 @@ async fn a_confirmation_uses_the_owners_access_now(pool: PgPool) {
         &app,
         &turn,
         &token,
-        json!({ "kind": "labels", "item": item, "add": ["mod-invoice"] }),
+        json!({ "kind": "labels", "item": item, "add": ["mod-billing"] }),
     )
     .await;
     reply(&app, &turn, &token, json!({ "body": "Two changes." })).await;
@@ -1185,7 +1185,7 @@ async fn a_proposal_records_its_items_title_and_value_before(pool: PgPool) {
         .post(
             &format!("/items/{key}/labels"),
             &p.staff,
-            json!({ "add": ["error", "mod-invoice"] }),
+            json!({ "add": ["error", "mod-billing"] }),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -1203,8 +1203,8 @@ async fn a_proposal_records_its_items_title_and_value_before(pool: PgPool) {
             json!({ "priority": "normal" }),
         ),
         (
-            json!({ "kind": "labels", "item": key, "add": ["mod-refund"], "remove": ["error"] }),
-            json!({ "labels": ["error", "mod-invoice"] }),
+            json!({ "kind": "labels", "item": key, "add": ["mod-payments"], "remove": ["error"] }),
+            json!({ "labels": ["error", "mod-billing"] }),
         ),
         (
             json!({ "kind": "say", "item": key, "body": "Looking at it." }),

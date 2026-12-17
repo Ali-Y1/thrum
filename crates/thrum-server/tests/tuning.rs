@@ -73,11 +73,11 @@ fn choice(choice: &str, confidence: f64) -> Value {
             "probabilities": { choice: confidence } })
 }
 
-/// Jev as most tests want it: sure of `error`, `mod-invoice`, `normal` and `simple`.
+/// Jev as most tests want it: sure of `error`, `mod-billing`, `normal` and `simple`.
 fn plain(key: &str, _q: &Value, _state: &Value) -> Value {
     match key {
         "label-type" => choice("error", 0.95),
-        "label-module" => choice("mod-invoice", 0.95),
+        "label-module" => choice("mod-billing", 0.95),
         "priority" => choice("normal", 0.9),
         _ => json!({ "type": "score", "score": 1.0, "confidence": 0.9,
                      "probabilities": { "1": 0.9, "2": 0.1 } }),
@@ -165,8 +165,8 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
     app.put("/orgs/SB/sort", &p.staff, sb_file()).await;
     // Unsure of the module: a decision.
     stand.jev(|key, q, state| match key {
-        "label-module" => json!({ "type": "choice", "choice": "mod-invoice", "confidence": 0.6,
-            "probabilities": { "mod-invoice": 0.6, "mod-refund": 0.3 } }),
+        "label-module" => json!({ "type": "choice", "choice": "mod-billing", "confidence": 0.6,
+            "probabilities": { "mod-billing": 0.6, "mod-payments": 0.3 } }),
         _ => plain(key, q, state),
     });
     file(&app, &p, &p.staff, "Invoice totals are wrong").await;
@@ -258,8 +258,8 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
             (
                 "label:module".to_owned(),
                 "answered".to_owned(),
-                "mod-invoice".to_owned(),
-                json!("mod-refund")
+                "mod-billing".to_owned(),
+                json!("mod-payments")
             ),
             (
                 "label:type".to_owned(),
@@ -354,8 +354,8 @@ async fn corrections_answers_and_confirmations_become_examples(pool: PgPool) {
             (
                 "label:module".to_owned(),
                 "confirmed".to_owned(),
-                "mod-invoice".to_owned(),
-                json!("mod-invoice")
+                "mod-billing".to_owned(),
+                json!("mod-billing")
             ),
             (
                 "label:type".to_owned(),

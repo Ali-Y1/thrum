@@ -1046,12 +1046,12 @@ mod tests {
                 "the options of \"type\" changed from [\"error\", \"feature\", \"suggestion\", \
                  \"research\"] to [\"bug\", \"feature\", \"suggestion\", \"research\"]"
                     .to_owned(),
-                "the options of \"module\" changed from [\"mod-invoice\", \"mod-refund\", \
-                 \"mod-voucher\", \"mod-reports\", \"mod-accounts\", \"mod-api\", \"mod-setup\", \
-                 \"mod-security\", \"mod-import\", \"mod-bank\", \"mod-export\", \"none\"] to \
-                 [\"mod-invoice\", \"mod-refund\", \"mod-voucher\", \"mod-reports\", \
+                "the options of \"module\" changed from [\"mod-billing\", \"mod-payments\", \
+                 \"mod-orders\", \"mod-reports\", \"mod-accounts\", \"mod-api\", \"mod-setup\", \
+                 \"mod-security\", \"mod-import\", \"mod-integrations\", \"mod-export\", \"none\"] to \
+                 [\"mod-billing\", \"mod-payments\", \"mod-orders\", \"mod-reports\", \
                  \"mod-accounts\", \"mod-api\", \"mod-setup\", \"mod-security\", \"mod-import\", \
-                 \"mod-bank\", \"mod-export\"]"
+                 \"mod-integrations\", \"mod-export\"]"
                     .to_owned(),
                 "the priority question was removed".to_owned(),
                 "the model and effort of the level \"simple\" changed".to_owned(),
