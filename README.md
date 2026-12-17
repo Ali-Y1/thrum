@@ -45,6 +45,11 @@ thrum-runner --server http://localhost:8080 --token <runner token> --checkout
 
 [docs/runner.md](docs/runner.md) covers services, GitHub Actions, budgets and secrets.
 
+The built-in stations (`crates/thrum-server/stations/<kind>/SKILL.md`) assume one way of
+working: a pull request per item, a staging environment where verify proves the change before a
+release, and a Jira key on items imported from Jira. Staff replace any station's text for their
+org in Settings → Stations (`PUT /orgs/{key}/stations/{station}`), and lessons add to it.
+
 ## From Claude Code
 
 Drive the board from a session, and run a station there instead of on a runner:

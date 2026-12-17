@@ -75,7 +75,7 @@ pub fn parse_issues(text: &str) -> Result<Vec<JiraIssue>, String> {
 }
 
 /// Where a Jira status puts an item, or `None` for a finished issue that is not imported.
-/// Status names first (the OPS and FIN workflows), then the status category.
+/// Common status names first, then the status category every Jira workflow sets.
 pub fn state_of(status: &JiraStatus, include_done: bool) -> Option<Standing> {
     let by_name = match status.name.trim().to_lowercase().as_str() {
         // Known or not, nobody planned it here yet: the plan is what comes next.
