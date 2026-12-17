@@ -39,7 +39,7 @@ describe('settings, GitHub', () => {
     expect(org).toHaveTextContent('acme');
     expect(org).toHaveTextContent('organization');
     expect(org).toHaveTextContent('acme/acme-api');
-    expect(org).toHaveTextContent('Connected by Ali');
+    expect(org).toHaveTextContent('Connected by Kim');
     expect(within(org).queryByText('SUSPENDED')).toBeNull();
     const person = screen.getByTestId('github.installation.42');
     expect(person).toHaveTextContent('person');

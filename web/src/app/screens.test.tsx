@@ -36,12 +36,12 @@ describe('sign in', () => {
     await user.click(screen.getByTestId('signin.submit'));
     expect(screen.getByText('Your email is required.')).toBeInTheDocument();
     expect(screen.getByText('Your password is required.')).toBeInTheDocument();
-    await user.type(screen.getByTestId('signin.email'), 'ali@example.com');
+    await user.type(screen.getByTestId('signin.email'), 'kim@example.com');
     await user.type(screen.getByTestId('signin.password'), 'pw');
     await user.click(screen.getByTestId('signin.submit'));
     expect(await screen.findByTestId('card.AC-1')).toBeInTheDocument();
     const login = board.sent('POST /auth/login')[0];
-    expect(login.body).toEqual({ email: 'ali@example.com', password: 'pw', cookie: true });
+    expect(login.body).toEqual({ email: 'kim@example.com', password: 'pw', cookie: true });
     expect(login.headers['X-Thrum-CSRF']).toBe('1');
     expect(session.api.token).toBeNull();
   });
@@ -103,7 +103,7 @@ describe('sign in', () => {
 
     const toSecondStep = async (board: FakeBoard) => {
       const view = await renderApp(board, '/', null);
-      await view.user.type(screen.getByTestId('signin.email'), 'ali@example.com');
+      await view.user.type(screen.getByTestId('signin.email'), 'kim@example.com');
       await view.user.type(screen.getByTestId('signin.password'), 'pw');
       await view.user.click(screen.getByTestId('signin.submit'));
       await screen.findByRole('heading', { name: 'Second step' });
@@ -138,7 +138,7 @@ describe('sign in', () => {
       expect(await screen.findByText('that code is not right')).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Second step' })).toBeInTheDocument();
       await user.click(screen.getByTestId('signin.back'));
-      expect(screen.getByTestId('signin.email')).toHaveValue('ali@example.com');
+      expect(screen.getByTestId('signin.email')).toHaveValue('kim@example.com');
       expect(screen.getByTestId('signin.password')).toHaveValue('');
     });
 
@@ -307,7 +307,7 @@ describe('sign in', () => {
       .on('GET /items/AC-1', itemJson());
     const { user } = await renderApp(board, '/exchange?code=old&item=AC-1', null);
     await user.click(await screen.findByRole('button', { name: 'Continue' }));
-    await user.type(await screen.findByTestId('signin.email'), 'ali@example.com');
+    await user.type(await screen.findByTestId('signin.email'), 'kim@example.com');
     await user.type(screen.getByTestId('signin.password'), 'pw');
     await user.click(screen.getByTestId('signin.submit'));
     expect(await screen.findByText('Statement totals overflow')).toBeInTheDocument();
@@ -320,7 +320,7 @@ describe('sign in', () => {
       .on('GET /orgs', [orgJson(), orgJson('AD', 'Agency', 'staff')])
       .on('GET /items/AD-1', itemJson({ key: 'AD-1' }));
     const { user, session } = await renderApp(board, '/items/AD-1', null);
-    await user.type(screen.getByTestId('signin.email'), 'ali@example.com');
+    await user.type(screen.getByTestId('signin.email'), 'kim@example.com');
     await user.type(screen.getByTestId('signin.password'), 'pw');
     await user.click(screen.getByTestId('signin.submit'));
     await user.type(await screen.findByTestId('signin.code'), '123456');

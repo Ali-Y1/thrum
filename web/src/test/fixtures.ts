@@ -19,8 +19,8 @@ export const triageArtifactId = '0192f0a0-0000-7000-8000-000000000002';
 
 export const userJson = (admin = false): Json => ({
   id: '0192f0a0-0000-7000-8000-0000000000a1',
-  email: 'ali@example.com',
-  name: 'Ali',
+  email: 'kim@example.com',
+  name: 'Kim',
   is_admin: admin,
 });
 
@@ -483,7 +483,7 @@ export function epicJson(o: {
     thinking: [],
     decisions: [],
     members: o.members ?? [],
-    timeline: o.timeline ?? [entryJson(1, 'filed', { state: 'open' }, 'staff', 'Ali')],
+    timeline: o.timeline ?? [entryJson(1, 'filed', { state: 'open' }, 'staff', 'Kim')],
   };
 }
 
@@ -495,7 +495,7 @@ export const installationJson = (over: Json = {}): Json => ({
   repository_selection: 'selected',
   repositories: ['acme/acme-api'],
   suspended_at: null,
-  connected_by: 'Ali',
+  connected_by: 'Kim',
   connected_at: '2026-10-26T09:00:00Z',
   uninstall_url: 'https://github.com/organizations/acme/settings/installations/41',
   ...over,

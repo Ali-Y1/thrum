@@ -27,12 +27,12 @@ const connectionJson = (o: Record<string, unknown> = {}) => ({
   checked_at: null,
   tools: null,
   routines: ['prod-errors'],
-  updated_by: 'Ali',
+  updated_by: 'Kim',
   updated_at: '2026-11-05T06:00:00Z',
   ...o,
 });
 
-const secretJson = { name: 'GRAFANA_TOKEN', project: null, stations: [], sessions: false, connections: true, board_own: false, key_matches: true, opens: true, set_by: 'Ali', set_at: '2026-11-05T06:00:00Z' };
+const secretJson = { name: 'GRAFANA_TOKEN', project: null, stations: [], sessions: false, connections: true, board_own: false, key_matches: true, opens: true, set_by: 'Kim', set_at: '2026-11-05T06:00:00Z' };
 
 const board = () =>
   new FakeBoard()

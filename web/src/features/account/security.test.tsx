@@ -618,7 +618,7 @@ describe('removing a member', () => {
   });
 
   it('warns someone removing themselves that it signs them out, and it does', async () => {
-    const me = { id: userJson().id as string, email: 'ali@example.com', name: 'Ali', is_admin: false };
+    const me = { id: userJson().id as string, email: 'kim@example.com', name: 'Kim', is_admin: false };
     let left = false;
     const board = new FakeBoard()
       .on('GET /orgs/AC/members', () =>
@@ -629,7 +629,7 @@ describe('removing a member', () => {
         return null;
       });
     const { user, session } = await renderApp(board, '/settings/members');
-    await user.click(await screen.findByTestId('member.ali@example.com.remove'));
+    await user.click(await screen.findByTestId('member.kim@example.com.remove'));
     expect(screen.getByRole('dialog')).toHaveTextContent('You are signed out everywhere');
     await user.click(screen.getByTestId('member.remove.confirm'));
     expect(await screen.findByTestId('signin.submit')).toBeInTheDocument();

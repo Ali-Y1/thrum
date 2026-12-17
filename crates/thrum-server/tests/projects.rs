@@ -88,15 +88,15 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{renamed}");
     assert_eq!(renamed["name"], "Gym");
 
-    let repo = add_repository(&app, &p.staff, "gym", "gym-app").await;
+    let repo = add_repository(&app, &p.staff, "gym", "web-app").await;
     assert_eq!(repo["project"], "gym");
-    assert_eq!(repo["github_full_name"], "example/gym-app");
+    assert_eq!(repo["github_full_name"], "example/web-app");
     // Repository names stay unique in the org, across projects.
     let (status, _) = app
         .post(
             "/orgs/AC/projects/main/repositories",
             &p.staff,
-            json!({ "name": "gym-app", "url": "https://github.com/example/other" }),
+            json!({ "name": "web-app", "url": "https://github.com/example/other" }),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -129,7 +129,7 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
     let p = org(&app).await;
     add_repository(&app, &p.staff, "main", "books-api").await;
     new_project(&app, &p.staff, "gym", "Gym").await;
-    add_repository(&app, &p.staff, "gym", "gym-app").await;
+    add_repository(&app, &p.staff, "gym", "web-app").await;
     add_repository(&app, &p.staff, "gym", "gym-watch").await;
 
     // With two projects, an item names its project.
@@ -199,7 +199,7 @@ async fn items_belong_to_a_project_and_jobs_check_out_only_its_repositories(pool
         [
             (
                 "AC-1".to_owned(),
-                vec!["gym-app".to_owned(), "gym-watch".to_owned()]
+                vec!["web-app".to_owned(), "gym-watch".to_owned()]
             ),
             ("AC-2".to_owned(), vec!["books-api".to_owned()]),
         ]
@@ -480,7 +480,7 @@ async fn empty_projects_go_the_last_one_stays_and_orgs_are_renamed(pool: PgPool)
 async fn a_project_takes_a_new_slug_and_keeps_what_it_holds(pool: PgPool) {
     let app = spawn(pool).await;
     let p = org(&app).await;
-    add_repository(&app, &p.staff, "main", "gym-app").await;
+    add_repository(&app, &p.staff, "main", "web-app").await;
     let (_, item) = app
         .post(
             "/orgs/AC/items",
@@ -513,7 +513,7 @@ async fn a_project_takes_a_new_slug_and_keeps_what_it_holds(pool: PgPool) {
     let (status, gym) = patch("main", json!({ "slug": "gym", "name": "Gym app" })).await;
     assert_eq!(status, StatusCode::OK, "{gym}");
     assert_eq!(gym["slug"], "gym");
-    assert_eq!(gym["repositories"][0]["name"], "gym-app");
+    assert_eq!(gym["repositories"][0]["name"], "web-app");
     assert_eq!(gym["repositories"][0]["project"], "gym");
     let key = item["key"].as_str().unwrap();
     assert_eq!(

@@ -3,7 +3,7 @@ import { decodeEntry } from '../../api/models';
 import { entryJson } from '../../test/fixtures';
 import { describeEntry } from './timeline';
 
-const say = (kind: string, data: Record<string, unknown>, actor = 'staff', name: string | null = 'Ali', names = {}) => {
+const say = (kind: string, data: Record<string, unknown>, actor = 'staff', name: string | null = 'Kim', names = {}) => {
   const d = describeEntry(decodeEntry(entryJson(1, kind, data, actor, name)), names);
   return [d.text, d.note ?? null];
 };
@@ -11,7 +11,7 @@ const say = (kind: string, data: Record<string, unknown>, actor = 'staff', name:
 describe('describeEntry', () => {
   it('says moves with their approvals, reasons, outcomes and what they follow', () => {
     expect(say('moved', { from: 'plan', to: 'spec', approved: { plan: 'a-1' } })).toEqual([
-      'Ali moved it from Plan to Spec',
+      'Kim moved it from Plan to Spec',
       'Approved the plan',
     ]);
     expect(say('moved', { from: 'test', to: 'build', reason: 'Still overflows' }, 'tester', 'Tom')).toEqual([
@@ -43,17 +43,17 @@ describe('describeEntry', () => {
   });
 
   it('names projects it knows, and slugs it does not', () => {
-    expect(say('project', { from: 'main', to: 'gym' }, 'staff', 'Ali', { main: 'Main' })[0]).toBe(
-      'Ali moved it from Main to gym',
+    expect(say('project', { from: 'main', to: 'gym' }, 'staff', 'Kim', { main: 'Main' })[0]).toBe(
+      'Kim moved it from Main to gym',
     );
   });
 
   it('says a move between spaces, internal named so', () => {
     expect(say('space', { from: null, to: 'Acme', reason: 'Acme reported it by mail' })).toEqual([
-      'Ali moved it from internal to Acme',
+      'Kim moved it from internal to Acme',
       'Reason: Acme reported it by mail',
     ]);
-    expect(say('space', { from: 'Acme', to: null })).toEqual(['Ali moved it from Acme to internal', null]);
+    expect(say('space', { from: 'Acme', to: null })).toEqual(['Kim moved it from Acme to internal', null]);
   });
 
   it('says splits, waits and stacks', () => {
@@ -66,10 +66,10 @@ describe('describeEntry', () => {
       }, 'agent', null),
     ).toEqual(['An agent split it into 2 parts', 'AC-1.1 api · AC-1.2 web']);
     expect(say('blocked', { by: 'AC-1.1', until: 'stack' })[0]).toBe(
-      'Ali made its build wait for AC-1.1 until its build passes (a stack)',
+      'Kim made its build wait for AC-1.1 until its build passes (a stack)',
     );
     expect(say('unblocked', { by: 'AC-1.1', reason: 'api#5 is merged' })).toEqual([
-      'Ali dropped its wait for AC-1.1',
+      'Kim dropped its wait for AC-1.1',
       'Reason: api#5 is merged',
     ]);
     expect(say('retarget_failed', { url: 'u', by: 'AC-1.1', error: '422 Validation Failed' }, 'system', null)[1]).toBe(
@@ -82,10 +82,10 @@ describe('describeEntry', () => {
       'The spec asked the build for model sonnet and effort medium',
     );
     expect(say('thinking', { station: 'plan', model: 'opus', effort: null, by: 'staff' })[0]).toBe(
-      'Ali chose model opus for the plan',
+      'Kim chose model opus for the plan',
     );
     expect(say('thinking', { station: 'plan', model: null, effort: null, by: 'staff' })).toEqual([
-      'Ali cleared their choice for the plan',
+      'Kim cleared their choice for the plan',
       "An earlier station's ask, else the workflow step, applies again.",
     ]);
   });
@@ -99,7 +99,7 @@ describe('describeEntry', () => {
       say('labels', { added: ['error'], removed: [], by: 'sort', group: 'type', confidence: 0.95 }, 'system', null),
     ).toEqual(['The sort added error as labels', '95% sure']);
     expect(say('labels', { added: ['mod-payments'], removed: [], group: 'module' })).toEqual([
-      'Ali added mod-payments as labels',
+      'Kim added mod-payments as labels',
       "Answered the sort's module question",
     ]);
     expect(say('priority', { from: 'normal', to: 'high', by: 'sort', confidence: 0.9 }, 'system', null)).toEqual([
@@ -128,16 +128,16 @@ describe('describeEntry', () => {
       say('decision_answered', { key: 'adr-number', question: 'Which ADR number?', answer: 'Take ADR-0040', by: { name: 'Sara' } }),
     ).toEqual(['Sara answered “Which ADR number?”', 'Answer: Take ADR-0040']);
     expect(say('decision_answered', { key: 'k', question: 'Q?', answer: 'Yes', by: 'Omar' })[0]).toBe('Omar answered “Q?”');
-    expect(say('decision_answered', { key: 'k', question: 'Q?', answer: 'Yes', by: null })[0]).toBe('Ali answered “Q?”');
+    expect(say('decision_answered', { key: 'k', question: 'Q?', answer: 'Yes', by: null })[0]).toBe('Kim answered “Q?”');
   });
 
   it('says a follow-up was filed', () => {
     expect(say('follow_up', { origin: 'AC-12', follow_up: 'AC-40', released_version: 'v1.5.0' })).toEqual([
-      'Ali reported a problem with AC-12 after v1.5.0: AC-40',
+      'Kim reported a problem with AC-12 after v1.5.0: AC-40',
       null,
     ]);
     expect(say('follow_up', { origin: 'AC-12', follow_up: 'AC-40', released_version: null })[0]).toBe(
-      'Ali reported a problem with AC-12 since it shipped: AC-40',
+      'Kim reported a problem with AC-12 since it shipped: AC-40',
     );
   });
 
@@ -148,7 +148,7 @@ describe('describeEntry', () => {
     ]);
     expect(say('duplicate', { item: 'AC-9', original: 'AC-4', by: 'staff' })).toEqual([
       'AC-9 was closed as a duplicate of AC-4',
-      'Ruled by Ali',
+      'Ruled by Kim',
     ]);
     expect(say('duplicate_suspected', { item: 'AC-9', original: 'AC-4' }, 'agent', 'triage')).toEqual([
       'The triage suspects AC-9 duplicates AC-4',
@@ -164,22 +164,22 @@ describe('describeEntry', () => {
   });
 
   it('says what happened to an epic', () => {
-    expect(say('epic_added', { epic: 'AC-25', member: 'AC-4' })).toEqual(['Ali added AC-4 to the epic AC-25', null]);
+    expect(say('epic_added', { epic: 'AC-25', member: 'AC-4' })).toEqual(['Kim added AC-4 to the epic AC-25', null]);
     expect(say('epic_removed', { epic: 'AC-25', member: 'AC-4', reason: 'Out of scope' })).toEqual([
-      'Ali took AC-4 out of the epic AC-25',
+      'Kim took AC-4 out of the epic AC-25',
       'Reason: Out of scope',
     ]);
     expect(say('epic_closed', { reason: 'Acme went elsewhere' })).toEqual([
-      "Ali closed the epic as won't do",
+      "Kim closed the epic as won't do",
       'Reason: Acme went elsewhere',
     ]);
-    expect(say('epic_reopened', {})).toEqual(['Ali reopened the epic', null]);
-    expect(say('epic_reopened', { reason: 'Acme is back' })).toEqual(['Ali reopened the epic', 'Reason: Acme is back']);
+    expect(say('epic_reopened', {})).toEqual(['Kim reopened the epic', null]);
+    expect(say('epic_reopened', { reason: 'Acme is back' })).toEqual(['Kim reopened the epic', 'Reason: Acme is back']);
     expect(say('epic_reopened', { because: 'member_reopened' }, 'system', null)).toEqual([
       'The epic reopened because a member reopened',
       null,
     ]);
-    expect(say('epic_reopened', { because: 'member_added' }, 'staff', 'Ali')).toEqual([
+    expect(say('epic_reopened', { because: 'member_added' }, 'staff', 'Kim')).toEqual([
       'The epic reopened because a member was added',
       null,
     ]);

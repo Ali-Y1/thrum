@@ -551,7 +551,7 @@ describe('Settings → Chat', () => {
       .on('GET /orgs/AC/chat', () =>
         saved == null
           ? new Reply(404, { error: 'not_found', message: 'no chat file', details: [] })
-          : { version: 1, file: saved, created_at: '2026-10-29T10:00:00Z', created_by: 'Ali', key: false },
+          : { version: 1, file: saved, created_at: '2026-10-29T10:00:00Z', created_by: 'Kim', key: false },
       )
       .on('GET /orgs/AC/chats', () => (saved == null ? new Reply(404, { error: 'not_found', message: 'no chat' }) : listJson([])))
       .on('PUT /orgs/AC/chat', (r: Recorded) => {
@@ -564,7 +564,7 @@ describe('Settings → Chat', () => {
           });
         }
         saved = body;
-        return { version: 1, file: saved, created_at: '2026-10-29T10:00:00Z', created_by: 'Ali', key: false };
+        return { version: 1, file: saved, created_at: '2026-10-29T10:00:00Z', created_by: 'Kim', key: false };
       });
     const { user } = await renderApp(board, '/settings/chat');
     expect(await screen.findByText('No chat file: the organization has no chat')).toBeInTheDocument();
@@ -592,7 +592,7 @@ describe('Settings → Chat', () => {
     await user.click(screen.getByTestId('chat-file.save'));
     await waitFor(() => expect(board.sent('PUT /orgs/AC/chat')).toHaveLength(2));
     expect(board.sent('PUT /orgs/AC/chat')[1]!.body).toEqual(file);
-    expect(await screen.findByText(/Version 1 by Ali/)).toBeInTheDocument();
+    expect(await screen.findByText(/Version 1 by Kim/)).toBeInTheDocument();
     expect(screen.getByTestId('chat-file.key')).toHaveTextContent('Jev key not set');
     expect(screen.getByTestId('chat-file.save')).toBeDisabled();
     // The menu entry follows the file.
@@ -623,7 +623,7 @@ describe('Settings → Chat', () => {
         version: 4,
         file: r.body,
         created_at: '2026-10-29T11:00:00Z',
-        created_by: 'Ali',
+        created_by: 'Kim',
         key: true,
       }));
     const { user } = await renderApp(board, '/settings/chat');
@@ -652,7 +652,7 @@ describe('Settings → Chat', () => {
       },
       limits: { daily_usd_micros_per_user: 5_000_000 },
     });
-    expect(await screen.findByText(/Version 4 by Ali/)).toBeInTheDocument();
+    expect(await screen.findByText(/Version 4 by Kim/)).toBeInTheDocument();
   });
 
   it('downloads what the form holds', async () => {

@@ -299,7 +299,7 @@ describe('names', () => {
 
   it('checks project slugs', () => {
     expect(isProjectSlug('main')).toBe(true);
-    expect(isProjectSlug('safar-books-2')).toBe(true);
+    expect(isProjectSlug('acme-books-2')).toBe(true);
     expect(isProjectSlug('Main')).toBe(false);
     expect(isProjectSlug('a--b')).toBe(false);
     expect(isProjectSlug('-a')).toBe(false);
@@ -373,9 +373,9 @@ describe('decisions', () => {
 
   it('reads answers: a choice, or text of their own', () => {
     const chose = decodeDecision(
-      decisionJson({ status: 'answered', answer: { choice: 1, other: null, note: 'Keep it', by: { name: 'Ali' }, at: '2026-10-21T09:00:00Z' } }),
+      decisionJson({ status: 'answered', answer: { choice: 1, other: null, note: 'Keep it', by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' } }),
     );
-    expect(chose.answer).toMatchObject({ choice: 1, other: null, note: 'Keep it', by: 'Ali' });
+    expect(chose.answer).toMatchObject({ choice: 1, other: null, note: 'Keep it', by: 'Kim' });
     expect(answerText(chose)).toBe('Confirm ADR-0037');
     const own = decodeDecision(
       decisionJson({ status: 'answered', answer: { choice: null, other: 'ADR-0041', note: null, by: { name: null }, at: '2026-10-21T09:00:00Z' } }),
@@ -432,7 +432,7 @@ describe('decisions', () => {
           decisionJson({ id: 'open' }),
           decisionJson({ id: 'blocking', blocking: true }),
           decisionJson({ id: 'older', artifact_id: 'art-old' }),
-          decisionJson({ id: 'answered', status: 'answered', answer: { choice: 0, by: { name: 'Ali' }, at: '2026-10-21T09:00:00Z' } }),
+          decisionJson({ id: 'answered', status: 'answered', answer: { choice: 0, by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' } }),
           decisionJson({ id: 'spec', station: 'spec' }),
         ],
       }),

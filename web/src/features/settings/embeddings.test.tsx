@@ -136,7 +136,7 @@ describe('related items tuning', () => {
       .on('GET /orgs/AC/related/tuning', () => view(tunings, tuned))
       .on('PATCH /orgs/AC/related/tunings/t-1', (r: Recorded) => {
         tuned = (r.body as { status: string }).status === 'accepted';
-        tunings = [tuning({ status: 'accepted', decided_by: 'Ali' }), tunings[1]!];
+        tunings = [tuning({ status: 'accepted', decided_by: 'Kim' }), tunings[1]!];
         return tunings[0];
       });
     const { user } = await renderApp(board, '/settings/search');

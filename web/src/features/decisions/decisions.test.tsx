@@ -21,7 +21,7 @@ const answered = (o: { id: string; choice?: number | null; other?: string | null
       choice: o.choice ?? null,
       other: o.other ?? null,
       note: o.note ?? null,
-      by: { name: 'Ali' },
+      by: { name: 'Kim' },
       at: '2026-10-21T09:00:00Z',
     },
   });
@@ -59,7 +59,7 @@ describe('the Decisions page', () => {
     await user.click(screen.getByTestId('decisions.status.answered'));
     const past = await screen.findByTestId('decision.d-9');
     expect(past).toHaveTextContent('Answer: Confirm ADR-0037');
-    expect(past).toHaveTextContent('by Ali');
+    expect(past).toHaveTextContent('by Kim');
     expect(past).toHaveTextContent('Note: Keep the number');
     expect(screen.queryByTestId('decision.d-9.answer')).toBeNull();
     expect(board.sent('GET /orgs/AC/decisions').some((r) => r.query.get('status') === 'answered')).toBe(true);
@@ -130,7 +130,7 @@ describe('decisions on an item', () => {
           decisionJson({
             id: 'd-0',
             status: 'answered',
-            answer: { choice: null, other: 'ADR-0041', note: null, by: { name: 'Ali' }, at: '2026-10-21T09:00:00Z' },
+            answer: { choice: null, other: 'ADR-0041', note: null, by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' },
           }),
         ],
       }),

@@ -53,7 +53,7 @@ const proposalJson = (over: Record<string, unknown> = {}) => ({
 
 describe('sort tuning', () => {
   it('shows a proposal with its scores, regressions, reasons and changes, and accepts it edited', async () => {
-    let proposals = [proposalJson(), proposalJson({ id: 'p-0', status: 'rejected', decided_by: 'Ali' })];
+    let proposals = [proposalJson(), proposalJson({ id: 'p-0', status: 'rejected', decided_by: 'Kim' })];
     const board = new FakeBoard()
       .on('GET /orgs/AC/sort', () => sortJson(proposals.filter((p) => p.status === 'proposed').length))
       .on('GET /orgs/AC/sort/proposals', () => proposals)
@@ -70,7 +70,7 @@ describe('sort tuning', () => {
     expect(screen.getByTestId('sort.reasons')).toHaveTextContent('threshold: Fewer wrong labels set by themselves.');
     expect(screen.getByTestId('sort.diff')).toHaveTextContent('- "threshold": 0.85,');
     expect(screen.getByTestId('sort.diff')).toHaveTextContent('+ "threshold": 0.9,');
-    expect(screen.getByTestId('sort.proposals.closed')).toHaveTextContent('rejected by Ali');
+    expect(screen.getByTestId('sort.proposals.closed')).toHaveTextContent('rejected by Kim');
 
     await user.click(screen.getByTestId('sort.proposal.edit'));
     const threshold = screen.getByTestId('sort.proposal.form.threshold');

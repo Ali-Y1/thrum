@@ -37,8 +37,8 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut BoardConfig)) -> (Strin
     let mut conn = state.db.acquire().await.unwrap();
     thrum_server::http::create_user(
         &mut conn,
-        "ali@example.com",
-        "Ali",
+        "kim@example.com",
+        "Kim",
         Some("admin-password"),
         true,
     )
@@ -53,11 +53,11 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut BoardConfig)) -> (Strin
 async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     let (url, dir) = board(pool).await;
     assert!(
-        thrum_cli::login(&url, "ali@example.com", "wrong")
+        thrum_cli::login(&url, "kim@example.com", "wrong")
             .await
             .is_err()
     );
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -110,7 +110,7 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        shown.contains("plan running in Ali's Claude Code"),
+        shown.contains("plan running in Kim's Claude Code"),
         "{shown}"
     );
     // A malformed answer never leaves.
@@ -204,13 +204,13 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(artifact["runner"]["kind"], "session");
-    assert_eq!(artifact["runner"]["id"], "ali@example.com");
+    assert_eq!(artifact["runner"]["id"], "kim@example.com");
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -355,7 +355,7 @@ async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPo
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
     let (url, _dir) = board(pool).await;
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -416,7 +416,7 @@ async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config: Config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -652,7 +652,7 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -822,7 +822,7 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
         .await
         .unwrap();
     assert!(
-        history.contains("· answered: Screen only (The PDF is AC-2.), by Ali"),
+        history.contains("· answered: Screen only (The PDF is AC-2.), by Kim"),
         "{history}"
     );
     assert_eq!(
@@ -846,7 +846,7 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -981,7 +981,7 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
             .unwrap(),
         "# AC Sample (staff)\n\nNothing waits for you.\n\n"
     );
-    // The chat asks about AC-3, which Ali filed: he is its reporter, so it waits for him.
+    // The chat asks about AC-3, which Kim filed: Kim is its reporter, so it waits for Kim.
     let triage = dir.join("triage");
     thrum_cli::claim(&config, "AC-3", "triage", &triage)
         .await
@@ -1033,8 +1033,8 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
         "## Goal\n\nThe API is fit for outside clients.\n",
         "- AC-1 Paginate lists [task] · Plan · waits for AC-2 to be merged · triage waiting for a runner\n",
         "- AC-2 Filter by date [task] · Plan · triage waiting for a runner\n",
-        "AC-1 added by Ali",
-        "AC-3 removed by Ali: Not this goal's",
+        "AC-1 added by Kim",
+        "AC-3 removed by Kim: Not this goal's",
     ] {
         assert!(shown.contains(line), "{line:?} in\n{shown}");
     }
@@ -1051,7 +1051,7 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
     let shown = thrum_cli::show(&api, "AC-4").await.unwrap();
     assert!(shown.contains("- State: Wont do · epic"), "{shown}");
     assert!(
-        shown.contains("closed as won't do by Ali: Client paused"),
+        shown.contains("closed as won't do by Kim: Client paused"),
         "{shown}"
     );
     assert!(shown.contains("- Moves you may make: open\n"), "{shown}");
@@ -1105,7 +1105,7 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
     })
     .await;
     const VALUE: &str = "it's-a-session-token";
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -1247,7 +1247,7 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_follow_up_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool.clone()).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -1326,7 +1326,7 @@ async fn a_follow_up_from_the_terminal(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool.clone()).await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);
@@ -1440,7 +1440,7 @@ async fn items_are_filed_and_edited_from_the_terminal(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let staff = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let staff = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&staff);
@@ -1496,7 +1496,7 @@ async fn a_chat_token_in_the_environment_reads_as_its_owner_and_only_proposes(po
     let shown = thrum_cli::chat_show(&api, "AC").await.unwrap();
     let text = thrum_cli::chat_text("AC", shown.as_ref());
     assert!(
-        text.starts_with("AC chat file, version 1 by Ali (the board holds no THRUM_OPENROUTER_KEY"),
+        text.starts_with("AC chat file, version 1 by Kim (the board holds no THRUM_OPENROUTER_KEY"),
         "{text}"
     );
     assert!(text.contains("\"claude-sonnet-5-5\""));
@@ -1667,7 +1667,7 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
         c.secrets_key = Some(thrum_server::vault::SecretsKey::parse(&"ab".repeat(32)).unwrap());
     })
     .await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let http = reqwest::Client::new();
@@ -1698,12 +1698,12 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
     assert!(done["recovery_codes"].is_array(), "{done}");
 
     // Without a way to ask, it says what to do rather than failing on a missing token.
-    let refused = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let refused = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("second factor"), "{refused}");
 
-    let wrong = thrum_cli::login_with_factor(&url, "ali@example.com", "admin-password", |_| {
+    let wrong = thrum_cli::login_with_factor(&url, "kim@example.com", "admin-password", |_| {
         Ok("000000".to_owned())
     })
     .await
@@ -1711,7 +1711,7 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
     assert_eq!(wrong.to_string(), "that code is not right");
 
     let signed_in =
-        thrum_cli::login_with_factor(&url, "ali@example.com", "admin-password", |ways| {
+        thrum_cli::login_with_factor(&url, "kim@example.com", "admin-password", |ways| {
             assert_eq!(ways, ["totp", "recovery_code"]);
             Ok(format!(
                 " {} ",
@@ -1734,7 +1734,7 @@ async fn signing_in_with_a_second_factor_asks_for_a_code(pool: PgPool) {
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_terminal_signs_in_once_approved_in_the_app_and_out_again(pool: PgPool) {
     let (url, dir) = board(pool).await;
-    let app = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let app = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let (shown, mut prompt) = tokio::sync::mpsc::unbounded_channel();
@@ -1763,10 +1763,10 @@ async fn a_terminal_signs_in_once_approved_in_the_app_and_out_again(pool: PgPool
     assert_eq!(approved.status(), reqwest::StatusCode::NO_CONTENT);
 
     let device = waiting.await.unwrap().unwrap();
-    assert_eq!(device.email, "ali@example.com");
+    assert_eq!(device.email, "kim@example.com");
     let api = Api::from(&device);
     let me = api.get("/me").await.unwrap();
-    assert_eq!(me["user"]["email"], "ali@example.com");
+    assert_eq!(me["user"]["email"], "kim@example.com");
     // What guards the account is the app's business, and thrumctl says where to go.
     let refused = api.get("/me/sessions").await.unwrap_err().to_string();
     assert!(refused.contains("thrumctl login --password"), "{refused}");
@@ -1790,7 +1790,7 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
         );
     })
     .await;
-    let config = thrum_cli::login(&url, "ali@example.com", "admin-password")
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
         .await
         .unwrap();
     let api = Api::from(&config);

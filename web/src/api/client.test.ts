@@ -14,10 +14,10 @@ describe('ThrumApi', () => {
     const board = new FakeBoard()
       .on('POST /auth/login', { token: 't-1', user: userJson() })
       .on('GET /orgs', [orgJson()]);
-    const result = await apiOf(board, null).login('ali@example.com', 'secret');
+    const result = await apiOf(board, null).login('kim@example.com', 'secret');
     expect(result).toMatchObject({ token: 't-1' });
     expect(board.requests[0].headers['Authorization']).toBeUndefined();
-    expect(board.requests[0].body).toEqual({ email: 'ali@example.com', password: 'secret' });
+    expect(board.requests[0].body).toEqual({ email: 'kim@example.com', password: 'secret' });
     await apiOf(board, 't-1').listOrgs();
     expect(board.requests[1].headers['Authorization']).toBe('Bearer t-1');
   });

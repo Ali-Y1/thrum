@@ -111,11 +111,11 @@ fn a_sort_reads_as_text() {
         "AC has no sort file: its items are not sorted (the board holds no \
              THRUM_OPENROUTER_KEY: every sort ends in an error).\n"
     );
-    let saved = json!({ "version": 2, "file": { "threshold": 0.85 }, "created_by": "Ali",
+    let saved = json!({ "version": 2, "file": { "threshold": 0.85 }, "created_by": "Kim",
                             "key": true });
     assert_eq!(
         super::sort_text("AC", &saved),
-        "AC sort file, version 2 by Ali (the board holds THRUM_OPENROUTER_KEY):\n\n\
+        "AC sort file, version 2 by Kim (the board holds THRUM_OPENROUTER_KEY):\n\n\
              {\n  \"threshold\": 0.85\n}\n"
     );
     let run = json!({ "artifact": { "verdict": "pass", "summary": "Sorted: type error.",
@@ -142,7 +142,7 @@ fn a_proposal_reads_as_scores_regressions_reasons_and_changes() {
           "reasons": [ { "change": "type instructions", "reason": "Requests read as errors." } ],
           "base": { "threshold": 0.85 }, "draft": { "threshold": 0.9 } },
         { "id": "11111111-0000-0000-0000-000000000000", "status": "rejected",
-          "base_version": 2, "examples": 12, "cost_usd_micros": 50000, "decided_by": "Ali" }
+          "base_version": 2, "examples": 12, "cost_usd_micros": 50000, "decided_by": "Kim" }
     ]);
     let text = super::sort_proposals_text("AC", &list);
     assert!(
@@ -173,7 +173,7 @@ fn a_proposal_reads_as_scores_regressions_reasons_and_changes() {
     assert!(
         text.contains(
             "11111111-0000-0000-0000-000000000000 rejected — from version 2, 12 \
-                           examples, $0.0500, decided by Ali\n"
+                           examples, $0.0500, decided by Kim\n"
         ),
         "{text}"
     );

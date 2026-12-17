@@ -129,7 +129,7 @@ INSERT INTO projects (id, key, name, workflow, webhook_secret, handoff_secret) V
 INSERT INTO organizations (id, project_id, name) VALUES
   ('00000000-0000-0000-0000-000000000103', '00000000-0000-0000-0000-000000000102', 'Acme');
 INSERT INTO repositories (id, project_id, name, url) VALUES
-  ('00000000-0000-0000-0000-000000000104', '00000000-0000-0000-0000-000000000102', 'gym-app', 'https://github.com/o/gym-app');
+  ('00000000-0000-0000-0000-000000000104', '00000000-0000-0000-0000-000000000102', 'web-app', 'https://github.com/o/web-app');
 INSERT INTO items (id, project_id, number, key, organization_id, kind, title, body, state) VALUES
   ('00000000-0000-0000-0000-000000000105', '00000000-0000-0000-0000-000000000102', 1, 'TT-1',
    '00000000-0000-0000-0000-000000000103', 'feature', 't', 'b', 'build');
@@ -216,16 +216,16 @@ INSERT INTO items (id, org_id, project_id, number, key, kind, title, body, state
    '00000000-0000-0000-0000-000000000203', 1, 'TT-1', 'feature', 't', 'b', 'build', NULL, NULL),
   ('00000000-0000-0000-0000-000000000212', '00000000-0000-0000-0000-000000000202',
    '00000000-0000-0000-0000-000000000203', 2, 'TT-2', 'task', 'a', 'b', 'review',
-   '00000000-0000-0000-0000-000000000211', '{"number": 1, "repository": "gym-app", "tasks": "x"}'),
+   '00000000-0000-0000-0000-000000000211', '{"number": 1, "repository": "web-app", "tasks": "x"}'),
   ('00000000-0000-0000-0000-000000000213', '00000000-0000-0000-0000-000000000202',
    '00000000-0000-0000-0000-000000000203', 3, 'TT-3', 'task', 'c', 'b', 'build',
-   '00000000-0000-0000-0000-000000000211', '{"number": 2, "repository": "gym-app", "tasks": "y"}'),
+   '00000000-0000-0000-0000-000000000211', '{"number": 2, "repository": "web-app", "tasks": "y"}'),
   ('00000000-0000-0000-0000-000000000214', '00000000-0000-0000-0000-000000000202',
    '00000000-0000-0000-0000-000000000203', 4, 'TT-4', 'bug', 't', 'b', 'plan', NULL, NULL);
 INSERT INTO item_blockers (item_id, blocker_id, until) VALUES
   ('00000000-0000-0000-0000-000000000213', '00000000-0000-0000-0000-000000000212', 'merged');
 INSERT INTO forge_pull_requests (org_id, repository, number, url, title, state, draft, created_at, updated_at) VALUES
-  ('00000000-0000-0000-0000-000000000202', 'o/gym-app', 9, 'https://github.com/o/gym-app/pull/9', 't',
+  ('00000000-0000-0000-0000-000000000202', 'o/web-app', 9, 'https://github.com/o/web-app/pull/9', 't',
    'open', false, now(), now());
 "#;
 
@@ -297,7 +297,7 @@ async fn migration_0011_keys_parts_by_their_item_and_keeps_their_branches(pool: 
             "INSERT INTO items (id, org_id, project_id, number, key, kind, title, body, state, parent_id, part)
                VALUES ('00000000-0000-0000-0000-000000000216', '00000000-0000-0000-0000-000000000202',
                        '00000000-0000-0000-0000-000000000203', 1, 'TT-1.9', 'task', 't', 'b', 'build',
-                       '00000000-0000-0000-0000-000000000211', '{\"number\": 2, \"repository\": \"gym-app\", \"tasks\": \"z\"}')",
+                       '00000000-0000-0000-0000-000000000211', '{\"number\": 2, \"repository\": \"web-app\", \"tasks\": \"z\"}')",
             "a second part 2 of TT-1",
         ),
         (

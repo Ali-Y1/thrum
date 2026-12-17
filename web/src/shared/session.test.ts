@@ -40,12 +40,12 @@ describe('Session', () => {
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
     const session = sessionOf(board);
-    expect(await session.signIn('board.test/', 'ali@example.com', 'pw')).toBeNull();
+    expect(await session.signIn('board.test/', 'kim@example.com', 'pw')).toBeNull();
     expect(session.isSignedIn).toBe(true);
     expect(session.org?.key).toBe('AC');
     expect(session.isStaff).toBe(true);
     expect(board.sent('GET /orgs')[0].headers['Authorization']).toBe('Bearer t-1');
-    expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'ali@example.com', password: 'pw' });
+    expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'kim@example.com', password: 'pw' });
     expect(localStorage.getItem(kServer)).toBe('https://board.test');
     expect(JSON.stringify({ ...localStorage })).not.toContain('t-1');
   });
@@ -57,9 +57,9 @@ describe('Session', () => {
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
     const session = sessionOf(board);
-    await session.signIn(here(), 'ali@example.com', 'pw');
+    await session.signIn(here(), 'kim@example.com', 'pw');
     expect(session.isSignedIn).toBe(true);
-    expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'ali@example.com', password: 'pw', cookie: true });
+    expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'kim@example.com', password: 'pw', cookie: true });
     expect(session.api.token).toBeNull();
     expect(session.api.usesCookie).toBe(true);
     expect(board.sent('GET /orgs')[0].headers['Authorization']).toBeUndefined();
@@ -126,7 +126,7 @@ describe('Session', () => {
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
     const session = sessionOf(board);
-    const pending = await session.signIn(here(), 'ali@example.com', 'pw');
+    const pending = await session.signIn(here(), 'kim@example.com', 'pw');
     expect(pending).toEqual({ server: here(), ticket: 'tick', methods: ['totp', 'recovery_code'] });
     expect(session.isSignedIn).toBe(false);
     await session.finishSignIn(pending!, { code: '123456' });

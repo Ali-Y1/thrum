@@ -57,7 +57,7 @@ const routineJson = (o: Record<string, unknown> = {}) => ({
   ],
   proposed: 1,
   body,
-  updated_by: 'Ali',
+  updated_by: 'Kim',
   updated_at: '2026-11-05T06:00:00Z',
   ...o,
 });
@@ -99,7 +99,7 @@ const connectionJson = (o: Record<string, unknown> = {}) => ({
     { name: 'search_dashboards', description: 'Find dashboards.' },
   ],
   routines: [],
-  updated_by: 'Ali',
+  updated_by: 'Kim',
   updated_at: '2026-11-05T06:00:00Z',
   ...o,
 });

@@ -9,7 +9,7 @@ const doc = (version: number | null, body: string | null) => ({
   version,
   body,
   created_at: version == null ? null : '2026-10-29T09:00:00Z',
-  created_by: version == null ? null : 'Ali',
+  created_by: version == null ? null : 'Kim',
 });
 
 const proposal = (status = 'proposed') => ({
