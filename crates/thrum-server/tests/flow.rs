@@ -370,6 +370,71 @@ async fn long_polls_answer_as_soon_as_something_changes(pool: PgPool) {
     assert!(started.elapsed() >= Duration::from_secs(1));
 }
 
+/// How many days a closed item stays on the board is the org's setting, the host's
+/// `THRUM_BOARD_CLOSED_DAYS` when it sets none; the board says when each item closed.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn an_org_sets_how_long_closed_items_stay_on_the_board(pool: PgPool) {
+    let app = common::spawn_with(pool, |c| c.board_closed_days = 10).await;
+    let p = org(&app).await;
+    let patch = |token: String, body: Value| {
+        let app = &app;
+        async move {
+            app.call(reqwest::Method::PATCH, "/orgs/AC", &token, Some(body))
+                .await
+        }
+    };
+    let (_, detail) = app.get("/orgs/AC", &p.reporter).await;
+    assert_eq!(
+        (
+            &detail["closed_days"],
+            &detail["closed_days_own"],
+            &detail["closed_days_default"]
+        ),
+        (&json!(10), &Value::Null, &json!(10))
+    );
+    let (status, _) = patch(p.reporter.clone(), json!({ "closed_days": 30 })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for days in [0, 366] {
+        let (status, refused) = patch(p.staff.clone(), json!({ "closed_days": days })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(
+            refused["details"],
+            json!([format!("closed_days {days} is not between 1 and 365")])
+        );
+    }
+    let (status, set) = patch(p.staff.clone(), json!({ "closed_days": 30 })).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["closed_days"], 30);
+    let (_, orgs) = app.get("/orgs", &p.reporter).await;
+    assert_eq!(orgs[0]["closed_days"], 30);
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
+    assert_eq!(detail["closed_days_own"], 30);
+    let (status, _) = patch(p.staff.clone(), json!({ "closed_days": null })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, detail) = app.get("/orgs/AC", &p.staff).await;
+    assert_eq!(
+        (&detail["closed_days"], &detail["closed_days_own"]),
+        (&json!(10), &Value::Null)
+    );
+
+    // An open item has no closing time; closing it dates it, in the list and on the item.
+    file(&app, &p, &p.reporter, "One").await;
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
+    assert_eq!(list[0]["closed_at"], Value::Null);
+    let (status, _) = app
+        .post(
+            "/items/AC-1/moves",
+            &p.staff,
+            json!({ "to": "close", "reason": "Duplicate" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
+    let closed: chrono::DateTime<chrono::Utc> =
+        list[0]["closed_at"].as_str().unwrap().parse().unwrap();
+    assert!((chrono::Utc::now() - closed).num_seconds() < 60, "{closed}");
+}
+
 /// how long the triage conversation waits for a person is the org's setting, the
 /// host's `THRUM_CHAT_IDLE_SECONDS` when it sets none.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]

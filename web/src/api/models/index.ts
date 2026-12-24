@@ -22,3 +22,6 @@ export * from './context';
 export * from './chat';
 export * from './routines';
 export * from './connections';
+export * from './feature-map';
+export * from './features';
+export * from './review-findings';

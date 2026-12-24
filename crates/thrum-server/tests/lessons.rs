@@ -35,7 +35,7 @@ async fn a_org_edits_its_station_definitions(pool: PgPool) {
     assert_eq!(list.as_array().unwrap().len(), 9);
     assert_eq!(list[1]["station"], "plan");
     assert_eq!(list[1]["column"], "plan");
-    assert_eq!(list[1]["definition"]["version"], "1");
+    assert_eq!(list[1]["definition"]["version"], "5");
     assert_eq!(list[1]["definition"]["custom"], false);
 
     let (status, _) = app
@@ -81,7 +81,7 @@ async fn a_org_edits_its_station_definitions(pool: PgPool) {
     let (_, plan) = app
         .put("/orgs/AC/stations/plan", &p.staff, json!({ "body": null }))
         .await;
-    assert_eq!(plan["definition"]["version"], "1");
+    assert_eq!(plan["definition"]["version"], "5");
     assert_eq!(plan["versions"].as_array().unwrap().len(), 2);
     assert_eq!(plan["versions"][0]["body"], Value::Null);
 }
@@ -320,7 +320,7 @@ async fn a_stations_frontmatter_must_fit_it_and_never_reaches_the_agent(pool: Pg
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
-    // A version without frontmatter, as before definitions had one, stands.
+    // A version without frontmatter, as an older board saved it, stands.
     let (status, _) = app
         .put(
             "/orgs/AC/stations/spec",

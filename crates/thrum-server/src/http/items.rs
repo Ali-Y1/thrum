@@ -30,13 +30,15 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
     state: Option<ItemState>,
-    space_id: Option<Uuid>,
+    /// A space's id, or `internal` for the items in no space. Staff only: a
+    /// reporter's or tester's list is their own space's whatever this says.
+    space_id: Option<String>,
     /// A project's slug.
     project: Option<String>,
     /// An epic's key: its members. `none`: the items in no epic, epics left out.
     /// Staff only.
     epic: Option<String>,
-    /// Only the items carrying every one of these labels, comma-separated . Staff only.
+    /// Only the items carrying every one of these labels, comma-separated. Staff only.
     label: Option<String>,
     /// Only the items at one of these priorities, comma-separated.
     /// Staff only.
@@ -107,6 +109,8 @@ fn like_escaped(word: &str) -> String {
 
 /// The list's filters and order, every refused value reported at once.
 struct Finding {
+    /// Staff's `space_id`: `None` every space, `Some(None)` internal, `Some(Some(id))` one space.
+    space: Option<Option<Uuid>>,
     labels: Vec<String>,
     priorities: Vec<String>,
     kinds: Vec<String>,
@@ -116,6 +120,23 @@ struct Finding {
 
 fn finding(q: &ListQuery, staff: bool) -> AppResult<Finding> {
     let mut bad = Vec::new();
+    let space = match q
+        .space_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        _ if !staff => None,
+        None => None,
+        Some(s) if s.eq_ignore_ascii_case("internal") => Some(None),
+        Some(s) => match Uuid::parse_str(s) {
+            Ok(id) => Some(Some(id)),
+            Err(_) => {
+                bad.push(format!("space_id {s:?} is not a space id or internal"));
+                None
+            }
+        },
+    };
     let labels = words(q.label.as_deref());
     let priorities = words(q.priority.as_deref());
     for p in &priorities {
@@ -158,6 +179,7 @@ fn finding(q: &ListQuery, staff: bool) -> AppResult<Finding> {
         ));
     }
     Ok(Finding {
+        space,
         labels,
         priorities,
         kinds,
@@ -180,10 +202,13 @@ pub async fn list(
 ) -> AppResult<Json<Vec<ItemSummary>>> {
     let mut conn = state.db.acquire().await?;
     let access = db::access(&mut conn, &user, &key).await?;
-    let space = if access.is_staff() {
-        q.space_id
-    } else {
-        access.space_id
+    let find = finding(&q, access.is_staff())?;
+    // Staff choose a space, internal items or every one; others see their own.
+    let (space, internal) = match (access.is_staff(), find.space) {
+        (false, _) => (access.space_id, false),
+        (true, None) => (None, false),
+        (true, Some(None)) => (None, true),
+        (true, Some(Some(id))) => (Some(id), false),
     };
     let project = match q.project.as_deref().filter(|s| !s.is_empty()) {
         Some(slug) => Some(
@@ -230,6 +255,7 @@ pub async fn list(
         &find.priorities,
         &find.kinds,
         &find.patterns,
+        internal,
         find.sort.order_by(),
     )
     .await?;
@@ -353,6 +379,10 @@ pub struct NewItemBody {
     /// Staff only.
     #[serde(default)]
     labels: Vec<String>,
+    /// Staff only: file it driven from the filer's own session, so no runner takes
+    /// its first job between filing and their claim. Not for an epic.
+    #[serde(default)]
+    drive: bool,
 }
 
 pub async fn create(
@@ -372,6 +402,9 @@ pub async fn create(
     if !access.is_staff() && (body.priority.is_some() || !body.labels.is_empty()) {
         return Err(AppError::forbidden("only staff set a priority or labels"));
     }
+    if body.drive {
+        access.require_staff()?;
+    }
     let Some(kind) = body.kind.job_kind() else {
         // An epic: staff's, internal or a space's, with no conversation.
         access.require_staff()?;
@@ -381,6 +414,9 @@ pub async fn create(
         }
         if !body.context.is_empty() {
             problems.push("an epic takes no context".to_owned());
+        }
+        if body.drive {
+            problems.push("an epic runs no stations: drive its members".to_owned());
         }
         if !problems.is_empty() {
             return Err(AppError::invalid(
@@ -426,6 +462,10 @@ pub async fn create(
     )
     .await?;
     let item = marked(&mut tx, &access, item, body.priority, &body.labels).await?;
+    // In the filing's transaction: no runner sees its triage before the drive holds it.
+    if body.drive {
+        crate::drive::start(&mut tx, &item, actor(&access)).await?;
+    }
     let view = views::detail(&mut tx, &access, &item).await?;
     tx.commit().await?;
     // Sorted and embedded once stored, never in the way of filing.
@@ -601,10 +641,102 @@ pub async fn move_item(
     Path(key): Path<String>,
     Json(body): Json<MoveBody>,
 ) -> AppResult<Json<ItemView>> {
-    mutate(&state, &user, &key, async |conn, access, item| {
-        move_as(conn, access, item, &body.to, body.reason.as_deref()).await
-    })
-    .await
+    let reads = read_built_elsewhere(&state, &user, &key, &body).await?;
+    let mut tx = state.db.begin().await?;
+    let (access, item) = visible_item(&mut tx, &user, &key, true).await?;
+    let moved = move_read(
+        &mut tx,
+        &access,
+        &item,
+        &body.to,
+        body.reason.as_deref(),
+        &reads,
+    )
+    .await?;
+    // The driver moving it (an approval included) is at work on it.
+    crate::drive::renew(&mut tx, item.id, user.id).await?;
+    let fresh = db::item_by_id(&mut tx, item.id, false).await?;
+    let view = views::detail(&mut tx, &access, &fresh).await?;
+    tx.commit().await?;
+    // GitHub is called after the commit and off the answer; what it says
+    // is on the timeline of the item or part that links each pull request.
+    let org_id = item.org_id;
+    for (item_id, urls) in moved.mark_ready {
+        let state = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) =
+                crate::integrations::forge::mark_ready(&state, org_id, item_id, &urls).await
+            {
+                tracing::warn!(
+                    %item_id, error = %e.message,
+                    "marking pull requests built elsewhere ready failed"
+                );
+            }
+        });
+    }
+    Ok(Json(view))
+}
+
+/// Work built elsewhere moving into Review: the pull requests its reason names, as
+/// GitHub has them, read before the move's transaction so GitHub never holds one. Nothing for
+/// any other move, or one the caller may not make.
+async fn read_built_elsewhere(
+    state: &AppState,
+    user: &UserRow,
+    key: &str,
+    body: &MoveBody,
+) -> AppResult<crate::integrations::forge::PullReads> {
+    let reason = body.reason.as_deref().map(str::trim).unwrap_or("");
+    if body.to.trim() != ItemState::Review.as_str() || reason.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut conn = state.db.acquire().await?;
+    let (access, item) = visible_item(&mut conn, user, key, false).await?;
+    let from = item.column()?;
+    if item.is_epic() || !engine::is_built_elsewhere(from, ItemState::Review, actor(&access)) {
+        return Ok(Default::default());
+    }
+    if access
+        .org
+        .workflow
+        .plan_move(from, ItemState::Review, actor(&access).kind)
+        .is_err()
+    {
+        return Ok(Default::default());
+    }
+    let urls = engine::pulls_named_for(&mut conn, &item, reason).await?;
+    drop(conn);
+    Ok(crate::integrations::forge::read_pulls(state, item.org_id, &urls).await)
+}
+
+/// [`move_as`] for the moves endpoint, with what the board read on GitHub.
+async fn move_read(
+    conn: &mut PgConnection,
+    access: &Access,
+    item: &ItemRow,
+    to: &str,
+    reason: Option<&str>,
+    reads: &crate::integrations::forge::PullReads,
+) -> AppResult<engine::Moved> {
+    let target: Option<ItemState> =
+        serde_json::from_value(serde_json::Value::String(to.trim().to_owned())).ok();
+    match target {
+        Some(target) if !item.is_epic() => {
+            engine::request_move_read(
+                conn,
+                &access.org,
+                item,
+                target,
+                actor(access),
+                reason,
+                reads,
+            )
+            .await
+        }
+        _ => move_as(conn, access, item, to, reason)
+            .await
+            .map(|()| engine::Moved::default()),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -817,6 +949,17 @@ pub async fn messages(
 #[derive(Debug, Deserialize)]
 pub struct ClaimBody {
     station: StationKind,
+    /// The session reads the feature map's screens inside screens, their actions and its
+    /// flows; without it the job's map is flat, as the first version carried it.
+    #[serde(default)]
+    flows: bool,
+    /// The session reads the job's features and reports what verify proved.
+    #[serde(default)]
+    features: bool,
+    /// The station may run in a fresh session on the person's machine: the
+    /// connections granted to it come with the claim.
+    #[serde(default)]
+    connections: bool,
 }
 
 /// Staff take a station's job into their own Claude Code session (the thrum plugin): the
@@ -838,6 +981,10 @@ pub async fn claim(
         actor(&access),
         state.config.chat_idle_seconds,
         crate::triage::embeddings::min_similarity(&state.config),
+        engine::Reads {
+            flows: body.flows,
+            features: body.features,
+        },
     )
     .await?;
     // Only the secrets staff let sessions have.
@@ -848,13 +995,60 @@ pub async fn claim(
         engine::Holder::Person(user.id),
     )
     .await?;
+    let connections = if body.connections {
+        crate::automation::connections::deliver(
+            &mut tx,
+            crate::vault::Keys::of(&state.config),
+            access.org.id,
+            Some(item.project_id),
+            crate::automation::connections::Target::Station(body.station),
+            crate::automation::connections::Receiver::Session(user.id),
+            true,
+        )
+        .await?
+    } else {
+        crate::automation::connections::Delivery::default()
+    };
     tx.commit().await?;
     Ok(Json(json!({
         "job": job,
         "job_token": token,
         "lease_seconds": engine::CLAIM_SECONDS,
         "env": env,
+        "connections": connections,
+        "connections_withheld": connections.withheld,
     })))
+}
+
+/// `POST /items/{key}/drive`: staff drive the item from their own session. No
+/// runner takes its jobs, nor its parts', while it holds; driving it again renews it.
+pub async fn drive(
+    State(state): State<AppState>,
+    Session(user): Session,
+    Path(key): Path<String>,
+) -> AppResult<Json<ItemView>> {
+    let mut tx = state.db.begin().await?;
+    let (access, item) = visible_item(&mut tx, &user, &key, true).await?;
+    access.require_staff()?;
+    crate::drive::start(&mut tx, &item, actor(&access)).await?;
+    let view = views::detail(&mut tx, &access, &item).await?;
+    tx.commit().await?;
+    Ok(Json(view))
+}
+
+/// `DELETE /items/{key}/drive`: staff hand a driven item back to the runners.
+pub async fn release_drive(
+    State(state): State<AppState>,
+    Session(user): Session,
+    Path(key): Path<String>,
+) -> AppResult<Json<ItemView>> {
+    let mut tx = state.db.begin().await?;
+    let (access, item) = visible_item(&mut tx, &user, &key, true).await?;
+    access.require_staff()?;
+    crate::drive::release(&mut tx, &item, actor(&access)).await?;
+    let view = views::detail(&mut tx, &access, &item).await?;
+    tx.commit().await?;
+    Ok(Json(view))
 }
 
 #[derive(Debug, Deserialize)]
@@ -924,7 +1118,16 @@ pub async fn block(
     mutate(&state, &user, &key, async |conn, access, item| {
         access.require_staff()?;
         let blocker = other_item(conn, access, &body.blocker).await?;
-        parts::block(conn, &access.org, item, &blocker, body.until, actor(access)).await
+        parts::block(
+            conn,
+            &access.org,
+            item,
+            &blocker,
+            body.until,
+            actor(access),
+            None,
+        )
+        .await
     })
     .await
 }

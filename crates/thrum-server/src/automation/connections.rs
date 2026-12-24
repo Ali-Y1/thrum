@@ -10,6 +10,9 @@
 //! - **Checked**: the board asks an HTTP server for its tools itself; a command's check is a
 //!   board task for a runner that may start commands. What it found is the connection's tool
 //!   catalog, which the apps offer when staff pick tools.
+//! - **Files**: a command may name `${THRUM_OUT_DIR}`, the directory whose files the
+//!   runner attaches to the run's answer, so a browser saves its screenshots there. It is the
+//!   run's, filled in by the runner, never a secret.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +31,9 @@ use crate::{AppState, automation::board_tasks};
 
 /// The name no connection may take: the board's own tools'.
 pub const BOARD_SERVER: &str = "thrum";
+/// The one `${NAME}` a command may name that is not a secret: the directory whose
+/// files are attached to the run's answer, filled in by the runner for each run.
+pub const OUT_DIR: &str = "THRUM_OUT_DIR";
 /// The longest an HTTP check waits for each answer.
 const CHECK_SECONDS: u64 = 15;
 /// How long a command's check may wait for a runner.
@@ -96,11 +102,14 @@ impl Server {
         matches!(self, Server::Stdio { .. })
     }
 
-    /// The secrets it names, sorted.
+    /// The secrets it names, sorted; a command's `${THRUM_OUT_DIR}` is the run's, not one.
     pub fn secrets(&self) -> Vec<String> {
         let mut names = BTreeSet::new();
         for text in self.texts() {
             secret_refs(text, &mut names);
+        }
+        if self.is_command() {
+            names.remove(OUT_DIR);
         }
         names.into_iter().collect()
     }
@@ -308,7 +317,13 @@ impl ConnectionBody {
             out.push("a ${ is not closed with }".to_owned());
         }
         for secret in names {
-            if !is_env_name(&secret) {
+            if secret == OUT_DIR {
+                if !self.server.is_command() {
+                    out.push(format!(
+                        "${{{OUT_DIR}}} is a directory on the runner: only a command may name it"
+                    ));
+                }
+            } else if !is_env_name(&secret) {
                 out.push(format!(
                     "${{{secret}}} is not a secret's name (capitals, digits and _)"
                 ));
@@ -617,8 +632,17 @@ pub struct Note {
     pub tools: Vec<String>,
 }
 
-/// The connections `target` gets on runner `runner` in org `org_id` (secrets of `project_id`
-/// shadow the org's): enabled ones granted to it, a command's only when the runner may start
+/// Who a delivery goes to.
+#[derive(Clone, Copy)]
+pub enum Receiver<'a> {
+    Runner(&'a RunnerRow),
+    /// A person's session that runs a station on their machine: it gets no secret
+    /// staff did not let sessions have.
+    Session(Uuid),
+}
+
+/// The connections `target` gets on `receiver` in org `org_id` (secrets of `project_id`
+/// shadow the org's): enabled ones granted to it, a command's only when the receiver may start
 /// commands, each with the secrets it names opened. A connection that cannot go (disabled,
 /// missing, a command, a secret held back) is left out and named in `withheld`. Each delivery
 /// of secrets is an org event.
@@ -629,9 +653,10 @@ pub async fn deliver(
     org_id: Uuid,
     project_id: Option<Uuid>,
     target: Target<'_>,
-    runner: &RunnerRow,
+    receiver: Receiver<'_>,
     commands: bool,
 ) -> AppResult<Delivery> {
+    let person = matches!(receiver, Receiver::Session(_));
     let rows = all(conn, org_id).await?;
     let mut picked: Vec<(ConnectionRow, Vec<String>)> = Vec::new();
     let mut withheld = Vec::new();
@@ -678,13 +703,15 @@ pub async fn deliver(
             continue;
         }
         let names = body.server.secrets();
-        let (env, missing) = vault::open_names(conn, keys, org_id, project_id, &names).await?;
+        let (env, missing) =
+            vault::open_names(conn, keys, org_id, project_id, &names, person).await?;
         if !missing.is_empty() {
             withheld.push(format!(
-                "{} needs the secrets {} (missing, not marked for connections, or sealed with \
+                "{} needs the secrets {} (missing, not marked for connections{}, or sealed with \
                  another key)",
                 row.name,
-                missing.join(", ")
+                missing.join(", "),
+                if person { " and sessions" } else { "" }
             ));
             continue;
         }
@@ -710,12 +737,16 @@ pub async fn deliver(
             Target::Chat(r) => json!({ "chat": r.as_str() }),
             Target::Routine(_) => json!({ "routine": true }),
         };
+        let (by, receiver) = match receiver {
+            Receiver::Runner(r) => (By::Board, json!({ "runner": r.name })),
+            Receiver::Session(user) => (By::Staff(user), json!({ "session": user })),
+        };
         vault::org_event(
             conn,
             org_id,
             "connections_delivered",
-            By::Board,
-            json!({ "to": { "runner": runner.name }, "for": to,
+            by,
+            json!({ "to": receiver, "for": to,
                     "connections": out.servers.keys().collect::<Vec<_>>(),
                     "secrets": out.env.0.keys().collect::<Vec<_>>() }),
         )
@@ -749,6 +780,7 @@ pub async fn check(state: &AppState, org_id: Uuid, name: &str) -> AppResult<Conn
                     org_id,
                     None,
                     &names,
+                    false,
                 )
                 .await?
             };
@@ -823,7 +855,8 @@ pub async fn check_leased(
         return Ok(None);
     };
     let server = &row.body.0.server;
-    let (env, missing) = vault::open_names(conn, keys, row.org_id, None, &server.secrets()).await?;
+    let (env, missing) =
+        vault::open_names(conn, keys, row.org_id, None, &server.secrets(), false).await?;
     if !missing.is_empty() {
         let cause = format!("the secrets {} cannot be opened", missing.join(", "));
         board_tasks::finish(conn, task.id, Some(&cause), 0).await?;
@@ -1207,6 +1240,29 @@ mod tests {
         );
         assert_eq!(name_problems("thrum").len(), 1);
         assert!(name_problems("grafana-prod").is_empty());
+    }
+
+    #[test]
+    fn a_command_names_the_runs_directory_and_no_server_does() {
+        let browser: ConnectionBody = serde_json::from_value(json!({
+            "title": "Browser",
+            "server": { "type": "stdio", "command": "npx",
+                        "args": ["-y", "@playwright/mcp@0.0.84", "--output-dir", "${THRUM_OUT_DIR}"],
+                        "env": { "STAGE_KEY": "${STAGE_KEY}" } },
+            "grants": { "stations": [{ "station": "verify", "tools": ["browser_navigate"] }] }
+        }))
+        .unwrap();
+        assert_eq!(browser.problems("browser"), Vec::<String>::new());
+        assert_eq!(browser.server.secrets(), ["STAGE_KEY"]);
+        let http: ConnectionBody = serde_json::from_value(json!({
+            "title": "Upload",
+            "server": { "type": "http", "url": "https://x.example/mcp?dir=${THRUM_OUT_DIR}" }
+        }))
+        .unwrap();
+        assert_eq!(
+            http.problems("upload"),
+            vec!["${THRUM_OUT_DIR} is a directory on the runner: only a command may name it"]
+        );
     }
 
     #[test]

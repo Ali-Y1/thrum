@@ -126,12 +126,65 @@ mod tests {
         let shipped = w.plan_move(Ship, Close, Forge).unwrap();
         assert_eq!(shipped.outcome, Some(Outcome::Done));
         assert!(!shipped.reason);
+        assert_eq!(
+            w.plan_move(Ship, Close, Staff).unwrap().outcome,
+            Some(Outcome::Done)
+        );
         for from in [Plan, Spec, Build, Review, Test] {
             let closed = w.plan_move(from, Close, Staff).unwrap();
             assert_eq!(closed.outcome, Some(Outcome::WontDo), "{from}");
             assert!(closed.reason, "{from}");
         }
         assert_eq!(w.plan_move(Build, Review, Staff).unwrap().outcome, None);
+    }
+
+    #[test]
+    fn work_shipped_elsewhere_reaches_ship_and_closes_as_done() {
+        let w = Workflow::standard();
+        for from in [Plan, Spec, Build, Review] {
+            let shipped = w.plan_move(from, Ship, Staff).unwrap();
+            assert_eq!(shipped.outcome, None, "{from}");
+            assert!(shipped.reason, "{from}: the reason names the pull requests");
+            assert!(shipped.requires.is_empty(), "{from}");
+            for actor in [Reporter, Tester, Forge] {
+                assert_eq!(
+                    w.plan_move(from, Ship, actor),
+                    Err(MoveError::NotPermitted {
+                        actor,
+                        from,
+                        to: Ship
+                    }),
+                    "{from}"
+                );
+            }
+        }
+        // From Ship it closes as any shipped item does.
+        assert_eq!(
+            w.plan_move(Ship, Close, Staff).unwrap().outcome,
+            Some(Outcome::Done)
+        );
+    }
+
+    #[test]
+    fn work_built_elsewhere_reaches_review_with_a_reason() {
+        let w = Workflow::standard();
+        for from in [Plan, Spec] {
+            let built = w.plan_move(from, Review, Staff).unwrap();
+            assert_eq!(built.outcome, None, "{from}");
+            assert!(built.reason, "{from}: the reason names the pull requests");
+            assert!(built.requires.is_empty(), "{from}");
+            for actor in [Reporter, Tester, Forge] {
+                assert_eq!(
+                    w.plan_move(from, Review, actor),
+                    Err(MoveError::NotPermitted {
+                        actor,
+                        from,
+                        to: Review
+                    }),
+                    "{from}"
+                );
+            }
+        }
     }
 
     #[test]

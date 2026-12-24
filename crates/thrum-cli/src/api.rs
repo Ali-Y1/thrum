@@ -57,6 +57,34 @@ impl Api {
         let res = req.bearer_auth(&self.token).send().await?;
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
+        self.answer(status, text)
+    }
+
+    /// The bytes at `path` and their media type: a file the board serves.
+    pub async fn get_bytes(&self, path: &str) -> anyhow::Result<(Vec<u8>, String)> {
+        let res = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .send()
+            .await?;
+        let status = res.status();
+        if !status.is_success() {
+            let text = res.text().await.unwrap_or_default();
+            self.answer(status, text)?;
+            bail!("{status}");
+        }
+        let media_type = res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        Ok((res.bytes().await?.to_vec(), media_type))
+    }
+
+    /// What the board answered with `status` and `text`: its JSON, or what it refused.
+    fn answer(&self, status: reqwest::StatusCode, text: String) -> anyhow::Result<Value> {
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if !status.is_success() {
             let message = body["message"].as_str().unwrap_or(&text).to_owned();

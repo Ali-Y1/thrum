@@ -34,9 +34,25 @@ pub struct LeaseBody {
     /// With `tasks`, the runner runs routines too.
     #[serde(default)]
     routines: bool,
+    /// With `tasks`, the runner runs feature map surveys too: one only when it
+    /// also says `flows`, since a survey's text asks what only `feature-map/v2` can say.
+    #[serde(default)]
+    surveys: bool,
     /// The runner may start a connection's command.
     #[serde(default)]
     mcp_commands: bool,
+    /// The runner reads the feature map's screens inside screens, their actions and its flows,
+    /// and reports them (`feature-map/v2`). Without it a job's map is flat, as
+    /// the first version carried it.
+    #[serde(default)]
+    flows: bool,
+    /// With `tasks`, the runner runs feature upkeeps too.
+    #[serde(default)]
+    upkeeps: bool,
+    /// The runner reads a job's features and reports what verify proved of them.
+    /// Without it a job carries none.
+    #[serde(default)]
+    features: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,9 +63,11 @@ pub struct Leased {
     /// The org secrets this run receives as environment variables; never part
     /// of the job document the board stores.
     env: crate::vault::Env,
-    /// For a review job: short-lived GitHub App installation tokens that may write pull
-    /// requests, by repository (`owner/name`), so the review is posted as the app.
-    /// Minted for this lease, never stored; absent when the org's app is not installed there.
+    /// Short-lived GitHub App installation tokens by repository (`owner/name`). For a review
+    /// job they may write pull requests, so the review is posted as the app; for a
+    /// check job they may read GitHub Actions, so its runner reads what CI said on the pull
+    /// request's head. Minted for this lease, never stored; absent for any other
+    /// job, and when the org's app is not installed there.
     #[serde(skip_serializing_if = "crate::integrations::github_app::RunTokens::is_empty")]
     github_tokens: crate::integrations::github_app::RunTokens,
     /// The connections granted to the job's station kind; never part of the job.
@@ -74,10 +92,14 @@ pub struct LeasedTask {
     task: crate::automation::board_tasks::Task,
     task_token: String,
     lease_seconds: i64,
-    /// A routine's connections, or the one a check asks for its tools; never part
-    /// of the task the board stores.
+    /// A routine's connections, a survey's (verify's), or the one a check asks for its tools; never
+    /// part of the task the board stores.
     #[serde(skip_serializing_if = "crate::automation::connections::Delivery::is_empty")]
     connections: crate::automation::connections::Delivery,
+    /// A survey's secrets, those granted to verify, for the agent's environment;
+    /// never part of the task the board stores.
+    #[serde(skip_serializing_if = "crate::vault::Env::is_empty")]
+    env: crate::vault::Env,
 }
 
 enum Got {
@@ -96,6 +118,7 @@ enum Got {
         Box<crate::automation::board_tasks::Task>,
         String,
         crate::automation::connections::Delivery,
+        crate::vault::Env,
     ),
 }
 
@@ -107,15 +130,20 @@ async fn lease_task(
     state: &AppState,
     runner: &crate::db::RunnerRow,
     routines: bool,
+    surveys: bool,
+    upkeeps: bool,
     commands: bool,
 ) -> AppResult<Option<Got>> {
     use crate::automation::board_tasks::Kind;
+    let none = crate::vault::Env::default;
     loop {
         let Some((task, token)) = crate::automation::board_tasks::lease(
             tx,
             runner,
             state.config.lease_seconds,
             routines,
+            surveys,
+            upkeeps,
             commands,
         )
         .await?
@@ -129,20 +157,35 @@ async fn lease_task(
                     Box::new(task),
                     token,
                     crate::automation::connections::Delivery::default(),
+                    none(),
                 )));
             }
             Kind::Routine => {
                 if let Some(d) =
                     crate::automation::routines::leased(tx, keys, &task, runner, commands).await?
                 {
-                    return Ok(Some(Got::Task(Box::new(task), token, d)));
+                    return Ok(Some(Got::Task(Box::new(task), token, d, none())));
                 }
             }
             Kind::ConnectionCheck => {
                 if let Some(d) =
                     crate::automation::connections::check_leased(tx, keys, &task).await?
                 {
-                    return Ok(Some(Got::Task(Box::new(task), token, d)));
+                    return Ok(Some(Got::Task(Box::new(task), token, d, none())));
+                }
+            }
+            Kind::FeatureSurvey => {
+                if let Some((env, d)) =
+                    crate::feature_map::leased(tx, keys, &task, runner, commands).await?
+                {
+                    return Ok(Some(Got::Task(Box::new(task), token, d, env)));
+                }
+            }
+            Kind::FeatureUpkeep => {
+                if let Some((env, d)) =
+                    crate::upkeep::leased(tx, keys, &task, runner, commands).await?
+                {
+                    return Ok(Some(Got::Task(Box::new(task), token, d, env)));
                 }
             }
         }
@@ -155,6 +198,7 @@ async fn lease_job(
     runner: &crate::db::RunnerRow,
     only: Option<Uuid>,
     commands: bool,
+    reads: engine::Reads,
 ) -> AppResult<Option<Got>> {
     let leased = engine::lease(
         &mut *tx,
@@ -163,6 +207,7 @@ async fn lease_job(
         state.config.lease_seconds,
         state.config.chat_idle_seconds,
         crate::triage::embeddings::min_similarity(&state.config),
+        reads,
     )
     .await?;
     Ok(match leased {
@@ -181,7 +226,7 @@ async fn lease_job(
                 runner.org_id,
                 project,
                 crate::automation::connections::Target::Station(job.station.kind),
-                runner,
+                crate::automation::connections::Receiver::Runner(runner),
                 commands,
             )
             .await?;
@@ -209,7 +254,7 @@ async fn lease_chat(
         runner.org_id,
         None,
         crate::automation::connections::Target::Chat(turn.owner.role),
-        runner,
+        crate::automation::connections::Receiver::Runner(runner),
         commands,
     )
     .await?;
@@ -223,17 +268,34 @@ pub async fn lease(
     RunnerAuth(runner): RunnerAuth,
     body: Option<Json<LeaseBody>>,
 ) -> AppResult<Response> {
-    let (only, wait, chat, tasks, routines, commands) =
-        body.map_or((None, None, false, false, false, false), |Json(b)| {
+    let (only, wait, chat, tasks, routines, (surveys, upkeeps), commands, reads) = body.map_or(
+        (
+            None,
+            None,
+            false,
+            false,
+            false,
+            (false, false),
+            false,
+            engine::Reads::default(),
+        ),
+        |Json(b)| {
             (
                 b.job_id,
                 b.wait,
                 b.chat,
                 b.tasks,
                 b.routines,
+                (b.surveys, b.upkeeps),
                 b.mcp_commands,
+                engine::Reads {
+                    flows: b.flows,
+                    features: b.features,
+                },
             )
-        });
+        },
+    );
+    let flows = reads.flows;
     // A runner asking for one job never gets a chat turn or a task.
     let chat = chat && only.is_none();
     let tasks = tasks && only.is_none();
@@ -246,20 +308,32 @@ pub async fn lease(
             if crate::chat::turn_goes_first(&mut tx, &runner).await? {
                 match lease_chat(&mut tx, &state, &runner, commands).await? {
                     Some(got) => Some(got),
-                    None => lease_job(&mut tx, &state, &runner, only, commands).await?,
+                    None => lease_job(&mut tx, &state, &runner, only, commands, reads).await?,
                 }
             } else {
-                match lease_job(&mut tx, &state, &runner, only, commands).await? {
+                match lease_job(&mut tx, &state, &runner, only, commands, reads).await? {
                     Some(got) => Some(got),
                     None => lease_chat(&mut tx, &state, &runner, commands).await?,
                 }
             }
         } else {
-            lease_job(&mut tx, &state, &runner, only, commands).await?
+            lease_job(&mut tx, &state, &runner, only, commands, reads).await?
         };
         // A task only when there is nothing else to take.
         let leased = match leased {
-            None if tasks => lease_task(&mut tx, &state, &runner, routines, commands).await?,
+            None if tasks => {
+                // A survey only for a runner that reports screens inside screens and actions.
+                lease_task(
+                    &mut tx,
+                    &state,
+                    &runner,
+                    routines,
+                    surveys && flows,
+                    upkeeps,
+                    commands,
+                )
+                .await?
+            }
             other => other,
         };
         tx.commit().await?;
@@ -273,23 +347,32 @@ pub async fn lease(
     };
     Ok(match leased {
         Some(Got::Job(job, job_token, env, connections)) => {
-            let github_tokens = if job.station.kind == thrum_lifecycle::StationKind::Review {
-                let repositories: Vec<String> = job
-                    .item
+            let repositories = || -> Vec<String> {
+                job.item
                     .repositories
                     .iter()
                     .filter_map(|r| r.github.clone())
-                    .collect();
-                crate::integrations::github_app::RunTokens(
+                    .collect()
+            };
+            let github_tokens = match job.station.kind {
+                thrum_lifecycle::StationKind::Review => crate::integrations::github_app::RunTokens(
                     crate::integrations::github_app::review_tokens(
                         &state,
                         runner.org_id,
-                        &repositories,
+                        &repositories(),
                     )
                     .await,
-                )
-            } else {
-                crate::integrations::github_app::RunTokens::default()
+                ),
+                // The check's runner reads CI on the pull request's head.
+                thrum_lifecycle::StationKind::Check => crate::integrations::github_app::RunTokens(
+                    crate::integrations::github_app::check_tokens(
+                        &state,
+                        runner.org_id,
+                        &repositories(),
+                    )
+                    .await,
+                ),
+                _ => crate::integrations::github_app::RunTokens::default(),
             };
             Json(Leased {
                 job: *job,
@@ -308,11 +391,12 @@ pub async fn lease(
             connections,
         })
         .into_response(),
-        Some(Got::Task(task, task_token, connections)) => Json(LeasedTask {
+        Some(Got::Task(task, task_token, connections, env)) => Json(LeasedTask {
             task: *task,
             task_token,
             lease_seconds: state.config.lease_seconds,
             connections,
+            env,
         })
         .into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
@@ -327,16 +411,32 @@ pub async fn heartbeat(
     let mut tx = state.db.begin().await?;
     leased_job(&mut tx, id, &headers).await?;
     // A person's session holds its job longer than a runner (`engine::CLAIM_SECONDS`).
-    let seconds: f64 = store::runner::extend_lease(
+    let (seconds, item_id, session) = store::runner::extend_lease(
         &mut *tx,
         id,
         state.config.lease_seconds as f64,
         engine::CLAIM_SECONDS as f64,
     )
     .await?;
+    // The person is still at it: their drive of the item holds too.
+    if let Some(user_id) = session {
+        crate::drive::renew(&mut tx, item_id, user_id).await?;
+    }
     store::runner::mark_runner_seen(&mut *tx, id).await?;
     tx.commit().await?;
     Ok(Json(json!({ "lease_seconds": seconds as i64 })))
+}
+
+/// The runner says whether it can work: a cause and why, or `null` once it can again.
+pub async fn health(
+    State(state): State<AppState>,
+    RunnerAuth(runner): RunnerAuth,
+    Json(body): Json<crate::healing::HealthReport>,
+) -> AppResult<Json<crate::http::orgs::RunnerView>> {
+    let mut tx = state.db.begin().await?;
+    let row = crate::healing::report(&mut tx, &runner, &body).await?;
+    tx.commit().await?;
+    Ok(Json(row.into()))
 }
 
 fn require_scope(job: &Job, scope: Scope) -> AppResult<()> {
@@ -632,7 +732,38 @@ pub async fn submit_artifact(
     let job = leased_job(&mut tx, id, &headers).await?;
     require_scope(&job.payload, Scope::WriteArtifact)?;
     let flags = engine::accept_artifact(&mut tx, &job, &artifact).await?;
+    // A verify's observations of the app's screens feed its project's map.
+    crate::feature_map::from_artifact(&mut tx, &state.files, &job, &artifact).await?;
+    // A verify whose doctor found the item's merges not deployed yet waits.
+    crate::doctor::after_artifact(&mut tx, &state.files, &job, &artifact).await?;
+    // What a verify proved of the item's features.
+    crate::features::from_artifact(&mut tx, &state.files, &job, &artifact).await?;
+    let ready = crate::integrations::forge::to_mark_ready(&mut tx, &job, &artifact).await?;
     tx.commit().await?;
+    // A passing check or review may be the last thing the board's merge waited for.
+    if artifact.verdict == thrum_protocol::Verdict::Pass
+        && matches!(
+            artifact.station.kind,
+            thrum_protocol::StationKind::Check | thrum_protocol::StationKind::Review
+        )
+    {
+        crate::merge::soon(&state, job.item_id);
+    }
+    // GitHub is called after the commit and off the runner's answer; what it says
+    // is on the item's timeline.
+    if !ready.is_empty() {
+        let (org_id, item_id) = (job.org_id, job.item_id);
+        tokio::spawn(async move {
+            if let Err(e) =
+                crate::integrations::forge::mark_ready(&state, org_id, item_id, &ready).await
+            {
+                tracing::warn!(
+                    %item_id, error = %e.message,
+                    "marking a build's pull requests ready failed"
+                );
+            }
+        });
+    }
     Ok(Json(json!({ "accepted": true, "flags": flags })))
 }
 
@@ -697,6 +828,22 @@ pub struct FinishBody {
     cost_usd_micros: i64,
 }
 
+/// `POST /runner/tasks/{id}/upkeep`: a `feature_upkeep` task's report, once; it
+/// extends its lease.
+pub async fn task_upkeep(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<crate::upkeep::UpkeepReport>,
+) -> AppResult<Json<crate::upkeep::UpkeepRun>> {
+    let mut tx = state.db.begin().await?;
+    let task = leased_task(&mut tx, id, &headers).await?;
+    let run = crate::upkeep::report(&mut tx, &task, &body).await?;
+    crate::automation::board_tasks::heartbeat(&mut tx, id, state.config.lease_seconds).await?;
+    tx.commit().await?;
+    Ok(Json(run))
+}
+
 /// `POST /runner/tasks/{id}/finish`: the task ended, done or failed; its token is spent.
 pub async fn task_finish(
     State(state): State<AppState>,
@@ -715,6 +862,8 @@ pub async fn task_finish(
     crate::automation::board_tasks::finish(&mut tx, id, error.as_deref(), body.cost_usd_micros)
         .await?;
     crate::automation::routines::task_finished(&mut tx, id).await?;
+    crate::feature_map::task_finished(&mut tx, id).await?;
+    crate::upkeep::task_finished(&mut tx, id).await?;
     crate::automation::connections::settle(&mut tx).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -754,4 +903,52 @@ pub async fn task_report(
     crate::automation::board_tasks::heartbeat(&mut tx, id, state.config.lease_seconds).await?;
     tx.commit().await?;
     Ok(Json(json!({ "proposed": proposed })))
+}
+
+/// `POST /runner/tasks/{id}/files?name=…&media_type=…`: a picture a `feature_survey` task's
+/// report will name.
+pub async fn task_file(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<FileQuery>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> AppResult<Json<serde_json::Value>> {
+    let plain = !q.name.trim().is_empty()
+        && q.name != "."
+        && q.name != ".."
+        && !q.name.contains(['/', '\\'])
+        && !q.name.chars().any(char::is_control);
+    if !plain || q.media_type.trim().is_empty() {
+        return Err(AppError::invalid(
+            "a file needs a plain name and a media type",
+            Vec::new(),
+        ));
+    }
+    let mut tx = state.db.begin().await?;
+    let task = leased_task(&mut tx, id, &headers).await?;
+    let kept =
+        crate::feature_map::task_file(&mut tx, &state.files, &task, &q.name, &q.media_type, &bytes)
+            .await?;
+    tx.commit().await?;
+    Ok(Json(json!({
+        "name": kept.name, "media_type": kept.media_type, "sha256": kept.sha256,
+        "bytes": kept.bytes,
+    })))
+}
+
+/// `POST /runner/tasks/{id}/map`: a `feature_survey` task's report, once; it
+/// extends its lease. Answers what merging it did.
+pub async fn task_map(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<crate::feature_map::SurveyReport>,
+) -> AppResult<Json<crate::feature_map::Observed>> {
+    let mut tx = state.db.begin().await?;
+    let task = leased_task(&mut tx, id, &headers).await?;
+    let observed = crate::feature_map::report(&mut tx, &task, &body).await?;
+    crate::automation::board_tasks::heartbeat(&mut tx, id, state.config.lease_seconds).await?;
+    tx.commit().await?;
+    Ok(Json(observed))
 }

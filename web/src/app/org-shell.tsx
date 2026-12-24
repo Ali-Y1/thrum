@@ -1,7 +1,8 @@
-import { ChartLine, Cpu, KeyRound, LayoutGrid, MessageCircleQuestionMark, MessageSquare, Plug, Repeat, Settings } from 'lucide-react';
+import { ChartLine, LayoutGrid, Map as MapIcon, MessageCircleQuestionMark, MessageSquare, Repeat, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Navigate, NavLink, Outlet } from 'react-router-dom';
 import { useChatAvailable } from '../features/chat/chat';
+import { awaitsStaff } from '../api/models';
 import { useOpenDecisions } from '../features/decisions/decisions';
 import { useProposedFindings } from '../features/routines/routines';
 import { useSession } from '../shared/providers';
@@ -13,23 +14,22 @@ const chat = { to: '/chat', icon: MessageSquare, label: 'Chat', end: false };
 const staffDestinations = [
   { to: '/decisions', icon: MessageCircleQuestionMark, label: 'Decisions', end: false },
   { to: '/routines', icon: Repeat, label: 'Routines', end: false },
-  { to: '/connections', icon: Plug, label: 'Connections', end: false },
+  { to: '/feature-map', icon: MapIcon, label: 'Feature map', end: false },
   { to: '/insights', icon: ChartLine, label: 'Insights', end: false },
-  { to: '/runners', icon: Cpu, label: 'Runners', end: false },
-  { to: '/secrets', icon: KeyRound, label: 'Secrets', end: false },
   { to: '/settings', icon: Settings, label: 'Settings', end: false },
 ];
 
 /**
- * One org: items for everyone, the chat for those its file lists; decisions, routines,
- * connections, insights, runners, secrets and settings for staff.
+ * One org: items for everyone, the chat for those its file lists; decisions, routines, the
+ * feature map, insights and settings for staff (connections, runners and secrets are pages of
+ * the settings).
  */
 export function OrgShell() {
   const session = useSession();
   const org = session.org!;
-  // Staff only; the badge counts the open ones.
+  // Staff only; the badge counts the open ones but those the board settles.
   const decisions = useOpenDecisions(org.key);
-  const open = decisions.data?.length ?? 0;
+  const open = (decisions.data ?? []).filter(awaitsStaff).length;
   // Staff only; the badge counts the routines' findings that wait.
   const findings = useProposedFindings(org.key);
   const waiting = findings.data?.length ?? 0;

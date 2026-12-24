@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::db::{self, ItemRow, JobRow, OrgRow, from_text, text_of};
 use crate::error::{AppError, AppResult};
+use crate::integrations::forge::PullReads;
 use crate::{
     automation::auto_fix, board::decisions, board::epics, board::follow_ups, board::lessons,
     board::messages, board::parts, board::stations, board::thinking, triage::duplicates,
@@ -212,6 +213,31 @@ pub async fn request_move(
     actor: Actor,
     reason: Option<&str>,
 ) -> AppResult<()> {
+    request_move_read(conn, org, item, to, actor, reason, &PullReads::new())
+        .await
+        .map(|_| ())
+}
+
+/// What a move leaves to do once its transaction commits: the pull requests the board marks
+/// ready for review on GitHub, with the item or part that links each.
+#[derive(Debug, Default)]
+pub struct Moved {
+    pub mark_ready: Vec<(Uuid, Vec<String>)>,
+}
+
+/// [`request_move`], with what the board read on GitHub of the pull requests the reason names
+/// (`reads`, read before the transaction): a person's move into Review from Plan or Spec is
+/// work built elsewhere, and they tell it how the pull requests stack and which
+/// are drafts.
+pub async fn request_move_read(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    to: State,
+    actor: Actor,
+    reason: Option<&str>,
+    reads: &PullReads,
+) -> AppResult<Moved> {
     let reason = reason.map(str::trim).filter(|r| !r.is_empty());
     let from: State = item.column()?;
     if parts::has_parts(conn, item.id).await?
@@ -229,6 +255,24 @@ pub async fn request_move(
     let plan = org.workflow.plan_move(from, to, actor.kind)?;
     if plan.reason && reason.is_none() {
         return Err(MoveError::ReasonRequired { from, to }.into());
+    }
+    // A person's move into Ship links the pull requests its reason names; work that shipped
+    // outside the board, from a column before Test, names at least one.
+    let pulls = match reason {
+        Some(reason) if to == State::Ship && actor.kind.is_person() => {
+            crate::integrations::forge::pulls_named(reason, &repository_names(conn, item).await?)
+        }
+        _ => Vec::new(),
+    };
+    if to == State::Ship && from != State::Test && actor.kind.is_person() && pulls.is_empty() {
+        return Err(AppError::invalid(
+            format!(
+                "say which pull requests shipped {}: a link, owner/name#12, or a repository's \
+                 name and number (api#12)",
+                item.key
+            ),
+            Vec::new(),
+        ));
     }
     for station in &plan.requires {
         // A part has no plan or spec of its own: it carries its parent's.
@@ -257,6 +301,9 @@ pub async fn request_move(
             )));
         }
     }
+    if is_built_elsewhere(from, to, actor) {
+        return built_elsewhere(conn, org, item, from, actor, reason.unwrap_or(""), reads).await;
+    }
     commit_move(
         conn,
         org,
@@ -267,8 +314,299 @@ pub async fn request_move(
         &plan.requires,
         plan.outcome,
         reason,
+        &pulls,
+        Value::Null,
+        true,
     )
-    .await
+    .await?;
+    Ok(Moved::default())
+}
+
+/// A person's move into Review from Plan or Spec: the work was built outside the board, in a
+/// session of their own, and its pull requests wait for the check and the review.
+pub fn is_built_elsewhere(from: State, to: State, actor: Actor) -> bool {
+    to == State::Review && matches!(from, State::Plan | State::Spec) && actor.kind.is_person()
+}
+
+/// The pull requests `reason` names for a move of `item`, in the order
+/// named.
+pub async fn pulls_named_for(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    reason: &str,
+) -> AppResult<Vec<String>> {
+    Ok(crate::integrations::forge::pulls_named(
+        reason,
+        &repository_names(conn, item).await?,
+    ))
+}
+
+/// One pull request a move of work built elsewhere named, in the project repository it is in.
+struct NamedPull<'a> {
+    url: String,
+    /// `repo#12`, as staff read it.
+    short: String,
+    repository: String,
+    facts: Option<&'a crate::integrations::forge::PullFacts>,
+}
+
+/// Work built elsewhere enters Review. The reason names its pull requests, each in
+/// one of the project's repositories and still open (422 otherwise, every problem listed). One
+/// pull request: the item links it and stands in Review, its branch the pull request's. Several:
+/// the item is split into one part per pull request, each part taking its pull request and
+/// standing in Review, stacked on the part whose branch its pull request targets in the same
+/// repository; the item stands in Build and follows them. A pull request
+/// GitHub says is a draft holds its check until it is ready for review; in a project with
+/// `ready_after_build` the board marks it ready once the move commits.
+async fn built_elsewhere(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    from: State,
+    actor: Actor,
+    reason: &str,
+    reads: &PullReads,
+) -> AppResult<Moved> {
+    let repositories = repository_names(conn, item).await?;
+    let urls = crate::integrations::forge::pulls_named(reason, &repositories);
+    if urls.is_empty() {
+        return Err(AppError::invalid(
+            format!(
+                "say which pull requests carry {}'s work: a link, owner/name#12, or a \
+                 repository's name and number (api#12)",
+                item.key
+            ),
+            Vec::new(),
+        ));
+    }
+    let mut problems = Vec::new();
+    let mut named: Vec<NamedPull> = Vec::new();
+    for url in urls {
+        let Some((full, number)) = crate::integrations::forge::pull_of(&url) else {
+            continue;
+        };
+        let Some((repository, _)) = repositories
+            .iter()
+            .find(|(_, f)| f.eq_ignore_ascii_case(&full))
+        else {
+            let names: Vec<&str> = repositories.iter().map(|(n, _)| n.as_str()).collect();
+            problems.push(format!(
+                "{full}#{number} is in none of the project's repositories ({}): the check and \
+                 the review read only those",
+                if names.is_empty() {
+                    "it has none on GitHub".to_owned()
+                } else {
+                    names.join(", ")
+                }
+            ));
+            continue;
+        };
+        let short = format!("{repository}#{number}");
+        let facts = reads.get(&url).and_then(|r| r.as_ref().ok());
+        match facts.map(|f| f.state.as_str()) {
+            Some("merged") => problems.push(format!(
+                "{short} is merged already: ship {} naming it instead",
+                item.key
+            )),
+            Some("closed") => problems.push(format!("{short} is closed")),
+            _ => {}
+        }
+        named.push(NamedPull {
+            url,
+            short,
+            repository: repository.clone(),
+            facts,
+        });
+    }
+    // Several in one repository stack by their branches: each one's must be known.
+    for p in &named {
+        let shared = named
+            .iter()
+            .filter(|o| o.repository == p.repository)
+            .count()
+            > 1;
+        if shared && p.facts.and_then(|f| f.head.as_ref()).is_none() {
+            let why = match reads.get(&p.url) {
+                Some(Err(e)) => e.clone(),
+                Some(Ok(_)) => "its branch is in another repository (a fork)".to_owned(),
+                None => "it was not read".to_owned(),
+            };
+            problems.push(format!(
+                "{}: the board could not read its branch on GitHub ({why}), so it cannot tell \
+                 what it stacks on in {}",
+                p.short, p.repository
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(AppError::invalid(
+            format!("{}'s pull requests cannot be reviewed", item.key),
+            problems,
+        ));
+    }
+    let project = db::project_by_id(conn, item.project_id).await?;
+    let held = |p: &NamedPull| p.facts.is_some_and(|f| f.draft);
+    // Marked ready once the move commits: a draft, or one GitHub could not be read on.
+    let to_mark = |p: &NamedPull| project.ready_after_build && p.facts.is_none_or(|f| f.draft);
+    let mut moved = Moved::default();
+    if let [only] = named.as_slice() {
+        if let Some(head) = only.facts.and_then(|f| f.head.as_deref()) {
+            sqlx::query("UPDATE items SET branch = $2 WHERE id = $1")
+                .bind(item.id)
+                .bind(head)
+                .execute(&mut *conn)
+                .await?;
+        }
+        let drafts: Vec<&str> = held(only)
+            .then_some(only.url.as_str())
+            .into_iter()
+            .collect();
+        let extra = if drafts.is_empty() {
+            Value::Null
+        } else {
+            json!({ "drafts": drafts })
+        };
+        commit_move(
+            conn,
+            org,
+            item.id,
+            from,
+            State::Review,
+            actor,
+            &[],
+            None,
+            Some(reason),
+            std::slice::from_ref(&only.url),
+            extra,
+            drafts.is_empty(),
+        )
+        .await?;
+        if to_mark(only) {
+            moved.mark_ready.push((item.id, vec![only.url.clone()]));
+        }
+        return Ok(moved);
+    }
+    // Several: one part per pull request, in the order named, each repository's stack bottom
+    // first.
+    let mut order: Vec<usize> = Vec::new();
+    let mut lower: BTreeMap<usize, usize> = BTreeMap::new();
+    for (i, p) in named.iter().enumerate() {
+        let base = p.facts.map(|f| f.base.as_str());
+        if let Some(j) = named.iter().position(|o| {
+            o.repository == p.repository && o.facts.and_then(|f| f.head.as_deref()) == base
+        }) {
+            if j != i {
+                lower.insert(i, j);
+            }
+        }
+    }
+    let depth = |mut i: usize| {
+        let mut d = 0;
+        while let Some(&j) = lower.get(&i) {
+            d += 1;
+            i = j;
+            if d > named.len() {
+                break;
+            }
+        }
+        d
+    };
+    let mut repositories_named: Vec<&str> = Vec::new();
+    for p in &named {
+        if !repositories_named.contains(&p.repository.as_str()) {
+            repositories_named.push(&p.repository);
+        }
+    }
+    for repository in repositories_named {
+        let mut here: Vec<usize> = (0..named.len())
+            .filter(|&i| named[i].repository == repository)
+            .collect();
+        here.sort_by_key(|&i| depth(i));
+        order.extend(here);
+    }
+    let number_of = |i: usize| order.iter().position(|&o| o == i).map(|n| n as u32 + 1);
+    let mut plans = Vec::new();
+    let mut built = Vec::new();
+    for &i in &order {
+        let p = &named[i];
+        let title = p
+            .facts
+            .map(|f| f.title.trim())
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| format!("{} ({})", item.title, p.short), str::to_owned);
+        plans.push(thrum_protocol::PartPlan {
+            title,
+            repository: p.repository.clone(),
+            tasks: format!("Built outside the board; its pull request is {}.", p.url),
+            after: lower
+                .get(&i)
+                .and_then(|&j| number_of(j))
+                .map(|n| {
+                    vec![thrum_protocol::After {
+                        part: n,
+                        wait: thrum_protocol::PartWait::Stack,
+                    }]
+                })
+                .unwrap_or_default(),
+            thinking: None,
+        });
+        built.push(parts::BuiltElsewhere {
+            url: p.url.clone(),
+            head: p.facts.and_then(|f| f.head.clone()),
+            draft: held(p),
+        });
+    }
+    let filed = parts::split_built_elsewhere(conn, org, item, &plans, &built, actor).await?;
+    let urls: Vec<&str> = order.iter().map(|&i| named[i].url.as_str()).collect();
+    commit_move(
+        conn,
+        org,
+        item.id,
+        from,
+        State::Build,
+        actor,
+        &[],
+        None,
+        Some(reason),
+        &[],
+        json!({ "pull_requests": urls }),
+        true,
+    )
+    .await?;
+    for (part, &i) in filed.iter().zip(&order) {
+        let p = &named[i];
+        if !held(p) {
+            start_column(conn, org, part.id, Some(reason)).await?;
+        }
+        if to_mark(p) {
+            moved.mark_ready.push((part.id, vec![p.url.clone()]));
+        }
+    }
+    Ok(moved)
+}
+
+/// The repositories of `item`'s project as `(name, "owner/name")`, those on GitHub only.
+async fn repository_names(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+) -> AppResult<Vec<(String, String)>> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT name, url, github_full_name FROM repositories WHERE project_id = $1 ORDER BY name",
+    )
+    .bind(item.project_id)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(name, url, full)| {
+            let full = full.or_else(|| {
+                url::Url::parse(&url)
+                    .ok()
+                    .and_then(|u| crate::integrations::forge::github_name_of(&u))
+            })?;
+            Some((name, full))
+        })
+        .collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -282,9 +620,13 @@ async fn commit_move(
     requires: &[StationKind],
     outcome: Option<Outcome>,
     reason: Option<&str>,
+    pulls: &[String],
+    extra: Value,
+    start: bool,
 ) -> AppResult<()> {
     sqlx::query(
         "UPDATE items SET state = $2, outcome = $3, updated_at = now(), \
+         closed_at = CASE WHEN $2 = 'close' THEN coalesce(closed_at, now()) END, \
          behind = behind AND $2 NOT IN ('test', 'ship', 'close') WHERE id = $1",
     )
     .bind(item_id)
@@ -293,6 +635,7 @@ async fn commit_move(
     .execute(&mut *conn)
     .await?;
     cancel_column_runs(conn, item_id, from).await?;
+    decisions::left_column(conn, org, item_id, from, to).await?;
     // Done with marks the sort set: they were right.
     if outcome == Some(Outcome::Done) {
         crate::triage::examples::confirm(conn, item_id).await?;
@@ -303,6 +646,17 @@ async fn commit_move(
     }
     if let Some(outcome) = outcome {
         data["outcome"] = json!(outcome);
+    }
+    for url in pulls {
+        link(conn, item_id, LinkKind::PullRequest, url, None).await?;
+    }
+    if !pulls.is_empty() {
+        data["pull_requests"] = json!(pulls);
+    }
+    if let Value::Object(extra) = extra {
+        for (k, v) in extra {
+            data[k.as_str()] = v;
+        }
     }
     let mut approved = serde_json::Map::new();
     for station in requires {
@@ -329,7 +683,10 @@ async fn commit_move(
     if requires.contains(&StationKind::Spec) {
         parts::split_from_spec(conn, org, item_id, actor).await?;
     }
-    start_column(conn, org, item_id, reason).await?;
+    // A draft pull request holds the column's stations until it is ready.
+    if start {
+        start_column(conn, org, item_id, reason).await?;
+    }
     parts::settle(conn, org, item_id).await?;
     if to == State::Ship {
         // What a release already holds closes at once.
@@ -377,8 +734,61 @@ async fn ship_on_verify(conn: &mut PgConnection, org: &OrgRow, item_id: Uuid) ->
     .await
 }
 
-/// The board moves the item itself, `from` → `to`: no person and no
-/// forge asked, so the move is recorded with actor `system` and `extra` merged into the
+/// A passing plan takes the item to Spec when its project does not ask staff to approve plans: the
+/// board's move, Plan → Spec, once nothing else runs in Plan, the plan asked no
+/// decision still open and the workflow has that move. It approves nothing: `items.approved`
+/// keeps no plan, and the spec reads the latest passing one. A plan with open decisions waits
+/// for staff to answer them and approve it, as before; so does an item with parts.
+async fn forward_plan(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    column: State,
+    plan: Uuid,
+) -> AppResult<()> {
+    let item = db::item_by_id(conn, item_id, true).await?;
+    if column != State::Plan || item.column()? != State::Plan {
+        return Ok(());
+    }
+    let approve: bool = sqlx::query_scalar("SELECT approve_plans FROM projects WHERE id = $1")
+        .bind(item.project_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if approve
+        || !org
+            .workflow
+            .moves
+            .iter()
+            .any(|m| m.from == State::Plan && m.to == State::Spec)
+        || decisions::open_on(conn, plan).await? > 0
+        || parts::has_parts(conn, item.id).await?
+    {
+        return Ok(());
+    }
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE item_id = $1 AND column_state = 'plan' \
+                        AND status IN ('queued', 'leased'))",
+    )
+    .bind(item_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if open {
+        return Ok(());
+    }
+    system_move(
+        conn,
+        org,
+        item_id,
+        State::Plan,
+        State::Spec,
+        json!({ "plan": plan, "approve_plans": false }),
+        None,
+    )
+    .await
+}
+
+/// The board moves the item itself, `from` → `to`: no person
+/// and no forge asked, so the move is recorded with actor `system` and `extra` merged into the
 /// `moved` event. The column entered starts with `feedback`.
 pub(crate) async fn system_move(
     conn: &mut PgConnection,
@@ -410,6 +820,7 @@ pub(crate) async fn board_move(
 ) -> AppResult<()> {
     sqlx::query(
         "UPDATE items SET state = $2, outcome = coalesce($3, outcome), updated_at = now(), \
+         closed_at = CASE WHEN $2 = 'close' THEN coalesce(closed_at, now()) END, \
          behind = behind AND $2 NOT IN ('test', 'ship', 'close') WHERE id = $1",
     )
     .bind(item_id)
@@ -418,6 +829,7 @@ pub(crate) async fn board_move(
     .execute(&mut *conn)
     .await?;
     cancel_column_runs(conn, item_id, from).await?;
+    decisions::left_column(conn, org, item_id, from, to).await?;
     let mut data = json!({ "from": from, "to": to });
     if let Some(outcome) = outcome {
         data["outcome"] = json!(outcome);
@@ -530,8 +942,8 @@ async fn continue_column(
 }
 
 /// The station that holds the item in its column, with how its last run ended: the latest
-/// result since the item entered the column did not pass, or its run expired, and nothing
-/// runs there now. A skip clears it.
+/// result since the item entered the column (or the column started again on new commits)
+/// did not pass, or its run expired, and nothing runs there now. A skip clears it.
 pub async fn held(
     conn: &mut PgConnection,
     org: &OrgRow,
@@ -551,7 +963,7 @@ pub async fn held(
     }
     let last: Option<(String, Value)> = sqlx::query_as(
         "SELECT kind, data FROM events WHERE item_id = $1 \
-           AND id > (SELECT coalesce(max(id), 0) FROM events WHERE item_id = $1 AND kind IN ('filed', 'moved')) \
+           AND id > (SELECT coalesce(max(id), 0) FROM events WHERE item_id = $1 AND kind IN ('filed', 'moved', 'restarted')) \
            AND kind IN ('artifact', 'job_expired', 'skipped') \
            AND coalesce(data ->> 'station', '') <> 'sort' \
          ORDER BY id DESC LIMIT 1",
@@ -577,6 +989,52 @@ pub async fn held(
         _ => return Ok(None),
     };
     Ok(Some((station, verdict)))
+}
+
+/// Whether the item waits for staff to merge its pull request: it stands in Review,
+/// and every station of the column that runs on it passed since it entered the column, or since
+/// new commits started the column again ([`restart_column`]), or staff skipped it. A parent with parts never does (no station of Review runs on it): its parts wait,
+/// each for its own merge. The caller makes sure nothing runs on it and no station holds it.
+pub async fn waits_for_merge(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+) -> AppResult<bool> {
+    let column: State = item.column()?;
+    if column != State::Review {
+        return Ok(false);
+    }
+    let split = parts::has_parts(conn, item.id).await?;
+    let stations: Vec<StationKind> = org
+        .workflow
+        .stations_in(column)
+        .iter()
+        .map(|s| s.station)
+        .filter(|k| parts::station_runs(item, split, *k))
+        .collect();
+    if stations.is_empty() {
+        return Ok(false);
+    }
+    // The latest result of each station since the item entered the column.
+    let latest: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (data ->> 'station') data ->> 'station', kind, data ->> 'verdict' \
+         FROM events WHERE item_id = $1 \
+           AND id > (SELECT coalesce(max(id), 0) FROM events WHERE item_id = $1 AND kind IN ('filed', 'moved', 'restarted')) \
+           AND kind IN ('artifact', 'job_expired', 'skipped') AND data ->> 'station' IS NOT NULL \
+         ORDER BY data ->> 'station', id DESC",
+    )
+    .bind(item.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let done: BTreeSet<&str> = latest
+        .iter()
+        .filter(|(_, kind, verdict)| {
+            kind == "skipped"
+                || (kind == "artifact" && verdict.as_deref() == Some(Verdict::Pass.as_str()))
+        })
+        .map(|(station, _, _)| station.as_str())
+        .collect();
+    Ok(stations.iter().all(|k| done.contains(k.as_str())))
 }
 
 /// Staff skip a station that held the item, with the reason: the next one starts.
@@ -693,6 +1151,41 @@ pub async fn queue_job(
     step: &StationStep,
     feedback: Option<&str>,
 ) -> AppResult<Option<Uuid>> {
+    queue_job_with(
+        conn,
+        org,
+        item_id,
+        column,
+        place,
+        step,
+        feedback,
+        Queue::default(),
+    )
+    .await
+}
+
+/// What a queued job carries beyond its step: a larger budget, and the run stopped at
+/// its budget that it continues.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Queue {
+    pub budget: Option<thrum_lifecycle::Budget>,
+    pub continues: Option<Uuid>,
+    /// Leased no sooner: a verify waiting for a deploy.
+    pub not_before: Option<chrono::DateTime<Utc>>,
+}
+
+/// [`queue_job`], with what `extra` adds.
+#[allow(clippy::too_many_arguments)]
+pub async fn queue_job_with(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item_id: Uuid,
+    column: State,
+    place: usize,
+    step: &StationStep,
+    feedback: Option<&str>,
+    extra: Queue,
+) -> AppResult<Option<Uuid>> {
     if org.monthly_cap_usd_micros > 0 {
         let spent = db::month_spend(conn, org.id).await?;
         if spent >= org.monthly_cap_usd_micros {
@@ -754,10 +1247,25 @@ pub async fn queue_job(
     // it chose.
     let hold = sort::holds(conn, org, &item, step.station).await?;
     let now = Utc::now();
+    let snapshot = snapshot(conn, &item).await?;
+    // Work built outside the board has no approved spec: sent back with what to fix,
+    // its build runs from that on the pull request's branch. A build without a spec
+    // that is not such a fix is left for the runner to refuse.
+    let fix_without_spec = step.station == StationKind::Build
+        && !item.approved.0.contains_key(&StationKind::Spec)
+        && feedback.is_some()
+        && snapshot
+            .links
+            .iter()
+            .any(|l| l.kind == LinkKind::PullRequest);
+    // Where a review stands in its project's fix loop, and what the last round's
+    // review found and read.
+    let auto_fix = auto_fix::of_job(conn, &item, step.station).await?;
+    let last_review = auto_fix::last_review(conn, &item, auto_fix).await?;
     let job = Job {
         schema: JobSchema::V3,
         id: Uuid::new_v4(),
-        item: snapshot(conn, &item).await?,
+        item: snapshot,
         column,
         step: u32::try_from(place).unwrap_or(u32::MAX),
         station: StationSpec {
@@ -781,17 +1289,30 @@ pub async fn queue_job(
         related,
         // What staff keep for every station of the org and the item's project.
         context: crate::board::context::for_job(conn, org.id, item.project_id).await?,
+        // Added when a runner leases the job, with the map as it is then.
+        feature_map: None,
+        features: None,
+        doctor: None,
         decisions: decisions::made(conn, &item).await?,
         // The goal its plan and spec serve, and the other members.
         epic: epics::context(conn, &item).await?,
         // What the item it follows up shipped as.
         follows_up: follow_ups::context(conn, &item).await?,
-        // Where a review stands in its project's fix loop.
-        auto_fix: auto_fix::of_job(conn, &item, step.station).await?,
+        auto_fix,
+        last_review,
+        // Whether its project lets the build's agent resolve a merge conflict outside the
+        // contract files; a build's only.
+        agent_resolves_conflicts: step.station == StationKind::Build
+            && db::project_by_id(conn, item.project_id)
+                .await?
+                .agent_resolves_conflicts,
+        fix_without_spec,
+        // The run stopped at its budget that this one carries on from.
+        continues: extra.continues,
         // Added when a runner leases the job, with the conversation as it is then.
         conversation: None,
         scopes,
-        budget: step.budget,
+        budget: extra.budget.unwrap_or(step.budget),
         runner_labels: step.runner_labels.clone(),
         // Rewritten when a runner leases the job.
         issued_at: now,
@@ -806,9 +1327,9 @@ pub async fn queue_job(
     // clock_timestamp: jobs queued in one transaction (a split's parts) are leased in the
     // order they were queued.
     sqlx::query(
-        "INSERT INTO jobs (id, org_id, item_id, station, step_index, column_state, runner_labels, payload, lesson_ids, created_at, sort_hold_until) \
+        "INSERT INTO jobs (id, org_id, item_id, station, step_index, column_state, runner_labels, payload, lesson_ids, created_at, sort_hold_until, not_before) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), \
-                 clock_timestamp() + make_interval(secs => $10))",
+                 clock_timestamp() + make_interval(secs => $10), $11)",
     )
     .bind(job.id)
     .bind(org.id)
@@ -821,6 +1342,7 @@ pub async fn queue_job(
     .bind(&lesson_ids)
     // NULL when the job does not wait for a sort.
     .bind(hold.map(|seconds| seconds as f64))
+    .bind(extra.not_before)
     .execute(&mut *conn)
     .await?;
     system_event(
@@ -843,7 +1365,8 @@ fn finds_related(station: StationKind) -> bool {
 
 /// Hand the oldest queued job the runner's labels cover to the runner, with a fresh token.
 /// `default_idle_seconds` is the host's triage idle time, for an org that sets none.
-/// `min_similarity` is the floor of related items found by meaning.
+/// `min_similarity` is the floor of related items found by meaning. `reads` is
+/// what the runner reads beyond the first `job/v3`: the flows and the features.
 pub async fn lease(
     conn: &mut PgConnection,
     runner: &db::RunnerRow,
@@ -851,30 +1374,43 @@ pub async fn lease(
     lease_seconds: i64,
     default_idle_seconds: u64,
     min_similarity: f64,
+    reads: Reads,
 ) -> AppResult<Option<(Job, String)>> {
-    sqlx::query("UPDATE runners SET last_seen_at = now() WHERE id = $1")
-        .bind(runner.id)
-        .execute(&mut *conn)
-        .await?;
-    if runner.paused {
+    // As the runner stands now: a long-poll that began before it reported may still be waiting.
+    let (paused, unhealthy): (bool, bool) = sqlx::query_as(
+        "UPDATE runners SET last_seen_at = now() WHERE id = $1 \
+         RETURNING paused, health_cause IS NOT NULL",
+    )
+    .bind(runner.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    // A runner that cannot work takes nothing until it says it can; a job asked by
+    // id (a GitHub Actions run) still goes.
+    if paused || (unhealthy && only.is_none()) {
         return Ok(None);
     }
-    let row: Option<(Uuid, Uuid, Json<Job>)> = sqlx::query_as(
+    // A driven item's jobs are its driver's to claim; a job asked by id was
+    // dispatched before the drive began, and goes.
+    let sql = format!(
         "SELECT id, item_id, payload FROM jobs \
          WHERE org_id = $1 AND status = 'queued' AND runner_labels <@ $2::text[] \
            AND (sort_hold_until IS NULL OR sort_hold_until < now()) \
+           AND (not_before IS NULL OR not_before <= now() OR $3::uuid IS NOT NULL) \
            AND ($3::uuid IS NULL OR id = $3) \
            AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = jobs.item_id AND i.kind = 'epic') \
+           AND ($3::uuid IS NOT NULL OR NOT {driven}) \
          ORDER BY (SELECT priority_rank(coalesce(p.priority, i.priority)) FROM items i \
                    LEFT JOIN items p ON p.id = i.parent_id WHERE i.id = jobs.item_id), \
                   created_at, id \
          LIMIT 1 FOR UPDATE SKIP LOCKED",
-    )
-    .bind(runner.org_id)
-    .bind(&runner.labels)
-    .bind(only)
-    .fetch_optional(&mut *conn)
-    .await?;
+        driven = crate::drive::job_driven_sql("jobs"),
+    );
+    let row: Option<(Uuid, Uuid, Json<Job>)> = sqlx::query_as(&sql)
+        .bind(runner.org_id)
+        .bind(&runner.labels)
+        .bind(only)
+        .fetch_optional(&mut *conn)
+        .await?;
     let Some((id, item_id, Json(job))) = row else {
         return Ok(None);
     };
@@ -887,9 +1423,19 @@ pub async fn lease(
         lease_seconds,
         default_idle_seconds,
         min_similarity,
+        reads,
     )
     .await?;
     Ok(Some((job, token)))
+}
+
+/// What a job's holder says it reads, beyond `job/v3` as it first shipped.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reads {
+    /// The feature map's screens inside screens, their actions and flows.
+    pub flows: bool,
+    /// The project's features.
+    pub features: bool,
 }
 
 /// Who holds a leased job.
@@ -916,6 +1462,7 @@ async fn issue(
     lease_seconds: i64,
     default_idle_seconds: u64,
     min_similarity: f64,
+    reads: Reads,
 ) -> AppResult<(Job, String)> {
     // The conversation as it stands now: the reporter may have written while the job waited.
     // Triage talks in it; every other station reads it. A part shares its parent's. It waits
@@ -934,6 +1481,19 @@ async fn issue(
         let sections = matches!(job.station.kind, StationKind::Plan | StationKind::Spec);
         job.related = related::find(conn, &item, Some(min_similarity), sections).await?;
     }
+    // The project's feature map as it is now: a survey or another verify may have changed it
+    // while the job waited. Its screens inside screens, their actions and the flows
+    // only for a holder that reads them.
+    job.feature_map =
+        crate::feature_map::for_job(conn, &item, job.station.kind, reads.flows).await?;
+    // The project's features as the board last read them, for a holder that reads them.
+    job.features = if reads.features {
+        crate::features::for_job(conn, &item, job.station.kind).await?
+    } else {
+        None
+    };
+    // What verify's doctor checks first: the item's merges as the board knows them now.
+    job.doctor = crate::doctor::for_job(conn, &item, job.station.kind).await?;
     let now = Utc::now();
     let budget_seconds = i64::try_from(job.budget.seconds).unwrap_or(i64::MAX / 4);
     job.issued_at = now;
@@ -990,7 +1550,9 @@ pub(crate) fn station_here(
 
 /// A person takes `station`'s job on the item into their own Claude Code session (the thrum
 /// plugin): the open job when one waits, else a new one queued in the item's column. A job
-/// a runner already works on stays with it.
+/// a runner already works on stays with it. `reads`: what the session reads beyond the first
+/// `job/v3` (the flows and the features).
+#[allow(clippy::too_many_arguments)]
 pub async fn claim(
     conn: &mut PgConnection,
     org: &OrgRow,
@@ -999,6 +1561,7 @@ pub async fn claim(
     actor: Actor,
     default_idle_seconds: u64,
     min_similarity: f64,
+    reads: Reads,
 ) -> AppResult<(Job, String)> {
     let user_id = actor
         .user_id
@@ -1043,6 +1606,7 @@ pub async fn claim(
         CLAIM_SECONDS,
         default_idle_seconds,
         min_similarity,
+        reads,
     )
     .await?;
     event(
@@ -1053,6 +1617,7 @@ pub async fn claim(
         json!({ "station": station, "job_id": id }),
     )
     .await?;
+    crate::drive::renew(conn, item.id, user_id).await?;
     Ok((job, token))
 }
 
@@ -1071,6 +1636,29 @@ pub async fn accept_artifact(
     let mut problems: Vec<String> = Vec::new();
     if let Err(errors) = artifact.validate() {
         problems.extend(errors.iter().map(ToString::to_string));
+    }
+    // The person whose session holds the job, if one does: only they answer the
+    // decisions they ask, and their answer renews their drive of the item.
+    let session: Option<Uuid> = sqlx::query_scalar("SELECT claimed_by FROM jobs WHERE id = $1")
+        .bind(job_row.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if session.is_none() && artifact.decisions.iter().any(|d| !d.is_open()) {
+        problems.push(
+            "only a person's session answers a decision it asks; this job is a runner's".to_owned(),
+        );
+    }
+    // Whatever runner it names, a session's own review is not verified; one the
+    // runner's code ran in a fresh session is.
+    if session.is_some()
+        && artifact.runner.kind != thrum_protocol::RunnerKind::Session
+        && artifact.findings.iter().any(|f| f.verification.is_some())
+    {
+        problems.push(
+            "only the runner's verifier sets a finding's verification; this job is a person's \
+             session's"
+                .to_owned(),
+        );
     }
     let mut flags = Vec::new();
     if let Err(errors) = artifact.answers(job) {
@@ -1146,8 +1734,12 @@ pub async fn accept_artifact(
         }),
     )
     .await?;
-    // What it asks staff to choose: blocking on needs_human, open on a pass.
-    decisions::record(conn, job_row.item_id, artifact).await?;
+    // What it asks staff to choose: blocking on needs_human, open on a pass; and
+    // what the person answered in their session.
+    decisions::record(conn, job_row.item_id, artifact, session).await?;
+    if let Some(user_id) = session {
+        crate::drive::renew(conn, job_row.item_id, user_id).await?;
+    }
 
     let org = db::org_by_id(conn, job_row.org_id).await?;
     let item = db::item_by_id(conn, job_row.item_id, true).await?;
@@ -1164,9 +1756,17 @@ pub async fn accept_artifact(
         }
         StationKind::Spec => related::cited(conn, &item, job, artifact).await?,
         StationKind::Build => apply_build(conn, &org, &item, artifact).await?,
-        StationKind::Review => auto_fix::link_reviews(conn, item.id, artifact).await?,
+        StationKind::Review => {
+            auto_fix::link_reviews(conn, item.id, artifact).await?;
+            if artifact.verdict != Verdict::Error {
+                crate::review_findings::record(conn, artifact.id).await?;
+            }
+        }
         _ => {}
     }
+    // What a passing plan or spec says the build waits for becomes links before anything of
+    // the item moves, so no build is queued past them.
+    parts::declare_waits(conn, &org, &item, artifact).await?;
     // Before the next station is queued, so it runs with what this one asked of it.
     thinking::record_next(conn, &org.workflow, &item, artifact).await?;
     propose_lesson(conn, &org, &item, job, artifact).await?;
@@ -1180,6 +1780,7 @@ pub async fn accept_artifact(
         )
         .await?;
         match artifact.station.kind {
+            StationKind::Plan => forward_plan(conn, &org, item.id, job.column, artifact.id).await?,
             StationKind::Verify => ship_on_verify(conn, &org, item.id).await?,
             // Fixed on the loop's way back: Review again, though the pull request is already
             // ready.
@@ -1189,6 +1790,10 @@ pub async fn accept_artifact(
     }
     if artifact.station.kind == StationKind::Review && job.column == State::Review {
         auto_fix::after_review(conn, &org, item.id, artifact).await?;
+    }
+    // The runner's trouble or a budget ended it: it runs again.
+    if artifact.verdict == Verdict::Error {
+        crate::healing::after_error(conn, &org, &item, job_row, artifact).await?;
     }
     Ok(flags)
 }
@@ -1451,7 +2056,8 @@ pub enum ForgeAsk {
     Reach(State),
     /// The pull request went back to draft or was closed unmerged.
     BackToWork,
-    /// New commits on an open pull request: a check that held runs again.
+    /// New commits on an open pull request: in Review the column's stations start again; elsewhere
+    /// a check that held runs again.
     Rerun,
 }
 
@@ -1513,6 +2119,10 @@ pub async fn forge_apply(
             }
             Ok(Some(format!("nothing to undo from {state}")))
         }
+        ForgeAsk::Rerun if state == State::Review => {
+            restart_column(conn, org, item, state, "new_commits").await?;
+            Ok(None)
+        }
         ForgeAsk::Rerun => {
             let Some((place, step)) = org.workflow.step(state, StationKind::Check) else {
                 return Ok(Some(format!("no check runs in {state}")));
@@ -1526,6 +2136,11 @@ pub async fn forge_apply(
         }
         ForgeAsk::Reach(target) => {
             if state == target {
+                // A draft that held the check is ready now.
+                if target == State::Review && held_by_draft(conn, item.id).await? {
+                    start_column(conn, org, item.id, None).await?;
+                    return Ok(None);
+                }
                 return Ok(Some(format!("already {target}")));
             }
             let Some(path) = forge_path(&org.workflow, state, target) else {
@@ -1540,6 +2155,59 @@ pub async fn forge_apply(
             Ok(None)
         }
     }
+}
+
+/// Whether `item_id` entered its column with a draft pull request that holds its stations
+/// (work built elsewhere, `drafts` on the move or the part's filing) and none has
+/// been queued since.
+async fn held_by_draft(conn: &mut PgConnection, item_id: Uuid) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(( \
+             SELECT e.data ? 'drafts' AND NOT EXISTS ( \
+                 SELECT 1 FROM events q WHERE q.item_id = $1 AND q.id > e.id \
+                   AND q.kind = 'job_queued' AND coalesce(q.data ->> 'station', '') <> 'sort') \
+             FROM events e WHERE e.item_id = $1 AND e.kind IN ('filed', 'moved', 'restarted') \
+             ORDER BY e.id DESC LIMIT 1), false)",
+    )
+    .bind(item_id)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// New commits reached the pull request of an item standing in `column` (Review):
+/// what its stations found, and a merge wait built on it, were about an older head. The
+/// column's open runs are cancelled, as a move into it would, and its stations start again
+/// from the first. The timeline says `restarted`, which also ends what held the item or let it
+/// wait for the merge ([`held`], [`waits_for_merge`]). `because` is `new_commits`, or
+/// `new_base` when the part below a stacked one was merged and its pull request now targets
+/// the default branch.
+pub async fn restart_column(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    column: State,
+    because: &str,
+) -> AppResult<()> {
+    let mut cancelled: Vec<String> = sqlx::query_scalar(
+        "UPDATE jobs SET status = 'cancelled', token_hash = NULL, finished_at = now() \
+         WHERE item_id = $1 AND status IN ('queued', 'leased') AND column_state = $2 \
+         RETURNING station",
+    )
+    .bind(item.id)
+    .bind(column.as_str())
+    .fetch_all(&mut *conn)
+    .await?;
+    cancelled.sort();
+    cancelled.dedup();
+    event(
+        conn,
+        item.id,
+        "restarted",
+        Actor::forge(),
+        json!({ "column": column, "because": because, "cancelled": cancelled }),
+    )
+    .await?;
+    start_column(conn, org, item.id, None).await
 }
 
 pub async fn link(

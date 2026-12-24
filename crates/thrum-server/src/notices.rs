@@ -97,9 +97,9 @@ pub fn deadline(seconds: Option<u64>) -> Instant {
 fn parse(channel: &str, payload: &str) -> Option<Notice> {
     let id: Uuid = payload.parse().ok()?;
     match channel {
-        "cairn_item" => Some(Notice::Item(id)),
-        "cairn_jobs" => Some(Notice::Jobs(id)),
-        "cairn_org" => Some(Notice::Org(id)),
+        "thrum_item" => Some(Notice::Item(id)),
+        "thrum_jobs" => Some(Notice::Jobs(id)),
+        "thrum_org" => Some(Notice::Org(id)),
         "thrum_chat" => Some(Notice::Chat(id)),
         _ => None,
     }
@@ -151,7 +151,7 @@ async fn connect(state: &AppState) -> anyhow::Result<PgListener> {
         .await?;
     let mut listener = PgListener::connect_with(&own).await?;
     listener
-        .listen_all(["cairn_item", "cairn_jobs", "cairn_org", "thrum_chat"])
+        .listen_all(["thrum_item", "thrum_jobs", "thrum_org", "thrum_chat"])
         .await?;
     Ok(listener)
 }
@@ -163,10 +163,13 @@ mod tests {
     #[test]
     fn payloads() {
         let id = Uuid::from_u128(7);
-        assert_eq!(parse("cairn_item", &id.to_string()), Some(Notice::Item(id)));
-        assert_eq!(parse("cairn_jobs", &id.to_string()), Some(Notice::Jobs(id)));
+        assert_eq!(parse("thrum_item", &id.to_string()), Some(Notice::Item(id)));
+        assert_eq!(parse("thrum_jobs", &id.to_string()), Some(Notice::Jobs(id)));
+        assert_eq!(parse("thrum_org", &id.to_string()), Some(Notice::Org(id)));
+        // The names of before the rename are no longer sent (migration 0052).
+        assert_eq!(parse("cairn_item", &id.to_string()), None);
         assert_eq!(parse("thrum_chat", &id.to_string()), Some(Notice::Chat(id)));
-        assert_eq!(parse("cairn_item", "nope"), None);
+        assert_eq!(parse("thrum_item", "nope"), None);
         assert_eq!(parse("other", &id.to_string()), None);
     }
 

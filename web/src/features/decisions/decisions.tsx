@@ -1,12 +1,18 @@
 // Decisions, staff only: what stations ask, with the choices they offer.
 // The org's list (`#/decisions`) and an item's section share one card, which
-// answers inline.
+// answers inline. The sort's label decisions the board settles by
+// itself are listed apart from the ones staff must answer, each saying when.
+// The ones staff must answer stand under their item on the org's list, and an item's
+// recommended options can be taken together, after the list of them is confirmed.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   Ban,
+  CheckCheck,
   CircleCheck,
   ChevronRight,
+  Clock,
   Hand,
   MessageCircleQuestionMark,
   RefreshCw,
@@ -17,26 +23,34 @@ import { useId, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   answerText,
+  awaitsStaff,
+  decisionsByItem,
   decisionStatuses,
   isOpenDecision,
+  recommendedAnswers,
+  settlesItself,
   stationLabel,
   type Decision,
   type DecisionReply,
   type Item,
   type OrgDecision,
+  type RecommendedAnswer,
 } from '../../api/models';
 import { orgOf } from '../../shared/session';
 import { formatAge, formatTime } from '../../shared/lib/format';
 import { AccountMenu } from '../account/account';
-import { Chip, EmptyState, IconButton, PageTitle, QueryView, Readable, Tag, TopBar } from '../../shared/ui/common';
-import { Field } from '../../shared/ui/dialogs';
-import { useBusy, useSession, useToast } from '../../shared/providers';
+import { Chip, EmptyState, IconButton, PageTitle, QueryView, Readable, Section, Tag, TopBar } from '../../shared/ui/common';
+import { DialogShell, Field } from '../../shared/ui/dialogs';
+import { useBusy, useDialog, useSession, useToast } from '../../shared/providers';
 import { useOrgChanges } from '../../shared/ui/watch';
 
 /** The query key of an org's decisions of one status; the nav badge reads `open`. */
 export const decisionsKey = (orgKey: string, status = 'open') => ['decisions', orgKey, status];
 
-/** The org's open decisions, for the nav badge; nothing for anyone but staff. */
+/**
+ * The org's open decisions, for the nav badge; nothing for anyone but staff. The badge counts
+ * those staff must answer (`awaitsStaff`), not the ones the board settles.
+ */
 export function useOpenDecisions(orgKey: string) {
   const session = useSession();
   return useQuery({
@@ -66,6 +80,143 @@ export function useAnswerDecision() {
   };
 }
 
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/**
+ * Takes the recommended option of every open decision among an item's [decisions] that has
+ * one. It first shows the list, each question → its option with the option's effect, and
+ * answers nothing unless the person confirms; then it sends the ordinary answer, one per
+ * decision, as that person. [run] is the page's busy runner: it shows a refusal, and the
+ * answers given before it stand. Resolves true when everything asked for was answered.
+ */
+export function useTakeRecommended(run: (call: () => Promise<unknown>) => Promise<boolean>) {
+  const session = useSession();
+  const queries = useQueryClient();
+  const toast = useToast();
+  const dialog = useDialog();
+  return async (itemKey: string, decisions: Decision[]): Promise<boolean> => {
+    const answers = recommendedAnswers(decisions);
+    if (answers.length === 0) return false;
+    const left = decisions.filter(isOpenDecision).length - answers.length;
+    const ok = await dialog<boolean>((close) => (
+      <TakeRecommendedDialog itemKey={itemKey} answers={answers} left={left} close={close} />
+    ));
+    if (!ok) return false;
+    return run(async () => {
+      let item: Item | null = null;
+      let taken = 0;
+      const reruns = new Set<string>();
+      try {
+        for (const a of answers) {
+          // An earlier answer may have run the station again, which drops its open decisions.
+          if (item && !item.decisions.some((d) => d.id === a.decision.id && isOpenDecision(d))) continue;
+          item = await session.request((api) => api.answerDecision(itemKey, a.decision.id, { choice: a.choice }));
+          taken++;
+          if (a.decision.blocking && item.jobs.some((j) => j.station === a.decision.station)) reruns.add(a.decision.station);
+        }
+      } finally {
+        // Whatever was answered stands, a refusal half way included: show it.
+        if (item) queries.setQueryData(['item', itemKey], item);
+        const orgKey = orgOf(itemKey);
+        void queries.invalidateQueries({ queryKey: ['decisions', orgKey] });
+        void queries.invalidateQueries({ queryKey: ['items', orgKey] });
+      }
+      const gone = answers.length - taken;
+      toast(
+        [
+          `Answered ${plural(taken, 'decision')} with the recommended option.`,
+          gone > 0 ? `${plural(gone, 'decision')} ${gone === 1 ? 'was' : 'were'} no longer open.` : null,
+          ...[...reruns].map((s) => `The ${stationLabel(s).toLowerCase()} runs again with your answers.`),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+    });
+  };
+}
+
+/** What "Take the recommended" would answer: each question → its option and the option's effect. Closes with true on a yes. */
+export function TakeRecommendedDialog({
+  itemKey,
+  answers,
+  left,
+  close,
+}: {
+  itemKey: string;
+  answers: RecommendedAnswer[];
+  /** The item's open decisions with no recommended option: they stay open. */
+  left: number;
+  close: (value?: boolean) => void;
+}) {
+  const n = answers.length;
+  return (
+    <DialogShell
+      title={`Take the recommended option of ${plural(n, 'decision')}?`}
+      width={560}
+      onSubmit={() => close(true)}
+      actions={
+        <>
+          <button type="button" className="btn text" onClick={() => close(false)}>
+            Back
+          </button>
+          <button type="submit" className="btn filled" data-testid="takeRecommended.confirm">
+            Take {n === 1 ? 'it' : `all ${n}`}
+          </button>
+        </>
+      }
+    >
+      <p className="muted small">
+        {itemKey}: each is answered as you, as if you had chosen it on its card. Nothing is answered until you confirm.
+      </p>
+      <ol className="take-list" data-testid="takeRecommended.list">
+        {answers.map((a) => (
+          <li key={a.decision.id} data-testid={`takeRecommended.${a.decision.id}`}>
+            <span>{a.decision.question}</span>
+            <span className="take-option">
+              <ArrowRight size={15} aria-hidden />
+              <strong>{a.option.label}</strong>
+            </span>
+            {a.option.effect && <span className="small muted">{a.option.effect}</span>}
+          </li>
+        ))}
+      </ol>
+      {left > 0 && (
+        <p className="small" data-testid="takeRecommended.left">
+          {plural(left, 'decision')} with no recommended option {left === 1 ? 'stays' : 'stay'} open for you to choose.
+        </p>
+      )}
+    </DialogShell>
+  );
+}
+
+/** "Take the recommended (N)": nothing when no open decision among [decisions] has a recommended option. */
+export function TakeRecommendedButton({
+  decisions,
+  busy,
+  onTake,
+  testId,
+}: {
+  decisions: Decision[];
+  busy: boolean;
+  onTake: () => void;
+  testId: string;
+}) {
+  const n = recommendedAnswers(decisions).length;
+  if (n === 0) return null;
+  return (
+    <button
+      type="button"
+      className="btn tonal compact"
+      disabled={busy}
+      onClick={onTake}
+      title="Shows the list first; nothing is answered until you confirm"
+      data-testid={testId}
+    >
+      <CheckCheck size={16} aria-hidden /> Take the recommended ({n})
+    </button>
+  );
+}
+
 const statusLabels: Record<string, string> = { open: 'Open', answered: 'Answered', dropped: 'Dropped' };
 
 export function DecisionsScreen() {
@@ -86,6 +237,7 @@ export function DecisionsScreen() {
   });
   const { busy, run } = useBusy();
   const answer = useAnswerDecision();
+  const take = useTakeRecommended(run);
   const setStatus = (s: string) => {
     const next = new URLSearchParams(params);
     if (s === 'open') next.delete('status');
@@ -115,33 +267,98 @@ export function DecisionsScreen() {
       <div className="page-body">
         <Readable>
           <QueryView query={decisions}>
-            {(list) =>
-              list.length === 0 ? (
-                <EmptyState
-                  testId="decisions.empty"
-                  icon={MessageCircleQuestionMark}
-                  title={status === 'open' ? 'No open decisions' : `No ${status} decisions`}
-                  text={
-                    status === 'open'
-                      ? 'When a station needs your choice, it asks here with its options.'
-                      : undefined
-                  }
+            {(list) => {
+              if (list.length === 0) {
+                return (
+                  <EmptyState
+                    testId="decisions.empty"
+                    icon={MessageCircleQuestionMark}
+                    title={status === 'open' ? 'No open decisions' : `No ${status} decisions`}
+                    text={
+                      status === 'open'
+                        ? 'When a station needs your choice, it asks here with its options.'
+                        : undefined
+                    }
+                  />
+                );
+              }
+              const card = (d: OrgDecision) => (
+                <DecisionCard
+                  key={d.id}
+                  decision={d}
+                  item={d.item}
+                  busy={busy}
+                  onOpenItem={() => open(d.item.key)}
+                  onAnswer={(reply) => run(() => answer(d.item.key, d, reply))}
                 />
-              ) : (
-                <div className="stack" data-testid="decisions.list">
-                  {list.map((d) => (
-                    <DecisionCard
-                      key={d.id}
-                      decision={d}
-                      item={d.item}
-                      busy={busy}
-                      onOpenItem={() => open(d.item.key)}
-                      onAnswer={(reply) => run(() => answer(d.item.key, d, reply))}
-                    />
-                  ))}
+              );
+              // Open: the ones staff must answer first, then those the board settles.
+              const yours = list.filter((d) => !settlesItself(d));
+              const settling = list.filter(settlesItself);
+              // History reads by when it was answered, each card naming its item.
+              if (status !== 'open') {
+                return (
+                  <div className="stack" data-testid="decisions.list">
+                    {yours.map(card)}
+                  </div>
+                );
+              }
+              return (
+                <div className="stack">
+                  <div className="stack" data-testid="decisions.list">
+                    {yours.length === 0 ? (
+                      <p className="muted small" data-testid="decisions.none">
+                        No decision waits for your answer.
+                      </p>
+                    ) : (
+                      // What waits for staff stands under its item, whose recommended options can be taken together.
+                      decisionsByItem(yours).map((group) => (
+                        <section
+                          key={group.item.key}
+                          className="decision-group"
+                          data-testid={`decisions.group.${group.item.key}`}
+                        >
+                          <div className="decision-group-head">
+                            <button
+                              className="decision-item"
+                              onClick={() => open(group.item.key)}
+                              data-testid={`decisions.group.${group.item.key}.item`}
+                            >
+                              <span className="mono small strong">{group.item.key}</span>
+                              <span className="ellipsis">{group.item.title}</span>
+                              <ChevronRight size={18} aria-hidden />
+                            </button>
+                            <TakeRecommendedButton
+                              decisions={group.decisions}
+                              busy={busy}
+                              onTake={() => void take(group.item.key, group.decisions)}
+                              testId={`decisions.group.${group.item.key}.takeRecommended`}
+                            />
+                          </div>
+                          {group.decisions.map((d) => (
+                            <DecisionCard
+                              key={d.id}
+                              decision={d}
+                              busy={busy}
+                              onAnswer={(reply) => run(() => answer(d.item.key, d, reply))}
+                            />
+                          ))}
+                        </section>
+                      ))
+                    )}
+                  </div>
+                  {settling.length > 0 && (
+                    <Section title="The board settles these unless you answer" testId="decisions.settling">
+                      <p className="muted small">
+                        The sort was unsure of these labels. If nobody answers in time, the board takes the
+                        recommended option.
+                      </p>
+                      <div className="stack">{settling.map(card)}</div>
+                    </Section>
+                  )}
                 </div>
-              )
-            }
+              );
+            }}
           </QueryView>
         </Readable>
       </div>
@@ -157,15 +374,29 @@ export function ItemDecisions({
   decisions,
   busy,
   onAnswer,
+  onTakeRecommended,
 }: {
   decisions: Decision[];
   busy: boolean;
   onAnswer: (d: Decision, reply: DecisionReply) => Promise<boolean>;
+  /** Takes the recommended option of every open decision that has one, after asking. */
+  onTakeRecommended?: (decisions: Decision[]) => void;
 }) {
-  const open = decisions.filter(isOpenDecision);
+  // Those staff must answer first, then those the board settles.
+  const open = [...decisions.filter(awaitsStaff), ...decisions.filter(settlesItself)];
   const past = decisions.filter((d) => !isOpenDecision(d));
   return (
     <div className="stack">
+      {onTakeRecommended && recommendedAnswers(open).length > 0 && (
+        <div className="wrap">
+          <TakeRecommendedButton
+            decisions={open}
+            busy={busy}
+            onTake={() => onTakeRecommended(open)}
+            testId="item.decisions.takeRecommended"
+          />
+        </div>
+      )}
       {open.map((d) => (
         <DecisionCard key={d.id} decision={d} busy={busy} onAnswer={(reply) => onAnswer(d, reply)} />
       ))}
@@ -185,9 +416,16 @@ export function ItemDecisions({
   );
 }
 
-/** "Blocking" or "Answer before approving". */
+/** "Blocking", "Answer before approving", or one the board settles by itself. */
 function KindTag({ decision: d }: { decision: Decision }) {
   const station = stationLabel(d.station).toLowerCase();
+  if (d.settlesAt != null) {
+    return (
+      <Tag tone="secondary" icon={Clock} title="Unless you answer first">
+        Settles by itself
+      </Tag>
+    );
+  }
   return d.blocking ? (
     <Tag tone="error" icon={Hand} title={`The ${station} waits for the answer`}>
       Blocking
@@ -241,6 +479,11 @@ export function DecisionCard({
       </div>
       <h4 className="decision-question">{d.question}</h4>
       {d.why && <p className="small muted decision-why">{d.why}</p>}
+      {open && d.settlesAt != null && (
+        <p className="small decision-why" data-testid={`decision.${d.id}.settles`}>
+          The board takes the recommended option at {formatTime(d.settlesAt)} unless you answer.
+        </p>
+      )}
       {open && onAnswer ? (
         <DecisionForm decision={d} busy={busy} onAnswer={onAnswer} />
       ) : (
@@ -263,7 +506,7 @@ function AnswerView({ decision: d }: { decision: Decision }) {
         {a.choice == null && <span className="small muted"> (their own)</span>}
       </div>
       <div className="small muted">
-        {[a.by ? `by ${a.by}` : null, formatTime(a.at)].filter(Boolean).join(' · ')}
+        {[a.settled ? 'Settled by the board' : a.by ? `by ${a.by}` : null, formatTime(a.at)].filter(Boolean).join(' · ')}
       </div>
       {a.note && <div className="small">Note: {a.note}</div>}
     </div>

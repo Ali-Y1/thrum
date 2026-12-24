@@ -4,6 +4,7 @@
 import {
   decodeAccountSession,
   decodeArtifact,
+  decodeAttention,
   decodeAuthEvent,
   decodeAuthResult,
   decodeChat,
@@ -12,7 +13,10 @@ import {
   decodeChatPage,
   decodeChatProposal,
   decodeChatSettings,
+  decodeSavedView,
   decodeSpace,
+  decodeConnectRedirect,
+  decodeConnectRequest,
   decodeDeviceRequest,
   decodeFileRef,
   decodeInsights,
@@ -28,6 +32,7 @@ import {
   decodeMfaStatus,
   decodeOrg,
   decodeOrgCreated,
+  decodeDispatch,
   decodeOrgDetail,
   decodeOrgDecision,
   decodeOrgEvent,
@@ -45,11 +50,13 @@ import {
   decodeRoutine,
   decodeRoutineDetail,
   decodeRoutineFinding,
+  decodeReviewFinding,
   decodeRoutineRun,
   decodeRoutineRunSummary,
   decodeProject,
   decodeRepository,
   decodeRunner,
+  projectSwitches,
   decodeRunnerCreated,
   decodeSortProposal,
   decodeSortSettings,
@@ -60,26 +67,42 @@ import {
   decodeContextProposal,
   decodeStationDetail,
   decodeStationView,
+  decodeFeature,
+  decodeFeatureMap,
+  decodeFeatures,
+  decodeItemFeatures,
+  decodeUpkeep,
+  decodeUpkeepRun,
+  decodeMapChange,
+  decodeMapEntry,
+  decodeMapFlow,
+  decodeSurvey,
+  decodeSurveyRun,
   fileRefJson,
   FormatError,
   type AccountSession,
   type Artifact,
+  type Attention,
   type AuthEvent,
   type AuthResult,
   type Chat,
   type ChatFile,
   type Confirm,
+  type ConnectRequest,
   type DeviceRequest,
   type ChatList,
   type ChatMessage,
   type ChatPage,
   type ChatProposal,
   type ChatSettings,
+  type SavedView,
   type Space,
   type Contract,
   type FileRef,
   type Insights,
   type Item,
+  type Dispatch,
+  type SplitPart,
   type ItemSummary,
   type Json,
   type Lesson,
@@ -112,6 +135,7 @@ import {
   type Rekeyed,
   type DecisionReply,
   type Project,
+  type ProjectSettings,
   type Repository,
   type Runner,
   type RunnerCreated,
@@ -125,8 +149,24 @@ import {
   type RoutineBody,
   type RoutineDetail,
   type RoutineFinding,
+  type ReviewFinding,
   type RoutineRun,
   type RoutineRunSummary,
+  type EntryEdit,
+  type DoctorSetting,
+  type Feature,
+  type FeatureMap,
+  type Features,
+  type ItemFeatures,
+  type Upkeep,
+  type UpkeepRun,
+  type FlowEdit,
+  type MapChange,
+  type MapEntry,
+  type MapFlow,
+  type Survey,
+  type SurveyRun,
+  type SurveySettings,
 } from './models';
 import { isIdle } from '../shared/lib/idle';
 
@@ -184,6 +224,11 @@ interface Send {
 }
 
 const seg = encodeURIComponent;
+
+/** A project's feature map, under which its entries and surveys are. */
+const mapPath = (key: string, project: string) => `/orgs/${seg(key)}/projects/${seg(project)}/feature-map`;
+const entryPath = (key: string, project: string, entry: string) => `${mapPath(key, project)}/entries/${seg(entry)}`;
+const flowPath = (key: string, project: string, flow: string) => `${mapPath(key, project)}/flows/${seg(flow)}`;
 
 /** True when [baseUrl] ('' included) is the origin this page came from. */
 export function isSameOrigin(baseUrl: string): boolean {
@@ -306,6 +351,24 @@ export class ThrumApi {
     await this.send('POST', `/auth/device/${seg(code)}/deny`, { body: {} });
   }
 
+  /** An MCP client's request to connect, by its id; 404 once decided or expired. */
+  async connectRequest(id: string): Promise<ConnectRequest> {
+    return decodeConnectRequest(await this.object('GET', `/auth/oauth/requests/${seg(id)}`));
+  }
+
+  /** Lets the client in: where to send the browser, with its code. Refused with 403
+   * `factor_required` as any `Confirm` is. */
+  async approveConnect(id: string, confirm: Confirm): Promise<string> {
+    return decodeConnectRedirect(
+      await this.object('POST', `/auth/oauth/requests/${seg(id)}/approve`, { body: confirmJson(confirm) }),
+    );
+  }
+
+  /** Refuses the client: where to send the browser, to tell it so. */
+  async denyConnect(id: string): Promise<string> {
+    return decodeConnectRedirect(await this.object('POST', `/auth/oauth/requests/${seg(id)}/deny`, { body: {} }));
+  }
+
   async listAuthEvents(): Promise<AuthEvent[]> {
     return this.decodeList(await this.send('GET', '/me/auth-events'), decodeAuthEvent);
   }
@@ -358,6 +421,18 @@ export class ThrumApi {
    * board's columns, `false` groups them on its card. 1 to 200 epic keys the caller reads;
    * otherwise 422 listing each bad key, and nothing is stored. It answers the stored values.
    */
+  /** Whether the caller flattened the board: every member in its column, no epics lane. */
+  async boardFlat(): Promise<boolean> {
+    const answer = await this.object('GET', '/me/board');
+    return answer['flat'] === true;
+  }
+
+  /** Sets whether the caller flattens the board; answers what the board stored. */
+  async setBoardFlat(flat: boolean): Promise<boolean> {
+    const answer = await this.object('PUT', '/me/board', { body: { flat } });
+    return answer['flat'] === true;
+  }
+
   async setEpicBoard(inColumns: Record<string, boolean>): Promise<Record<string, boolean>> {
     const answer = await this.object('PUT', '/me/epic-board', { body: { in_columns: inColumns } });
     const stored = answer['in_columns'];
@@ -378,6 +453,16 @@ export class ThrumApi {
     return decodeOrgDetail(await this.object('GET', `/orgs/${seg(key)}`));
   }
 
+  /** Staff set where the org's jobs labelled `github` start, or with null start none. */
+  async setDispatch(key: string, dispatch: Dispatch | null): Promise<Dispatch | null> {
+    const body =
+      dispatch == null
+        ? null
+        : { repo: dispatch.repo, workflow: dispatch.workflow, ref: dispatch.ref, token_env: dispatch.tokenEnv };
+    const j = await this.send('PUT', `/orgs/${seg(key)}/dispatch`, { body });
+    return j == null ? null : decodeDispatch(j as Json);
+  }
+
   /** Staff rename the org; its key (and every item key) stays. */
   async renameOrg(key: string, name: string): Promise<Org> {
     return decodeOrg(await this.object('PATCH', `/orgs/${seg(key)}`, { body: { name } }));
@@ -386,6 +471,11 @@ export class ThrumApi {
   /** Staff set how long the triage conversation waits for a person; null: the board's default. */
   async setTriageIdle(key: string, seconds: number | null): Promise<Org> {
     return decodeOrg(await this.object('PATCH', `/orgs/${seg(key)}`, { body: { triage_idle_seconds: seconds } }));
+  }
+
+  /** Staff set how many days a closed item stays on the board; null: the board's default. */
+  async setClosedDays(key: string, days: number | null): Promise<Org> {
+    return decodeOrg(await this.object('PATCH', `/orgs/${seg(key)}`, { body: { closed_days: days } }));
   }
 
   /** Staff only: replaces the org's workflow. */
@@ -652,6 +742,184 @@ export class ThrumApi {
     return decodeRoutineFinding(await this.object('POST', `/routine-findings/${seg(id)}/dismiss`, { body: {} }));
   }
 
+  // ---- Review finding outcomes, staff only ----------------------------------
+
+  /** The findings of the item and its parts, newest review first. */
+  async reviewFindings(itemKey: string): Promise<ReviewFinding[]> {
+    return this.decodeList(await this.send('GET', `/items/${seg(itemKey)}/review-findings`), decodeReviewFinding);
+  }
+
+  /** Staff's override: the finding was not a real problem. */
+  async markReviewFindingWrong(id: string, reason?: string): Promise<ReviewFinding> {
+    const body: Json = {};
+    if (reason) body['reason'] = reason;
+    return decodeReviewFinding(await this.object('POST', `/review-findings/${seg(id)}/wrong`, { body }));
+  }
+
+  async restoreReviewFinding(id: string): Promise<ReviewFinding> {
+    return decodeReviewFinding(await this.object('POST', `/review-findings/${seg(id)}/restore`, { body: {} }));
+  }
+
+  // ---- Feature map, staff only ---------------------------------
+
+  async getFeatureMap(key: string, project: string): Promise<FeatureMap> {
+    return decodeFeatureMap(await this.object('GET', mapPath(key, project)));
+  }
+
+  /**
+   * Creates entry [entry] (it needs a title) or changes it. Each field sent whose value changes
+   * becomes staff's and drops its proposal; a field left out stays. A 422 lists every problem.
+   */
+  async putMapEntry(key: string, project: string, entry: string, edit: EntryEdit): Promise<MapEntry> {
+    return decodeMapEntry(await this.object('PUT', entryPath(key, project, entry), { body: edit }));
+  }
+
+  /** Its last content stays in its `deleted` change; a run that reaches it again adds it anew. */
+  async deleteMapEntry(key: string, project: string, entry: string): Promise<void> {
+    await this.send('DELETE', entryPath(key, project, entry));
+  }
+
+  /** Staff mark an entry seen or stale, a stale one with why; a later run may change it again. */
+  async markMapEntry(
+    key: string,
+    project: string,
+    entry: string,
+    status: 'seen' | 'stale',
+    reason?: string | null,
+  ): Promise<MapEntry> {
+    return decodeMapEntry(
+      await this.object('POST', `${entryPath(key, project, entry)}/mark`, {
+        body: { status, ...(status === 'stale' && reason ? { reason } : {}) },
+      }),
+    );
+  }
+
+  /** The run's value of [field] replaces staff's, and the field is the runs' to keep current again. */
+  async acceptMapProposal(key: string, project: string, entry: string, field: string): Promise<MapEntry> {
+    return decodeMapEntry(
+      await this.object('POST', `${entryPath(key, project, entry)}/proposals/${seg(field)}/accept`, { body: {} }),
+    );
+  }
+
+  /** Staff's value of [field] stays, still theirs. */
+  async dismissMapProposal(key: string, project: string, entry: string, field: string): Promise<MapEntry> {
+    return decodeMapEntry(
+      await this.object('POST', `${entryPath(key, project, entry)}/proposals/${seg(field)}/dismiss`, { body: {} }),
+    );
+  }
+
+  /** The entry's picture, with its media type; 404 when it has none. */
+  downloadMapScreenshot(key: string, project: string, entry: string): Promise<FileDownload> {
+    return this.download(`${entryPath(key, project, entry)}/screenshot`);
+  }
+
+  /** The map's changes, newest first (at most 100); only [entry]'s, or only flow [flow]'s, when given. */
+  async listMapChanges(key: string, project: string, entry?: string | null, flow?: string | null): Promise<MapChange[]> {
+    return this.decodeList(
+      await this.send('GET', `${mapPath(key, project)}/changes`, {
+        query: { entry: entry ?? undefined, flow: flow ?? undefined },
+      }),
+      decodeMapChange,
+    );
+  }
+
+  /**
+   * Creates flow [flow] (it needs a title and its steps) or changes it. Each field sent whose
+   * value changes becomes staff's and drops its proposal. A 422 lists every problem.
+   */
+  async putMapFlow(key: string, project: string, flow: string, edit: FlowEdit): Promise<MapFlow> {
+    return decodeMapFlow(await this.object('PUT', flowPath(key, project, flow), { body: edit }));
+  }
+
+  /** Its last content stays in its `deleted` change. */
+  async deleteMapFlow(key: string, project: string, flow: string): Promise<void> {
+    await this.send('DELETE', flowPath(key, project, flow));
+  }
+
+  /** What the run walked replaces staff's [field] of the flow, which is the runs' again. */
+  async acceptFlowProposal(key: string, project: string, flow: string, field: string): Promise<MapFlow> {
+    return decodeMapFlow(
+      await this.object('POST', `${flowPath(key, project, flow)}/proposals/${seg(field)}/accept`, { body: {} }),
+    );
+  }
+
+  /** Staff's [field] of the flow stays, still theirs. */
+  async dismissFlowProposal(key: string, project: string, flow: string, field: string): Promise<MapFlow> {
+    return decodeMapFlow(
+      await this.object('POST', `${flowPath(key, project, flow)}/proposals/${seg(field)}/dismiss`, { body: {} }),
+    );
+  }
+
+  /** Staff replace the survey's settings, sent whole; a 422 lists every problem. */
+  async putSurveySettings(key: string, project: string, settings: SurveySettings): Promise<Survey> {
+    return decodeSurvey(await this.object('PUT', `${mapPath(key, project)}/survey`, { body: settings }));
+  }
+
+  /**
+   * Queues a survey now. 409 while the project's last one is queued or running, or the org's
+   * monthly cap is reached; 422 when no connection is granted to verify.
+   */
+  async startSurvey(key: string, project: string): Promise<SurveyRun> {
+    return decodeSurveyRun(await this.object('POST', `${mapPath(key, project)}/surveys`, { body: {} }));
+  }
+
+  /** The project's surveys without their reports, newest first (at most 30). */
+  async listSurveys(key: string, project: string): Promise<SurveyRun[]> {
+    return this.decodeList(await this.send('GET', `${mapPath(key, project)}/surveys`), decodeSurveyRun);
+  }
+
+  /** One survey with its report. */
+  async getSurvey(id: string): Promise<SurveyRun> {
+    return decodeSurveyRun(await this.object('GET', `/feature-surveys/${seg(id)}`));
+  }
+
+  // ---- Features, upkeep, staff only ------------------------------
+
+  /** The project's features as the board last read them; it reads again first when stale. */
+  async getFeatures(key: string, project: string): Promise<Features> {
+    return decodeFeatures(await this.object('GET', `${mapPath(key, project)}/features`));
+  }
+
+  /** One feature with its text, results and notes; [repository] when two define [id]. */
+  async getFeature(key: string, project: string, id: string, repository?: string | null): Promise<Feature> {
+    return decodeFeature(
+      await this.object('GET', `${mapPath(key, project)}/features/${seg(id)}`, {
+        query: { repository: repository ?? undefined },
+      }),
+    );
+  }
+
+  /** Reads every repository's features now; the features as they then stand. */
+  async refreshFeatures(key: string, project: string): Promise<Features> {
+    const json = await this.object('POST', `${mapPath(key, project)}/features/refresh`, { body: {} });
+    return decodeFeatures((json['features'] as Json | undefined) ?? json);
+  }
+
+  /** What an item's spec named, what its verify runs proved, and what its verify waits for. */
+  async getItemFeatures(itemKey: string): Promise<ItemFeatures> {
+    return decodeItemFeatures(await this.object('GET', `/items/${seg(itemKey)}/features`));
+  }
+
+  /** Staff replace the upkeep's settings, sent whole; a 422 lists every problem. */
+  async putUpkeepSettings(key: string, project: string, settings: SurveySettings): Promise<Upkeep> {
+    return decodeUpkeep(await this.object('PUT', `${mapPath(key, project)}/upkeep`, { body: settings }));
+  }
+
+  /** Queues an upkeep now; 409 while one is queued or running or the cap is reached. */
+  async startUpkeep(key: string, project: string): Promise<UpkeepRun> {
+    return decodeUpkeepRun(await this.object('POST', `${mapPath(key, project)}/upkeeps`, { body: {} }));
+  }
+
+  /** The project's upkeeps without their reports, newest first. */
+  async listUpkeeps(key: string, project: string): Promise<UpkeepRun[]> {
+    return this.decodeList(await this.send('GET', `${mapPath(key, project)}/upkeeps`), decodeUpkeepRun);
+  }
+
+  /** One upkeep with its report. */
+  async getUpkeep(id: string): Promise<UpkeepRun> {
+    return decodeUpkeepRun(await this.object('GET', `/feature-upkeeps/${seg(id)}`));
+  }
+
   /** The standard workflow an org starts from. */
   async standardWorkflow(): Promise<Json> {
     return this.object('GET', '/workflows/standard');
@@ -712,6 +980,33 @@ export class ThrumApi {
     );
   }
 
+  /** The caller's saved views of the board in [key]: for staff the shared ones first. */
+  async listViews(key: string): Promise<SavedView[]> {
+    return this.decodeList(await this.send('GET', `/orgs/${seg(key)}/views`), decodeSavedView);
+  }
+
+  /** Saves a view at the end of its strip; [shared] is staff's. 409 when its name is taken. */
+  async createView(key: string, view: { name: string; filter: Record<string, string>; shared?: boolean }): Promise<SavedView> {
+    return decodeSavedView(
+      await this.object('POST', `/orgs/${seg(key)}/views`, {
+        body: { name: view.name, filter: view.filter, ...(view.shared ? { shared: true } : {}) },
+      }),
+    );
+  }
+
+  /** Renames, refilters, shares (staff) or moves a view; a field left out stays. */
+  async updateView(
+    key: string,
+    id: string,
+    patch: { name?: string; filter?: Record<string, string>; shared?: boolean; position?: number },
+  ): Promise<SavedView> {
+    return decodeSavedView(await this.object('PATCH', `/orgs/${seg(key)}/views/${seg(id)}`, { body: patch }));
+  }
+
+  async deleteView(key: string, id: string): Promise<void> {
+    await this.send('DELETE', `/orgs/${seg(key)}/views/${seg(id)}`);
+  }
+
   /** Removes a space; its items become internal. 409 while a member belongs to it. */
   async deleteSpace(key: string, spaceId: string): Promise<void> {
     await this.send('DELETE', `/orgs/${seg(key)}/spaces/${seg(spaceId)}`);
@@ -733,6 +1028,32 @@ export class ThrumApi {
       await this.object('PATCH', `/orgs/${seg(key)}/projects/${seg(slug)}`, {
         body: { name, ...(newSlug != null && newSlug !== slug ? { slug: newSlug } : {}) },
       }),
+    );
+  }
+
+  /**
+   * Staff switch a project's settings, as `thrumctl project set` does: only the ones given are
+   * sent, the others keep their value. 422 when none is.
+   */
+  async setProjectSettings(key: string, slug: string, settings: ProjectSettings): Promise<Project> {
+    const body: Json = {};
+    for (const s of projectSwitches) {
+      const value = settings[s.field];
+      if (value != null) body[s.wire] = value;
+    }
+    return decodeProject(await this.object('PATCH', `/orgs/${seg(key)}/projects/${seg(slug)}`, { body }));
+  }
+
+  /**
+   * Sets one repository's doctor, or removes it with null; the others stay. A 422 lists
+   * every problem.
+   */
+  async setProjectDoctor(key: string, slug: string, repository: string, setting: DoctorSetting | null): Promise<Project> {
+    const sent = setting
+      ? { url: setting.url, pointer: setting.pointer, ...(setting.label ? { label: setting.label } : {}) }
+      : null;
+    return decodeProject(
+      await this.object('PATCH', `/orgs/${seg(key)}/projects/${seg(slug)}`, { body: { doctor: { [repository]: sent } } }),
     );
   }
 
@@ -848,6 +1169,14 @@ export class ThrumApi {
   /** Removes the runner; a job it holds goes back to the queue. */
   async deleteRunner(key: string, runnerId: string): Promise<void> {
     await this.send('DELETE', `/orgs/${seg(key)}/runners/${seg(runnerId)}`);
+  }
+
+  /**
+   * Staff only: the runners that cannot work, with what fixes each, and the queued
+   * jobs no runner may take now. 403 for reporters and testers.
+   */
+  async getAttention(key: string): Promise<Attention> {
+    return decodeAttention(await this.object('GET', `/orgs/${seg(key)}/attention`));
   }
 
   // ---- Secrets -----------------------------------------------------
@@ -1021,6 +1350,19 @@ export class ThrumApi {
     return decodeItem(await this.object('GET', `/items/${seg(itemKey)}`));
   }
 
+  /** Staff split [itemKey] (in Build) into [parts] by hand, or add them to its parts. */
+  async splitItem(itemKey: string, parts: SplitPart[]): Promise<Item> {
+    const body = {
+      parts: parts.map((p) => ({
+        title: p.title,
+        repository: p.repository,
+        tasks: p.tasks,
+        after: p.after,
+        ...(p.pullRequest ? { pull_request: p.pullRequest } : {}),
+      })),
+    };
+    return decodeItem(await this.object('POST', `/items/${seg(itemKey)}/parts`, { body }));
+  }
   /** Staff move an item, with its parts, to [project] (a slug). */
   async moveItem(itemKey: string, project: string): Promise<Item> {
     return decodeItem(await this.object('PATCH', `/items/${seg(itemKey)}`, { body: { project } }));

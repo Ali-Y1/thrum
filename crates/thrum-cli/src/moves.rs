@@ -49,6 +49,17 @@ pub async fn move_to(
 }
 
 /// Approve what the item waits for (its plan or its spec): the move that requires it.
+/// Drive `key` from this session: no runner takes its jobs, nor its parts', until
+/// `release` hands it back or it lapses. Driving it again renews it.
+pub async fn drive(api: &Api, key: &str, release: bool) -> anyhow::Result<Value> {
+    let path = format!("/items/{key}/drive");
+    if release {
+        api.delete(&path, json!({})).await
+    } else {
+        api.post(&path, json!({})).await
+    }
+}
+
 pub async fn approve(api: &Api, key: &str) -> anyhow::Result<Value> {
     let item = api.get(&format!("/items/{key}")).await?;
     let Some(m) = item["moves"]

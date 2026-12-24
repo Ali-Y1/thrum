@@ -9,18 +9,23 @@ mod device;
 mod embeddings;
 mod error;
 pub mod extract;
+mod feature_map;
 mod forge;
 pub(crate) mod github;
 mod handoff;
 pub(crate) mod items;
+mod mcp;
 mod mfa;
-mod orgs;
+mod oauth;
+pub(crate) mod orgs;
 mod projects;
 mod related;
+mod review_findings;
 
 pub use orgs::create_user;
 mod routines;
 mod runner;
+mod saved_views;
 mod secrets;
 mod sort;
 mod stations;
@@ -114,6 +119,12 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/device/{code}", get(device::show))
         .route("/auth/device/{code}/approve", post(device::approve))
         .route("/auth/device/{code}/deny", post(device::deny))
+        .route("/auth/oauth/register", post(oauth::register))
+        .route("/auth/oauth/authorize", get(oauth::authorize))
+        .route("/auth/oauth/token", post(oauth::token))
+        .route("/auth/oauth/requests/{id}", get(oauth::show))
+        .route("/auth/oauth/requests/{id}/approve", post(oauth::approve))
+        .route("/auth/oauth/requests/{id}/deny", post(oauth::deny))
         .route("/me", get(auth::me))
         .route("/me/password", post(auth::change_password))
         .route(
@@ -131,6 +142,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me/mfa/passkeys/options", post(mfa::passkey_options))
         .route("/me/mfa/passkeys/{id}/remove", post(mfa::remove_passkey))
         .route("/me/epic-board", put(auth::put_epic_board))
+        .route("/me/board", get(auth::get_board).put(auth::put_board))
         .route("/orgs", get(orgs::list).post(orgs::create))
         .route("/orgs/{key}", get(orgs::get).patch(orgs::rename))
         .route("/orgs/{key}/workflow", put(orgs::put_workflow))
@@ -174,6 +186,76 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/orgs/{key}/projects/{slug}/context",
             put(context::put_project),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map",
+            get(feature_map::get),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/entries/{entry}",
+            put(feature_map::put_entry).delete(feature_map::delete_entry),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/entries/{entry}/mark",
+            post(feature_map::mark),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/entries/{entry}/proposals/{field}/accept",
+            post(feature_map::accept),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/entries/{entry}/proposals/{field}/dismiss",
+            post(feature_map::dismiss),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/entries/{entry}/screenshot",
+            get(feature_map::screenshot),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/flows/{flow}",
+            put(feature_map::put_flow).delete(feature_map::delete_flow),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/flows/{flow}/proposals/{field}/accept",
+            post(feature_map::accept_flow),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/flows/{flow}/proposals/{field}/dismiss",
+            post(feature_map::dismiss_flow),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/features",
+            get(feature_map::features),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/features/refresh",
+            post(feature_map::refresh_features),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/features/{id}",
+            get(feature_map::feature),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/changes",
+            get(feature_map::changes),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/survey",
+            put(feature_map::put_survey),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/surveys",
+            get(feature_map::surveys).post(feature_map::start_survey),
+        )
+        .route("/feature-surveys/{id}", get(feature_map::get_survey))
+        .route("/feature-upkeeps/{id}", get(feature_map::get_upkeep))
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/upkeep",
+            put(feature_map::put_upkeep),
+        )
+        .route(
+            "/orgs/{key}/projects/{slug}/feature-map/upkeeps",
+            get(feature_map::upkeeps).post(feature_map::start_upkeep),
         )
         .route("/orgs/{key}/related/marks", post(related::import))
         .route("/orgs/{key}/related/eval", get(related::run))
@@ -224,6 +306,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/orgs/{key}/spaces/{id}", delete(orgs::delete_space))
         .route(
+            "/orgs/{key}/views",
+            get(saved_views::list).post(saved_views::create),
+        )
+        .route(
+            "/orgs/{key}/views/{id}",
+            patch(saved_views::update).delete(saved_views::delete),
+        )
+        .route(
             "/orgs/{key}/projects",
             get(projects::list).post(projects::create),
         )
@@ -248,6 +338,7 @@ pub fn router(state: AppState) -> Router {
             "/orgs/{key}/members/{user_id}/chat-limits",
             get(chat::get_member_limits).put(chat::put_member_limits),
         )
+        .route("/orgs/{key}/attention", get(orgs::attention))
         .route(
             "/orgs/{key}/runners",
             get(orgs::runners).post(orgs::add_runner),
@@ -286,6 +377,11 @@ pub fn router(state: AppState) -> Router {
         .route("/routine-findings/{id}/file", post(routines::file))
         .route("/routine-findings/{id}/attach", post(routines::attach))
         .route("/routine-findings/{id}/dismiss", post(routines::dismiss))
+        .route("/review-findings/{id}/wrong", post(review_findings::wrong))
+        .route(
+            "/review-findings/{id}/restore",
+            post(review_findings::restore),
+        )
         .route("/items/{key}", get(items::get).patch(items::patch))
         .route("/items/{key}/moves", post(items::move_item))
         .route("/items/{key}/follow-ups", post(items::follow_up))
@@ -301,6 +397,10 @@ pub fn router(state: AppState) -> Router {
         .route("/items/{key}/rerun", post(items::rerun))
         .route("/items/{key}/sort", post(sort::run))
         .route("/items/{key}/claim", post(items::claim))
+        .route(
+            "/items/{key}/drive",
+            post(items::drive).delete(items::release_drive),
+        )
         .route("/items/{key}/parts", post(items::split))
         .route("/items/{key}/blockers", post(items::block))
         .route("/items/{key}/unblock", post(items::unblock))
@@ -320,8 +420,11 @@ pub fn router(state: AppState) -> Router {
             post(decisions::answer),
         )
         .route("/artifacts/{id}", get(items::artifact))
+        .route("/items/{key}/features", get(feature_map::item_features))
+        .route("/items/{key}/review-findings", get(review_findings::list))
         .route("/artifacts/{id}/files/{name}", get(items::artifact_file))
         .route("/runner/lease", post(runner::lease))
+        .route("/runner/health", put(runner::health))
         .route("/runner/jobs/{id}/heartbeat", post(runner::heartbeat))
         .route("/runner/jobs/{id}/search", get(runner::search))
         .route("/runner/jobs/{id}/items/{key}", get(runner::read_item))
@@ -351,6 +454,12 @@ pub fn router(state: AppState) -> Router {
         .route("/runner/tasks/{id}/finish", post(runner::task_finish))
         .route("/runner/tasks/{id}/report", post(runner::task_report))
         .route("/runner/tasks/{id}/catalog", post(runner::task_catalog))
+        .route(
+            "/runner/tasks/{id}/files",
+            post(runner::task_file).layer(DefaultBodyLimit::max(FILE_LIMIT)),
+        )
+        .route("/runner/tasks/{id}/map", post(runner::task_map))
+        .route("/runner/tasks/{id}/upkeep", post(runner::task_upkeep))
         .route("/forge/github-app", post(forge::github_app))
         .route("/forge/github/{key}", post(forge::github))
         .route("/handoff/{key}/reports", post(handoff::report))
@@ -360,7 +469,25 @@ pub fn router(state: AppState) -> Router {
 
     let mut app = Router::new()
         .nest("/api/v1", api)
-        .route("/healthz", get(|| async { "ok" }));
+        .route("/healthz", get(|| async { "ok" }))
+        .route(
+            "/mcp",
+            post(mcp::post)
+                .get(mcp::no_stream)
+                .layer(DefaultBodyLimit::max(mcp::BODY_LIMIT)),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(oauth::protected_resource),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(oauth::protected_resource),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth::authorization_server),
+        );
     if let Some(dir) = &state.config.app_dir {
         let index = dir.join("index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));

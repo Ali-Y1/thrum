@@ -1,5 +1,6 @@
 //! Board tasks: work the board hands this runner that belongs to no item. A
-//! `routine` runs one of the org's routines ([`crate::routine`]). A `related_judge` judges which candidates of each item are related:
+//! `routine` runs one of the org's routines ([`crate::routine`]); a `feature_survey`
+//! maps a project's app ([`crate::survey`]). A `related_judge` judges which candidates of each item are related:
 //! Claude Code reads [`CHUNK`] items at a time in an empty directory, with no tools and one
 //! turn, answers JSON, and the runner sends each part's verdicts as it goes, so the board's
 //! progress moves and a failure keeps what was judged. A part whose answer is not the asked
@@ -30,6 +31,8 @@ pub(crate) async fn answer(
         "related_judge" => judge(cfg, board, leased).await,
         "routine" if cfg.routines => crate::routine::run(cfg, board, leased).await,
         "connection_check" if cfg.mcp_commands => check(cfg, board, leased).await,
+        "feature_survey" => crate::survey::run(cfg, board, leased).await,
+        "feature_upkeep" => crate::upkeep::run(cfg, board, leased).await,
         other => (
             Some(format!("this runner does not know tasks of kind {other}")),
             0,
@@ -52,7 +55,21 @@ async fn check(cfg: &RunnerConfig, board: &Board, leased: &LeasedTask) -> (Optio
         return (Some("the lease brought no connection".to_owned()), 0);
     };
     let timeout = Duration::from_secs(cfg.task_seconds.min(60));
-    match crate::connections::list_tools(server, &leased.connections.env, timeout).await {
+    // A check attaches no file: a `${THRUM_OUT_DIR}` gets a directory of its own, removed after.
+    let dir = match std::path::absolute(&cfg.work_dir) {
+        Ok(work) => work.join(format!("check-{}", leased.task.id)),
+        Err(e) => return (Some(format!("no work directory: {e}")), 0),
+    };
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+        return (
+            Some(format!("could not make the check's directory: {e}")),
+            0,
+        );
+    }
+    let listed =
+        crate::connections::list_tools(server, &leased.connections.env, &dir, timeout).await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    match listed {
         Err(e) => (Some(leased.connections.env.redact(&e)), 0),
         Ok(tools) => match board.task_catalog(leased, &tools).await {
             Ok(()) => {
@@ -103,6 +120,9 @@ async fn judge(cfg: &RunnerConfig, board: &Board, leased: &LeasedTask) -> (Optio
                 format!("{asked}\n{AGAIN}")
             };
             let (text, spent) = run_once(cfg, leased, &dir, &p, budget).await;
+            if let Err(e) = &text {
+                crate::run::note_trouble(cfg, e, &leased.connections.env).await;
+            }
             cost += spent;
             answer = text.and_then(|t| {
                 verdicts(&t).map_err(|e| {
@@ -152,8 +172,32 @@ async fn run_once(
     budget: u64,
 ) -> (Result<String, String>, u64) {
     let task = &leased.task;
+    let timeout = Duration::from_secs(cfg.task_seconds);
+    one_turn(
+        cfg,
+        dir,
+        prompt,
+        (&task.model, &task.effort),
+        budget,
+        timeout,
+    )
+    .await
+}
+
+/// One turn of the agent with no tools in `dir`, at `thinking` (model, effort) and within
+/// `budget` micro-dollars (none when 0): its text, or why it failed, and what it cost. A task's
+/// judge runs so, and the review eval's.
+pub(crate) async fn one_turn(
+    cfg: &RunnerConfig,
+    dir: &std::path::Path,
+    prompt: &str,
+    thinking: (&str, &str),
+    budget: u64,
+    timeout: Duration,
+) -> (Result<String, String>, u64) {
+    let (model, effort) = thinking;
     let args = match cfg.agent.format {
-        Format::Claude => claude_args(&task.model, &task.effort, budget),
+        Format::Claude => claude_args(model, effort, budget),
         Format::Plain => Vec::new(),
     };
     let finished = agent::execute(
@@ -162,16 +206,16 @@ async fn run_once(
             prompt,
             env: Vec::new(),
             cwd: dir,
-            timeout: Duration::from_secs(cfg.task_seconds),
+            timeout,
             args,
             isolated: true,
         },
     )
     .await;
     match finished {
-        Err(reason) => (Err(reason), 0),
+        Err(e) => (Err(e.reason), 0),
         Ok(f) => match cfg.agent.format {
-            Format::Claude => match agent::parse_claude_reply(&f.stdout, Some(&task.model)) {
+            Format::Claude => match agent::parse_claude_reply(&f.stdout, Some(model)) {
                 Some(r) if f.status.success() => (r.text, r.usd_micros),
                 Some(r) => (Err(f.failure()), r.usd_micros),
                 None if !f.status.success() => (Err(f.failure()), 0),

@@ -356,3 +356,60 @@ async fn a_commands_check_runs_on_a_runner_that_may_start_commands(pool: PgPool)
         json!([{ "name": "query", "description": "Run SQL." }])
     );
 }
+
+/// A person's session that runs a station here gets the station's connections, a
+/// command's included, but none that needs a secret staff kept from sessions.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_claim_that_asks_gets_the_connections_a_session_may_have(pool: PgPool) {
+    let (app, p) = board(pool).await;
+    secret(&app, &p, "GRAFANA_TOKEN", "glsa_secret_value").await;
+    for (name, server) in [
+        (
+            "grafana",
+            json!({ "type": "http", "url": "https://grafana.example/mcp",
+                    "headers": { "Authorization": "Bearer ${GRAFANA_TOKEN}" } }),
+        ),
+        (
+            "browser",
+            json!({ "type": "stdio", "command": "browser-mcp" }),
+        ),
+    ] {
+        let (status, body) = put(
+            &app,
+            &p,
+            name,
+            json!({ "title": name, "server": server,
+                    "grants": { "stations": [{ "station": "triage" }] } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    file(&app, &p, &p.reporter, "Invoices fail").await;
+    let claim = async |body: Value| {
+        let (status, claimed) = app.post("/items/AC-1/claim", &p.staff, body).await;
+        assert_eq!(status, StatusCode::OK, "{claimed}");
+        app.sql("UPDATE jobs SET status = 'queued', claimed_by = NULL, lease_expires_at = NULL")
+            .await;
+        claimed
+    };
+    let plain = claim(json!({ "station": "triage" })).await;
+    assert_eq!(plain["connections"]["servers"], json!({}));
+
+    let asked = json!({ "station": "triage", "connections": true });
+    let held_back = claim(asked.clone()).await;
+    let servers = held_back["connections"]["servers"].as_object().unwrap();
+    assert_eq!(servers.keys().collect::<Vec<_>>(), ["browser"]);
+    assert!(!held_back.to_string().contains("glsa_secret_value"));
+    let why = held_back["connections_withheld"][0].as_str().unwrap();
+    assert!(
+        why.starts_with("grafana needs the secrets GRAFANA_TOKEN (missing, not marked for connections and sessions"),
+        "{why}"
+    );
+
+    app.sql("UPDATE secrets SET sessions = true").await;
+    let given = claim(asked).await;
+    assert_eq!(
+        given["connections"]["env"],
+        json!({ "GRAFANA_TOKEN": "glsa_secret_value" })
+    );
+}

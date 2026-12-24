@@ -95,6 +95,9 @@ pub fn structure_problems(current: &SortFile, draft: &SortFile) -> Vec<String> {
     if draft.tuner_timeout_seconds != current.tuner_timeout_seconds {
         p.push("tuner_timeout_seconds changed".to_owned());
     }
+    if draft.settle_after_hours != current.settle_after_hours {
+        p.push("settle_after_hours changed".to_owned());
+    }
     let names = |f: &SortFile| f.labels.iter().map(|g| g.name.clone()).collect::<Vec<_>>();
     if names(current) != names(draft) {
         p.push(format!(
@@ -265,7 +268,7 @@ You may change only: the instructions of each question, the criteria of each opt
 each complexity level, each label group's threshold and the file's threshold (above 0, at \
 most 1; a higher threshold sets fewer labels by itself and asks staff more often). Keep \
 every other field exactly as it is: model, tuner_model, tuning, timeout_seconds, \
-tuner_timeout_seconds, the groups and their order, \
+tuner_timeout_seconds, settle_after_hours, the groups and their order, \
 the options and their order, the priority criteria keys, the complexity levels, their order \
 and their stations. Answer with the whole file and one short paragraph of reason per change.";
 
@@ -284,6 +287,7 @@ fn draft_schema() -> Value {
                     "model": text, "tuner_model": text, "tuning": { "type": "boolean" },
                     "timeout_seconds": { "type": "integer" },
                     "tuner_timeout_seconds": { "type": "integer" },
+                    "settle_after_hours": { "type": "integer" },
                     "threshold": number,
                     "labels": { "type": "array", "items": {
                         "type": "object", "required": ["name", "instructions", "options"],
@@ -1030,6 +1034,7 @@ mod tests {
         bad.tuner_model = Some("openai/gpt".to_owned());
         bad.timeout_seconds = Some(30);
         bad.tuner_timeout_seconds = Some(60);
+        bad.settle_after_hours = Some(0);
         bad.labels[1].options.pop();
         bad.labels[0].options[0].label = "bug".to_owned();
         bad.priority = None;
@@ -1043,6 +1048,7 @@ mod tests {
                 "tuner_model changed".to_owned(),
                 "timeout_seconds changed".to_owned(),
                 "tuner_timeout_seconds changed".to_owned(),
+                "settle_after_hours changed".to_owned(),
                 "the options of \"type\" changed from [\"error\", \"feature\", \"suggestion\", \
                  \"research\"] to [\"bug\", \"feature\", \"suggestion\", \"research\"]"
                     .to_owned(),

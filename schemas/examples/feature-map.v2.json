@@ -1,0 +1,136 @@
+{
+  "schema": "feature-map/v2",
+  "screens": [
+    {
+      "slug": "invoices",
+      "reached": true,
+      "title": "Invoices",
+      "area": "invoices",
+      "url": "/accounting/invoices",
+      "menu": [
+        "Accounting",
+        "Invoices"
+      ],
+      "actions": [
+        {
+          "label": "+ Travel Invoice",
+          "kind": "button",
+          "to": "invoices-new",
+          "changes_data": false
+        }
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/accounting/invoices"
+        }
+      ],
+      "screenshot": "01-invoices.png"
+    },
+    {
+      "slug": "invoices-new",
+      "reached": true,
+      "title": "New Invoice",
+      "area": "invoices",
+      "url": "/accounting/invoices/new",
+      "fields": [
+        "Branch",
+        "Customer"
+      ],
+      "actions": [
+        {
+          "label": "Ticket",
+          "kind": "tile",
+          "to": "invoices-new-ticket",
+          "condition": "Customer is disabled until a Branch is chosen"
+        },
+        {
+          "label": "Save as Draft",
+          "kind": "button",
+          "to": "invoice",
+          "state": "saved as a draft",
+          "changes_data": true
+        }
+      ]
+    },
+    {
+      "slug": "invoices-new-ticket",
+      "reached": true,
+      "title": "Ticket",
+      "kind": "form",
+      "parent": "invoices-new",
+      "step": "click the \"Ticket\" tile",
+      "fields": [
+        "Ticket number",
+        "Passenger"
+      ],
+      "actions": [
+        {
+          "label": "Add",
+          "to": "invoices-new",
+          "state": "an item line is added"
+        }
+      ],
+      "screenshot": "02-ticket-form.png"
+    },
+    {
+      "slug": "invoice",
+      "reached": true,
+      "title": "Invoice",
+      "kind": "record",
+      "parent": "invoices",
+      "step": "open a row",
+      "url": "/accounting/invoices/{id}",
+      "actions": [
+        {
+          "label": "Submit",
+          "state": "submitted",
+          "changes_data": true
+        },
+        {
+          "label": "Allocations",
+          "stale": "the invoice has no Allocations tab"
+        }
+      ],
+      "screenshot": "03-invoice-submitted.png"
+    },
+    {
+      "slug": "reports-aging",
+      "reached": false,
+      "reason": "the Reports menu has no Aging entry; the page answers 404"
+    }
+  ],
+  "flows": [
+    {
+      "slug": "issue-a-ticket-invoice",
+      "title": "Issue a ticket invoice",
+      "summary": "A draft invoice with one ticket, then submitted.",
+      "steps": [
+        {
+          "entry": "invoices",
+          "action": "+ Travel Invoice"
+        },
+        {
+          "entry": "invoices-new",
+          "note": "Choose a Branch"
+        },
+        {
+          "entry": "invoices-new",
+          "action": "Ticket"
+        },
+        {
+          "entry": "invoices-new-ticket",
+          "action": "Add"
+        },
+        {
+          "entry": "invoices-new",
+          "action": "Save as Draft"
+        },
+        {
+          "entry": "invoice",
+          "action": "Submit"
+        }
+      ]
+    }
+  ]
+}

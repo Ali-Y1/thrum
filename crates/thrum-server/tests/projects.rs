@@ -42,14 +42,18 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
     assert_eq!(
         projects,
         json!([{ "slug": "main", "name": "Sample books", "ship_on_verify": false,
-                 "auto_fix": false, "auto_fix_max_rounds": 3, "repositories": [] }])
+                 "auto_fix": false, "auto_fix_max_rounds": 3, "approve_plans": true,
+                 "ready_after_build": false, "agent_resolves_conflicts": false,
+                 "merge_after_review": false, "repositories": [] }])
     );
 
     let gym = new_project(&app, &p.staff, "gym", "Gym app").await;
     assert_eq!(
         gym,
         json!({ "slug": "gym", "name": "Gym app", "ship_on_verify": false,
-                 "auto_fix": false, "auto_fix_max_rounds": 3, "repositories": [] })
+                 "auto_fix": false, "auto_fix_max_rounds": 3, "approve_plans": true,
+                 "ready_after_build": false, "agent_resolves_conflicts": false,
+                 "merge_after_review": false, "doctor": {}, "repositories": [] })
     );
     let (status, refused) = app
         .post(
@@ -87,6 +91,71 @@ async fn an_org_holds_projects_and_each_project_its_repositories(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK, "{renamed}");
     assert_eq!(renamed["name"], "Gym");
+    // Staff approve specs only, and the board marks a build's pull requests ready;
+    // what a PATCH does not name keeps its value.
+    let (status, set) = app
+        .call(
+            Method::PATCH,
+            "/orgs/AC/projects/gym",
+            &p.staff,
+            Some(json!({ "approve_plans": false, "ready_after_build": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(
+        (
+            &set["approve_plans"],
+            &set["ready_after_build"],
+            &set["name"]
+        ),
+        (&json!(false), &json!(true), &json!("Gym"))
+    );
+    // The build's agent resolves conflicts outside the contract files.
+    let (status, set) = app
+        .call(
+            Method::PATCH,
+            "/orgs/AC/projects/gym",
+            &p.staff,
+            Some(json!({ "agent_resolves_conflicts": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(
+        (&set["agent_resolves_conflicts"], &set["approve_plans"]),
+        (&json!(true), &json!(false))
+    );
+    // The board merges what needs no person.
+    let (status, set) = app
+        .call(
+            Method::PATCH,
+            "/orgs/AC/projects/gym",
+            &p.staff,
+            Some(json!({ "merge_after_review": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(
+        (&set["merge_after_review"], &set["agent_resolves_conflicts"]),
+        (&json!(true), &json!(true))
+    );
+    let (status, _) = app
+        .call(
+            Method::PATCH,
+            "/orgs/AC/projects/gym",
+            &p.reporter,
+            Some(json!({ "approve_plans": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, refused) = app
+        .call(
+            Method::PATCH,
+            "/orgs/AC/projects/gym",
+            &p.staff,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
 
     let repo = add_repository(&app, &p.staff, "gym", "web-app").await;
     assert_eq!(repo["project"], "gym");
@@ -522,4 +591,39 @@ async fn a_project_takes_a_new_slug_and_keeps_what_it_holds(pool: PgPool) {
     );
     let (status, _) = app.get("/orgs/AC/items?project=main", &p.staff).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A build job carries its project's `agent_resolves_conflicts`, off unless staff set
+/// it.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_build_job_says_whether_its_agent_resolves_conflicts(pool: PgPool) {
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    let (status, pusher) = app
+        .post(
+            "/orgs/AC/runners",
+            &p.staff,
+            json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{pusher}");
+    let pusher = pusher["token"].as_str().unwrap().to_owned();
+    accepted(&app, &p).await;
+    let (status, set) = app
+        .call(
+            Method::PATCH,
+            "/orgs/AC/projects/main",
+            &p.staff,
+            Some(json!({ "agent_resolves_conflicts": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let (status, item) = app
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    let build = lease(&app, &pusher).await.expect("the build");
+    assert_eq!(build.job.station.kind, thrum_protocol::StationKind::Build);
+    assert!(build.job.agent_resolves_conflicts);
+    assert_eq!(build.job.validate(), Ok(()));
 }

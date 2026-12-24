@@ -172,7 +172,7 @@ export function RoutinesScreen() {
               proposes what it finds. Nothing becomes an item until you file it.
             </p>
             <div className="wrap">
-              <Link to="/connections" className="btn text">
+              <Link to="/settings/connections" className="btn text">
                 <Plug size={16} aria-hidden /> Connections
               </Link>
               <button className="btn filled" onClick={() => navigate('/routines/new')} data-testid="routines.new">
@@ -615,7 +615,7 @@ export function writeSchedule(s: Schedule): string {
 
 const two = (n: number) => String(n).padStart(2, '0');
 
-function timeZones(): string[] {
+export function timeZones(): string[] {
   try {
     return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? ['UTC'];
   } catch {
@@ -804,7 +804,7 @@ function RoutineForm({ orgKey, routine }: { orgKey: string; routine: Routine | n
         title="What it may use"
         description="The connections its agent reaches, each with every tool or only some. It has no shell and no files."
         actions={
-          <Link to="/connections" className="btn text">
+          <Link to="/settings/connections" className="btn text">
             <Plug size={16} aria-hidden /> Manage connections
           </Link>
         }

@@ -167,7 +167,8 @@ pub const BOARD_TOOLS: [&str; 3] = [
 pub struct Tools {
     /// Claude Code's tools, by name.
     pub tools: &'static [&'static str],
-    /// Git commands it may run (`git status`, …).
+    /// Git commands it may run: one named alone takes any arguments (`git status`), one named
+    /// with its arguments runs only as written (`git fetch origin`).
     pub git: &'static [&'static str],
     /// It may run the build, lint and test commands the runner allows.
     pub commands: bool,
@@ -198,6 +199,14 @@ impl StationKind {
         )
     }
 
+    /// Whether its agent may also run the commands its repository lists in `.thrum/commands`: the
+    /// stations that run the repository's gates, the build and the check.
+    /// Verify runs commands too, but not the repository's checks: those are the check's and a
+    /// person's own verification.
+    pub fn runs_repository_commands(self) -> bool {
+        matches!(self, StationKind::Build | StationKind::Check)
+    }
+
     /// Whether a passing run may leave open decisions for staff; every
     /// station may ask blocking ones with `needs_human`.
     pub fn decides_on_pass(self) -> bool {
@@ -216,9 +225,16 @@ impl StationKind {
                 edits: true,
                 refused: &["git push"],
             },
-            StationKind::Check | StationKind::Verify => Tools {
+            StationKind::Check => Tools {
                 tools: &["Read", "Grep", "Glob", "Bash"],
                 git: &GIT_READ,
+                commands: true,
+                edits: false,
+                refused: &[],
+            },
+            StationKind::Verify => Tools {
+                tools: &["Read", "Grep", "Glob", "Bash"],
+                git: &GIT_VERIFY,
                 commands: true,
                 edits: false,
                 refused: &[],
@@ -243,6 +259,16 @@ impl StationKind {
 }
 
 const GIT_READ: [&str; 4] = ["git status", "git diff", "git log", "git show"];
+/// Verify also reads the default branch as it is now. Only `git fetch origin`, as
+/// written: a fetch's options can start a command (`--upload-pack`), so `git fetch` with any
+/// arguments would run anything.
+const GIT_VERIFY: [&str; 5] = [
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+    "git fetch origin",
+];
 
 /// A station run's verdict, carried by its artifact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

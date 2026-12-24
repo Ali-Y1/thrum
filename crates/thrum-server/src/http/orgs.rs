@@ -25,6 +25,9 @@ pub struct OrgView {
     role: Role,
     monthly_cap_usd_micros: i64,
     spent_this_month_usd_micros: Option<i64>,
+    /// How many days a closed item stays on the board: the org's own window, else
+    /// the board's default.
+    closed_days: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -36,9 +39,19 @@ pub struct OrgDetail {
     triage_idle_seconds: Option<i32>,
     /// The board's default: the host's `THRUM_CHAT_IDLE_SECONDS`.
     triage_idle_default_seconds: u64,
+    /// The org's own window for closed items; `None`: the board's default.
+    closed_days_own: Option<i32>,
+    /// The board's default: the host's `THRUM_BOARD_CLOSED_DAYS`.
+    closed_days_default: u32,
+    /// Where jobs labelled `github` start; staff only, `None` for others and when unset.
+    dispatch: Option<Dispatch>,
 }
 
-async fn view(conn: &mut sqlx::PgConnection, access: &Access) -> AppResult<OrgView> {
+async fn view(
+    conn: &mut sqlx::PgConnection,
+    access: &Access,
+    default_closed_days: u32,
+) -> AppResult<OrgView> {
     let spent = if access.is_staff() {
         Some(db::month_spend(conn, access.org.id).await?)
     } else {
@@ -50,19 +63,26 @@ async fn view(conn: &mut sqlx::PgConnection, access: &Access) -> AppResult<OrgVi
         role: access.role,
         monthly_cap_usd_micros: access.org.monthly_cap_usd_micros,
         spent_this_month_usd_micros: spent,
+        closed_days: access.org.closed_days(default_closed_days),
     })
 }
 
 async fn detail(
     conn: &mut sqlx::PgConnection,
     access: &Access,
-    default_idle_seconds: u64,
+    config: &crate::config::Config,
 ) -> AppResult<OrgDetail> {
     Ok(OrgDetail {
-        org: view(conn, access).await?,
+        org: view(conn, access, config.board_closed_days).await?,
         workflow: access.org.workflow.0.clone(),
         triage_idle_seconds: access.org.triage_idle_seconds,
-        triage_idle_default_seconds: default_idle_seconds,
+        triage_idle_default_seconds: config.chat_idle_seconds,
+        closed_days_own: access.org.closed_days,
+        closed_days_default: config.board_closed_days,
+        dispatch: access
+            .is_staff()
+            .then(|| access.org.dispatch.as_ref().map(|d| d.0.clone()))
+            .flatten(),
     })
 }
 
@@ -80,7 +100,7 @@ pub async fn list(
     let mut out = Vec::new();
     for key in keys {
         let access = db::access(&mut conn, &user, &key).await?;
-        out.push(view(&mut conn, &access).await?);
+        out.push(view(&mut conn, &access, state.config.board_closed_days).await?);
     }
     Ok(Json(out))
 }
@@ -155,7 +175,7 @@ pub async fn create(
     // Every org starts with one project, so items can be filed at once.
     store::orgs::create_main_project(&mut *tx, Uuid::new_v4(), org_id, body.name.trim()).await?;
     let access = db::access(&mut tx, &user, &key).await?;
-    let org = view(&mut tx, &access).await?;
+    let org = view(&mut tx, &access, state.config.board_closed_days).await?;
     tx.commit().await?;
     Ok(Json(CreatedOrg {
         org,
@@ -171,9 +191,7 @@ pub async fn get(
 ) -> AppResult<Json<OrgDetail>> {
     let mut conn = state.db.acquire().await?;
     let access = db::access(&mut conn, &user, &key).await?;
-    Ok(Json(
-        detail(&mut conn, &access, state.config.chat_idle_seconds).await?,
-    ))
+    Ok(Json(detail(&mut conn, &access, &state.config).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,10 +201,14 @@ pub struct PatchOrg {
     /// Absent: unchanged; `null`: the board's default; else 60 to 86 400.
     #[serde(default, deserialize_with = "super::items::present")]
     triage_idle_seconds: Option<Option<i64>>,
+    /// Absent: unchanged; `null`: the board's default; else 1 to 365.
+    #[serde(default, deserialize_with = "super::items::present")]
+    closed_days: Option<Option<i64>>,
 }
 
 /// Rename an org; its key, and so every item key, stays. Also sets or clears how
-/// long its triage conversation waits for a person.
+/// long its triage conversation waits for a person, and how many days its closed
+/// items stay on the board.
 pub async fn rename(
     State(state): State<AppState>,
     Session(user): Session,
@@ -219,6 +241,24 @@ pub async fn rename(
         Some(None) => Some(None),
         None => None,
     };
+    let closed_days = match body.closed_days {
+        Some(Some(d)) => match i32::try_from(d)
+            .ok()
+            .filter(|d| db::CLOSED_DAYS.contains(d))
+        {
+            Some(d) => Some(Some(d)),
+            None => {
+                problems.push(format!(
+                    "closed_days {d} is not between {} and {}",
+                    db::CLOSED_DAYS.start(),
+                    db::CLOSED_DAYS.end()
+                ));
+                None
+            }
+        },
+        Some(None) => Some(None),
+        None => None,
+    };
     if !problems.is_empty() {
         let message = if problems.len() == 1 {
             problems[0].clone()
@@ -233,8 +273,11 @@ pub async fn rename(
     if let Some(idle) = idle {
         store::orgs::set_triage_idle(&mut *tx, access.org.id, idle).await?;
     }
+    if let Some(days) = closed_days {
+        store::orgs::set_closed_days(&mut *tx, access.org.id, days).await?;
+    }
     let access = db::access(&mut tx, &user, &key).await?;
-    let org = view(&mut tx, &access).await?;
+    let org = view(&mut tx, &access, state.config.board_closed_days).await?;
     tx.commit().await?;
     Ok(Json(org))
 }
@@ -251,7 +294,7 @@ pub async fn put_workflow(
     workflow_problems(&workflow)?;
     store::orgs::set_workflow(&mut *tx, access.org.id, Jsonb(&workflow)).await?;
     access.org.workflow = Jsonb(workflow);
-    let out = detail(&mut tx, &access, state.config.chat_idle_seconds).await?;
+    let out = detail(&mut tx, &access, &state.config).await?;
     tx.commit().await?;
     Ok(Json(out))
 }
@@ -347,6 +390,12 @@ pub async fn put_dispatch(
     let mut tx = state.db.begin().await?;
     let access = db::access(&mut tx, &user, &key).await?;
     access.require_staff()?;
+    let dispatch = dispatch.map(Dispatch::trimmed);
+    if let Some(problems) = dispatch.as_ref().map(Dispatch::problems)
+        && !problems.is_empty()
+    {
+        return Err(AppError::invalid("the dispatch is refused", problems));
+    }
     store::orgs::set_dispatch(&mut *tx, access.org.id, dispatch.as_ref().map(Jsonb)).await?;
     tx.commit().await?;
     Ok(Json(dispatch))
@@ -414,6 +463,7 @@ pub async fn delete_space(
         )));
     }
     store::orgs::clear_space(&mut *tx, id).await?;
+    crate::saved_views::forget(&mut tx, access.org.id, "space", &id.to_string()).await?;
     store::orgs::delete_space(&mut *tx, id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -606,27 +656,6 @@ pub async fn create_user(
     Ok(id)
 }
 
-/// `owner/name` of a github.com URL (`https://github.com/owner/name(.git)`).
-pub(crate) fn github_name_of(url: &url::Url) -> Option<String> {
-    if url.host_str() != Some("github.com") {
-        return None;
-    }
-    let path = url.path().trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    is_owner_and_name(path).then(|| path.to_owned())
-}
-
-pub(crate) fn is_owner_and_name(text: &str) -> bool {
-    let part = |p: &str| {
-        !p.is_empty()
-            && p != "."
-            && p != ".."
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    };
-    matches!(text.split_once('/'), Some((owner, name)) if part(owner) && part(name))
-}
-
 #[derive(Debug, Serialize)]
 pub struct RunnerView {
     id: Uuid,
@@ -635,11 +664,17 @@ pub struct RunnerView {
     labels: Vec<String>,
     paused: bool,
     last_seen_at: Option<DateTime<Utc>>,
+    /// Seen in the last minute: long-polling, or heartbeating a job.
+    online: bool,
+    /// Why it cannot work, as it reported; `null` when it can.
+    health: Option<crate::healing::HealthView>,
 }
 
 impl From<RunnerRow> for RunnerView {
     fn from(r: RunnerRow) -> RunnerView {
         RunnerView {
+            online: crate::healing::online(&r, Utc::now()),
+            health: crate::healing::health_of(&r),
             id: r.id,
             name: r.name,
             kind: r.kind,
@@ -648,6 +683,34 @@ impl From<RunnerRow> for RunnerView {
             last_seen_at: r.last_seen_at,
         }
     }
+}
+
+/// What the board needs from staff that belongs to no item: the runners that cannot
+/// work, and the queued jobs no runner may take now.
+#[derive(Debug, Serialize)]
+pub struct Attention {
+    runners: Vec<RunnerView>,
+    waiting: Vec<crate::healing::Stranded>,
+}
+
+pub async fn attention(
+    State(state): State<AppState>,
+    Session(user): Session,
+    Path(key): Path<String>,
+) -> AppResult<Json<Attention>> {
+    let mut conn = state.db.acquire().await?;
+    let access = db::access(&mut conn, &user, &key).await?;
+    access.require_staff()?;
+    let runners = crate::healing::runners_of(&mut conn, access.org.id).await?;
+    let waiting = crate::healing::stranded(&mut conn, access.org.id, &runners).await?;
+    Ok(Json(Attention {
+        runners: runners
+            .into_iter()
+            .filter(|r| r.health_cause.is_some())
+            .map(Into::into)
+            .collect(),
+        waiting,
+    }))
 }
 
 pub async fn runners(
@@ -808,25 +871,6 @@ fn is_label(label: &str) -> bool {
         && label
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn github_names_from_urls() {
-        let name = |u: &str| github_name_of(&url::Url::parse(u).unwrap());
-        assert_eq!(
-            name("https://github.com/acme/acme-api.git").as_deref(),
-            Some("acme/acme-api")
-        );
-        assert_eq!(name("https://github.com/a/b/").as_deref(), Some("a/b"));
-        assert_eq!(name("https://github.com/a"), None);
-        assert_eq!(name("https://gitlab.com/a/b"), None);
-        assert_eq!(name("file:///tmp/app.git"), None);
-        assert!(!is_owner_and_name("a/b/c"));
-    }
 }
 
 #[derive(Debug, Deserialize)]

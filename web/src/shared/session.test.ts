@@ -46,7 +46,7 @@ describe('Session', () => {
     expect(session.isStaff).toBe(true);
     expect(board.sent('GET /orgs')[0].headers['Authorization']).toBe('Bearer t-1');
     expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'kim@example.com', password: 'pw' });
-    expect(localStorage.getItem(kServer)).toBe('https://board.test');
+    expect(localStorage.getItem('thrum.server')).toBe('https://board.test');
     expect(JSON.stringify({ ...localStorage })).not.toContain('t-1');
   });
 
@@ -75,6 +75,7 @@ describe('Session', () => {
     expect(localStorage.getItem(kOrg)).toBe('DM');
     expect(session.themeMode).toBe('dark');
   });
+
 
   it('restores a session from its cookie, with the last org and the spaces of /me', async () => {
     localStorage.setItem(kOrg, 'AD');

@@ -18,6 +18,7 @@ pub async fn list_items(
     priorities: &[String],
     kinds: &[String],
     patterns: &[String],
+    internal: bool,
     order_by: &'static str,
 ) -> sqlx::Result<Vec<ItemRow>> {
     let sql = format!(
@@ -31,6 +32,7 @@ pub async fn list_items(
          AND (cardinality($9::text[]) = 0 OR kind = ANY($9)) \
          AND NOT EXISTS (SELECT 1 FROM unnest($10::text[]) AS w(p) \
              WHERE NOT (key ILIKE w.p OR title ILIKE w.p OR body ILIKE w.p)) \
+         AND (NOT $11 OR space_id IS NULL) \
          ORDER BY {}",
         order_by
     );
@@ -45,6 +47,7 @@ pub async fn list_items(
         .bind(priorities)
         .bind(kinds)
         .bind(patterns)
+        .bind(internal)
         .fetch_all(conn)
         .await
 }

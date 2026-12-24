@@ -2,15 +2,24 @@
 // installations of it, and how each repository is read (with the app, with
 // THRUM_GITHUB_TOKEN, or not at all). Connect opens the app's install page on GitHub, which
 // sends the browser back to `/#/settings/github?org=KEY&github=connected` (or `failed`).
+// Below them, the workflow the board starts for jobs labelled `github` (a dispatch).
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Building, CircleAlert, CircleCheck, KeyRound, Plug, RefreshCw, TriangleAlert, User } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { GitHubDisconnected, GitHubInstallation, GitHubRepository, GitHubView, HistorySynced, Org } from '../../api/models';
+import type {
+  Dispatch,
+  GitHubDisconnected,
+  GitHubInstallation,
+  GitHubRepository,
+  GitHubView,
+  HistorySynced,
+  Org,
+} from '../../api/models';
 import { formatTime } from '../../shared/lib/format';
 import { QueryView, Readable, Panel, Tag } from '../../shared/ui/common';
-import { ConfirmDialog, DialogShell } from '../../shared/ui/dialogs';
+import { ConfirmDialog, DialogShell, Field } from '../../shared/ui/dialogs';
 import { useBusy, useDialog, useSession } from '../../shared/providers';
 
 /** Where the browser goes; tests replace it, as jsdom does not navigate. */
@@ -106,7 +115,109 @@ export function GitHubTab({ org }: { org: Org }) {
           />
         )}
       </QueryView>
+      <DispatchPanel org={org} />
     </Readable>
+  );
+}
+
+const noDispatch: Dispatch = { repo: '', workflow: 'thrum-station.yml', ref: 'main', tokenEnv: 'THRUM_GITHUB_TOKEN' };
+
+/**
+ * The workflow the board starts for each queued job labelled `github`, with input `job_id`:
+ * the station runs in GitHub Actions instead of on a runner of the org's own.
+ */
+export function DispatchPanel({ org }: { org: Org }) {
+  const session = useSession();
+  const queries = useQueryClient();
+  const dialog = useDialog();
+  const { busy, run } = useBusy();
+  const key = ['org', org.key];
+  const detail = useQuery({
+    queryKey: key,
+    queryFn: () => session.request((api) => api.getOrg(org.key)),
+  });
+  const [draft, setDraft] = useState<Dispatch | null>(null);
+  const saved = detail.data?.dispatch ?? null;
+  const shown = draft ?? saved ?? noDispatch;
+  const set = (next: Partial<Dispatch>) => setDraft({ ...shown, ...next });
+
+  const save = (dispatch: Dispatch | null) =>
+    run(async () => {
+      await session.request((api) => api.setDispatch(org.key, dispatch));
+      setDraft(null);
+      await queries.invalidateQueries({ queryKey: key });
+    });
+
+  const stop = async () => {
+    const ok = await dialog<boolean>((close) => (
+      <ConfirmDialog
+        title="Stop starting the workflow?"
+        body="Jobs labelled github then wait for a runner of the org that has the label."
+        action="Stop"
+        close={close}
+        testId="dispatch.stop.confirm"
+      />
+    ));
+    if (ok) await save(null);
+  };
+
+  return (
+    <Panel title="Stations in GitHub Actions" testId="dispatch">
+      <QueryView query={detail}>
+        {() => (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save({
+                repo: shown.repo.trim(),
+                workflow: shown.workflow.trim(),
+                ref: shown.ref.trim(),
+                tokenEnv: shown.tokenEnv.trim(),
+              });
+            }}
+          >
+            <p className="small muted" data-testid="dispatch.status">
+              {saved
+                ? `Each job labelled github starts ${saved.workflow} on ${saved.repo} at ${saved.ref}, with input job_id.`
+                : 'Off: jobs labelled github wait for a runner of the org that has the label.'}
+            </p>
+            <Field
+              label="Repository"
+              value={shown.repo}
+              onChange={(repo) => set({ repo })}
+              hint="owner/name"
+              testId="dispatch.repo"
+            />
+            <Field
+              label="Workflow file"
+              value={shown.workflow}
+              onChange={(workflow) => set({ workflow })}
+              hint="thrum-station.yml"
+              testId="dispatch.workflow"
+            />
+            <Field label="Branch or tag" value={shown.ref} onChange={(ref) => set({ ref })} testId="dispatch.ref" />
+            <Field
+              label="GitHub token"
+              value={shown.tokenEnv}
+              onChange={(tokenEnv) => set({ tokenEnv })}
+              helper="The name of an org secret, else of a variable on the board's host. It needs the actions write permission on the repository."
+              testId="dispatch.tokenEnv"
+            />
+            <div className="row">
+              <button type="submit" className="btn filled" disabled={busy} data-testid="dispatch.save">
+                {saved ? 'Save' : 'Start the workflow for github jobs'}
+              </button>
+              {saved && (
+                <button type="button" className="btn text" disabled={busy} onClick={() => void stop()} data-testid="dispatch.stop">
+                  Stop
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+      </QueryView>
+    </Panel>
   );
 }
 

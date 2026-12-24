@@ -63,6 +63,88 @@ pub struct Dispatch {
     pub token_env: String,
 }
 
+impl Dispatch {
+    /// Each field without the spaces around it.
+    pub fn trimmed(self) -> Dispatch {
+        Dispatch {
+            repo: self.repo.trim().to_owned(),
+            workflow: self.workflow.trim().to_owned(),
+            git_ref: self.git_ref.trim().to_owned(),
+            token_env: self.token_env.trim().to_owned(),
+        }
+    }
+
+    /// What is wrong with it, every problem in field order; empty when it can start a workflow.
+    pub fn problems(&self) -> Vec<String> {
+        let name = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        let mut problems = Vec::new();
+        match self.repo.split_once('/') {
+            Some((owner, repo)) if name(owner) && name(repo) => {}
+            _ => problems.push(format!("repo {:?} is not owner/name", self.repo)),
+        }
+        let file = self.workflow.rsplit('/').next().unwrap_or_default();
+        if !(name(file) && (file.ends_with(".yml") || file.ends_with(".yaml"))) {
+            problems.push(format!(
+                "workflow {:?} is not a workflow file name such as thrum-station.yml",
+                self.workflow
+            ));
+        }
+        if self.git_ref.is_empty() || self.git_ref.chars().any(char::is_whitespace) {
+            problems.push(format!("ref {:?} is not a branch or tag", self.git_ref));
+        }
+        let env = !self.token_env.is_empty()
+            && !self.token_env.starts_with(|c: char| c.is_ascii_digit())
+            && self
+                .token_env
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !env {
+            problems.push(format!(
+                "token_env {:?} is not a secret's name such as THRUM_GITHUB_TOKEN",
+                self.token_env
+            ));
+        }
+        problems
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::Dispatch;
+
+    #[test]
+    fn a_dispatch_reports_every_problem_at_once() {
+        let good = Dispatch {
+            repo: " example/app ".to_owned(),
+            workflow: "thrum-station.yml".to_owned(),
+            git_ref: "main".to_owned(),
+            token_env: "THRUM_GITHUB_TOKEN".to_owned(),
+        }
+        .trimmed();
+        assert_eq!(good.repo, "example/app");
+        assert!(good.problems().is_empty());
+        let bad = Dispatch {
+            repo: "app".to_owned(),
+            workflow: "station.sh".to_owned(),
+            git_ref: "my branch".to_owned(),
+            token_env: "1token".to_owned(),
+        };
+        assert_eq!(
+            bad.problems(),
+            [
+                "repo \"app\" is not owner/name",
+                "workflow \"station.sh\" is not a workflow file name such as thrum-station.yml",
+                "ref \"my branch\" is not a branch or tag",
+                "token_env \"1token\" is not a secret's name such as THRUM_GITHUB_TOKEN",
+            ]
+        );
+    }
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OrgRow {
     pub id: Uuid,
@@ -76,9 +158,15 @@ pub struct OrgRow {
     /// How long the triage conversation waits for a person's next message; `None`:
     /// the board host's `THRUM_CHAT_IDLE_SECONDS`.
     pub triage_idle_seconds: Option<i32>,
+    /// How many days a closed item stays on the board; `None`: the board host's
+    /// `THRUM_BOARD_CLOSED_DAYS`.
+    pub closed_days: Option<i32>,
 }
 
-pub const ORG_COLUMNS: &str = "id, key, name, workflow, monthly_cap_usd_micros, webhook_secret, handoff_secret, dispatch, triage_idle_seconds";
+pub const ORG_COLUMNS: &str = "id, key, name, workflow, monthly_cap_usd_micros, webhook_secret, handoff_secret, dispatch, triage_idle_seconds, closed_days";
+
+/// What an org's `closed_days` may be (the column's check).
+pub const CLOSED_DAYS: std::ops::RangeInclusive<i32> = 1..=365;
 
 /// What an org's `triage_idle_seconds` may be (the column's check).
 pub const TRIAGE_IDLE_SECONDS: std::ops::RangeInclusive<i32> = 60..=86_400;
@@ -88,6 +176,14 @@ impl OrgRow {
     /// (the host's `THRUM_CHAT_IDLE_SECONDS`).
     pub fn triage_idle_seconds(&self, default: u64) -> u64 {
         idle_or(self.triage_idle_seconds, default)
+    }
+
+    /// How many days its closed items stay on the board: its own setting, else `default` (the
+    /// host's `THRUM_BOARD_CLOSED_DAYS`).
+    pub fn closed_days(&self, default: u32) -> u32 {
+        self.closed_days
+            .and_then(|d| u32::try_from(d).ok())
+            .unwrap_or(default)
     }
 }
 
@@ -122,10 +218,23 @@ pub struct ProjectRow {
     pub auto_fix: bool,
     /// How many times, before staff take over.
     pub auto_fix_max_rounds: i32,
+    /// Staff approve its plans; off, a passing plan with no open decisions takes the item to
+    /// Spec by itself.
+    pub approve_plans: bool,
+    /// A passing build's draft pull requests are marked ready for review by the board.
+    pub ready_after_build: bool,
+    /// The build's agent resolves a merge conflict that touches no contract file.
+    pub agent_resolves_conflicts: bool,
+    /// The board merges the pull requests whose check and review passed on their head and
+    /// that touch no contract file.
+    pub merge_after_review: bool,
+    /// Where each repository's stage says what commit it runs, by repository name.
+    pub doctor: sqlx::types::Json<crate::doctor::Settings>,
 }
 
-pub const PROJECT_COLUMNS: &str =
-    "id, org_id, slug, name, ship_on_verify, auto_fix, auto_fix_max_rounds";
+pub const PROJECT_COLUMNS: &str = "id, org_id, slug, name, ship_on_verify, auto_fix, \
+     auto_fix_max_rounds, approve_plans, ready_after_build, agent_resolves_conflicts, \
+     merge_after_review, doctor";
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize)]
 pub struct SpaceRow {
@@ -182,6 +291,8 @@ pub struct ItemRow {
     pub duplicate_of_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// When it reached Close; `None` while it is open, and for an epic.
+    pub closed_at: Option<DateTime<Utc>>,
 }
 
 impl ItemRow {
@@ -234,7 +345,7 @@ pub struct PartRow {
 
 pub const ITEM_COLUMNS: &str = "id, org_id, number, key, project_id, space_id, reporter_id, kind, \
      title, body, state, contract, labels, priority, context, released_version, outcome, approved, parent_id, \
-     part, branch, behind, thinking, epic_id, follows_up_id, duplicate_of_id, created_at, updated_at";
+     part, branch, behind, thinking, epic_id, follows_up_id, duplicate_of_id, created_at, updated_at, closed_at";
 
 /// What an item is on the board: one of the kinds a job names ([`ItemKind`]), or an
 /// epic, which never appears in a job. The job formats do not gain `epic`.
@@ -287,9 +398,16 @@ pub struct RunnerRow {
     pub labels: Vec<String>,
     pub paused: bool,
     pub last_seen_at: Option<DateTime<Utc>>,
+    /// Why it cannot work, as it reported; `None` when it can or never said.
+    pub health_cause: Option<String>,
+    pub health_detail: Option<String>,
+    pub health_since: Option<DateTime<Utc>>,
+    pub health_checked_at: Option<DateTime<Utc>>,
+    pub health_next_check_at: Option<DateTime<Utc>>,
 }
 
-pub const RUNNER_COLUMNS: &str = "id, org_id, name, kind, labels, paused, last_seen_at";
+pub const RUNNER_COLUMNS: &str = "id, org_id, name, kind, labels, paused, last_seen_at, \
+     health_cause, health_detail, health_since, health_checked_at, health_next_check_at";
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct JobRow {
@@ -500,6 +618,8 @@ pub async fn month_spend(conn: &mut PgConnection, org_id: Uuid) -> AppResult<i64
                + coalesce((SELECT sum(cost_usd_micros + jev_cost_usd_micros) FROM chat_turns, since \
                            WHERE org_id = $1 AND created_at >= since.at), 0) \
                + coalesce((SELECT sum(cost_usd_micros) FROM routine_runs, since \
+                           WHERE org_id = $1 AND created_at >= since.at), 0) \
+               + coalesce((SELECT sum(cost_usd_micros) FROM feature_surveys, since \
                            WHERE org_id = $1 AND created_at >= since.at), 0))::bigint",
     )
     .bind(org_id)

@@ -64,6 +64,9 @@ pub struct NewItem {
     pub context: BTreeMap<String, String>,
     /// Screenshots and other files; they open the conversation.
     pub files: Vec<PathBuf>,
+    /// Driven from this session from the start (staff only): no runner takes its
+    /// jobs, its triage included.
+    pub drive: bool,
 }
 
 /// File a bug, a feature or a task in `item.org` (the only org you belong to when not named).
@@ -91,6 +94,9 @@ pub async fn new_item(api: &Api, item: &NewItem) -> anyhow::Result<Value> {
     }
     if !item.context.is_empty() {
         body["context"] = json!(item.context);
+    }
+    if item.drive {
+        body["drive"] = json!(true);
     }
     if !item.files.is_empty() {
         let mut refs = Vec::new();

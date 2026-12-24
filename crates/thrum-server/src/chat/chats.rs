@@ -226,7 +226,8 @@ pub async fn assistant(
         "queued" => {
             let online: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM runners r JOIN chats c ON c.org_id = r.org_id \
-                 WHERE c.id = $1 AND NOT r.paused AND r.labels @> $2::text[] \
+                 WHERE c.id = $1 AND NOT r.paused AND r.health_cause IS NULL \
+                   AND r.labels @> $2::text[] \
                    AND r.chat_seen_at > now() - interval '60 seconds')",
             )
             .bind(chat_id)

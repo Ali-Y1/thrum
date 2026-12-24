@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { decodeEntry } from '../../api/models';
 import { entryJson } from '../../test/fixtures';
-import { describeEntry } from './timeline';
+import { budgetText, describeEntry, TimelineView } from './timeline';
+
+afterEach(() => cleanup());
 
 const say = (kind: string, data: Record<string, unknown>, actor = 'staff', name: string | null = 'Kim', names = {}) => {
   const d = describeEntry(decodeEntry(entryJson(1, kind, data, actor, name)), names);
@@ -40,6 +43,25 @@ describe('describeEntry', () => {
       'GitHub: pull request merged',
       'Seen by the history sync',
     ]);
+    expect(say('restarted', { column: 'review', because: 'new_commits', cancelled: ['review'] }, 'forge', null)).toEqual([
+      'New commits on its pull request: the Review stations run again from the first',
+      'Cancelled the review. It waits for the merge again once they pass.',
+    ]);
+    expect(say('restarted', { column: 'review', because: 'new_commits', cancelled: [] }, 'forge', null)[1]).toBe(
+      'It waits for the merge again once they pass.',
+    );
+  });
+
+  it('says who drives an item from their session, and answers given there', () => {
+    expect(say('drive_started', { until: '2026-12-01T13:00:00Z' })).toEqual([
+      'Kim drives it from their session',
+      'No runner takes its jobs while the drive holds.',
+    ]);
+    expect(say('drive_released', { by: 'Kim' }, 'staff', 'Sam')[0]).toBe('Sam handed it back to the runners');
+    expect(say('drive_lapsed', { by: 'Kim' }, 'system', null)[0]).toBe("Kim's drive lapsed");
+    expect(
+      say('decision_answered', { question: 'Q?', answer: 'Plan and spec', by: { name: 'Kim' }, in_session: true })[1],
+    ).toBe('Answer: Plan and spec · In their session');
   });
 
   it('names projects it knows, and slugs it does not', () => {
@@ -72,9 +94,75 @@ describe('describeEntry', () => {
       'Kim dropped its wait for AC-1.1',
       'Reason: api#5 is merged',
     ]);
+    // A plan or spec declares a wait: its station and its reason are said.
+    expect(
+      say('blocked', { by: 'AC-40', until: 'merged', station: 'plan', artifact_id: 'a-1', reason: 'It extends the hotel list endpoint.' }, 'agent', null),
+    ).toEqual(['The plan station made its build wait for AC-40 until merged', 'Reason: It extends the hotel list endpoint.']);
+    expect(say('unblocked', { by: 'AC-40', station: 'spec', reason: 'the spec no longer names it' }, 'agent', null)).toEqual([
+      'The spec station dropped its wait for AC-40',
+      'Reason: the spec no longer names it',
+    ]);
+    expect(say('wait_refused', { by: 'AC-99', until: 'merged', station: 'plan', why: 'no item AC-99 in this org' }, 'system', null)).toEqual([
+      'The plan station said its build waits for AC-99; the board could not make it wait',
+      'no item AC-99 in this org',
+    ]);
     expect(say('retarget_failed', { url: 'u', by: 'AC-1.1', error: '422 Validation Failed' }, 'system', null)[1]).toBe(
       'GitHub said: 422 Validation Failed · Retarget it by hand.',
     );
+  });
+
+  it('says what the board did to spare staff a touch', () => {
+    expect(say('moved', { from: 'plan', to: 'spec', plan: 'a-1', approve_plans: false }, 'system', null)).toEqual([
+      'thrum moved it from Plan to Spec',
+      'The plan passed; staff approve the spec only',
+    ]);
+    expect(say('marked_ready', { url: 'u' }, 'system', null)).toEqual([
+      'The board marked its pull request ready for review',
+      null,
+    ]);
+    expect(say('decisions_dropped', { reason: 'the item closed', decisions: [{}, {}] }, 'system', null)).toEqual([
+      '2 open decisions were dropped',
+      'Reason: the item closed',
+    ]);
+    expect(say('decisions_dropped', { reason: 'the item left test', decisions: [{}] }, 'system', null)[0]).toBe(
+      'An open decision was dropped',
+    );
+    expect(say('merged_by_board', { url: 'u', head_sha: 'abc', why: 'it touches no contract file' }, 'system', null)).toEqual([
+      'The board merged its pull request',
+      'it touches no contract file',
+    ]);
+    expect(say('merge_refused', { url: 'u', head_sha: 'abc', reason: 'it is a draft' }, 'system', null)).toEqual([
+      'The board could not merge its pull request; it waits for you',
+      'Reason: it is a draft',
+    ]);
+    expect(say('already_ready', { urls: ['u'] }, 'system', null)).toEqual([
+      'The build passed and its pull requests were ready for review already',
+      'The board moved it to Review, as GitHub’s ready event would.',
+    ]);
+    expect(say('mark_ready_skipped', { url: 'u', reason: 'no GitHub token' }, 'system', null)).toEqual([
+      'The board could not mark its pull request ready for review',
+      'Reason: no GitHub token',
+    ]);
+    expect(say('mark_ready_failed', { url: 'u', error: 'Resource not accessible' }, 'system', null)[1]).toBe(
+      'GitHub said: Resource not accessible · Mark it ready by hand.',
+    );
+    expect(say('forge', { event: 'pull_request.ready_for_review', url: 'u', ignored: null, via: 'board' }, 'forge', null)).toEqual([
+      'GitHub: pull request ready for review',
+      'The board marked it ready',
+    ]);
+  });
+
+  it('says what work built elsewhere brought to Review', () => {
+    const url = 'https://github.com/o/api/pull/12';
+    expect(say('moved', { from: 'plan', to: 'review', reason: 'api#12', pull_requests: [url], drafts: [url] })).toEqual([
+      'Kim moved it from Plan to Review',
+      'Reason: api#12 · Its pull request is a draft: the check waits until ready for review',
+    ]);
+    expect(say('filed', { state: 'review', part_of: 'AC-1', number: 2, pull_request: url })).toEqual([
+      'Kim filed this item in Review',
+      `Built elsewhere: ${url}`,
+    ]);
+    expect(say('filed', { state: 'plan' })).toEqual(['Kim filed this item in Plan', null]);
   });
 
   it('says the thinking chain: an artifact asked, staff set or cleared', () => {
@@ -182,6 +270,66 @@ describe('describeEntry', () => {
     expect(say('epic_reopened', { because: 'member_added' }, 'staff', 'Kim')).toEqual([
       'The epic reopened because a member was added',
       null,
+    ]);
+  });
+
+  it("says how the board ran a station again for its runner's trouble, and when it stopped", () => {
+    expect(
+      say('requeued', { station: 'build', cause: 'agent_sign_in', job_id: 'j-2', artifact_id: 'a-1', attempt: 1, of: 3 }, 'system', null),
+    ).toEqual(['Its runner could not work: the board queued the build again (attempt 1 of 3)', 'Claude Code could not sign in']);
+    expect(say('requeue_stopped', { station: 'review', cause: 'disk_full', artifact_id: 'a-4', times: 3 }, 'system', null)).toEqual([
+      'The board stopped queuing the review again after 3 times: it waits for staff',
+      "The runner's disk is full",
+    ]);
+  });
+
+  it('says a budget the board or staff raised, in time or in dollars', () => {
+    const raised = { station: 'build', artifact_id: 'a-1', job_id: 'j-2' };
+    expect(say('budget_raised', { ...raised, cause: 'time_budget', from: 1800, to: 2700, by: 'board' }, 'system', null)).toEqual([
+      'The build stopped at its time budget: the board runs it again with 45 min, from where it stopped',
+      'Its budget was 30 min',
+    ]);
+    expect(say('budget_raised', { ...raised, cause: 'dollar_budget', from: 3_000_000, to: 4_500_000, by: 'staff' })).toEqual([
+      "Kim raised the build's dollar budget to $4.50: it runs again from where it stopped",
+      'Its budget was $3.00',
+    ]);
+    expect([budgetText('time_budget', 3600), budgetText('time_budget', 5400), budgetText('time_budget', 90)]).toEqual([
+      '1 h',
+      '1 h 30 min',
+      '1 min 30 s',
+    ]);
+    expect([budgetText('dollar_budget', 12_345_000), budgetText('dollar_budget', null)]).toEqual(['$12.345', '?']);
+  });
+
+  it('says a CI rerun, a refused one and a second failure, linking the run', () => {
+    const run = { url: 'https://github.com/o/r/pull/5', workflow: 'CI', run_url: 'https://github.com/o/r/actions/runs/9' };
+    expect(say('ci_rerun', { ...run, head_sha: 'abc' }, 'system', null)).toEqual([
+      'CI failed on its pull request: the board reran its failed jobs once',
+      null,
+    ]);
+    expect(say('ci_rerun_failed', { ...run, error: 'Run is still in progress' }, 'system', null)).toEqual([
+      'CI failed on its pull request; GitHub refused the board a rerun',
+      'GitHub said: Run is still in progress',
+    ]);
+    expect(
+      say('ci_failed', { ...run, jobs: ['test (ubuntu)', 'lint'], head_sha: 'abc', attempt: 2 }, 'system', null),
+    ).toEqual(['CI failed again after the rerun', 'Failed: test (ubuntu), lint']);
+    render(
+      <TimelineView
+        entries={[decodeEntry(entryJson(7, 'ci_failed', { ...run, jobs: ['lint'], head_sha: 'abc', attempt: 2 }))]}
+        onOpenArtifact={() => {}}
+      />,
+    );
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://github.com/o/r/actions/runs/9');
+  });
+
+  it("says a sort's decision the board settled, and the label it set", () => {
+    expect(
+      say('decision_answered', { key: 'type', question: 'Which type?', answer: 'error', by: { name: null }, settled: true }, 'system', null),
+    ).toEqual(['The board settled “Which type?”', 'Answer: error · Nobody answered in time: it took the recommended option']);
+    expect(say('labels', { added: ['error'], removed: [], by: 'settled', group: 'type' }, 'system', null)).toEqual([
+      'The board added error as labels',
+      "Nobody answered the sort's type question in time",
     ]);
   });
 

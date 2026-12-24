@@ -29,12 +29,14 @@ import {
   kindCounts,
   openItems,
   passRate,
+  percentLabel,
   stateLabel,
   stationLabel,
   waitingForYou,
   type CommitInsights,
   type Insights,
   type PullRequestInsights,
+  type Reviews as ReviewInsights,
   type Spread,
   type StationStats,
   type Week,
@@ -66,7 +68,8 @@ export function InsightsScreen() {
   const navigate = useNavigate();
   const org = session.org!;
   const [days, setDays] = useState(30);
-  const spaceId = session.space?.id ?? null;
+  // The board's space; insights have no internal-only cut yet, so Internal reads as every space.
+  const spaceId = session.space && session.space.id !== 'internal' ? session.space.id : null;
   const projects = useProjects(org.key);
   const project = projectShown(projects.data, session.projectFilter);
   const insights = useQuery({
@@ -169,6 +172,9 @@ function InsightsContent({ i, onOpenStation }: { i: Insights; onOpenStation: (st
       </Section>
       <Section title="Stations">
         <Stations stations={i.stations} onOpen={onOpenStation} />
+      </Section>
+      <Section title="Reviews">
+        <Reviews reviews={i.reviews} />
       </Section>
     </div>
   );
@@ -522,6 +528,7 @@ function Waits({ i }: { i: Insights }) {
     ['held', 'Held stations', w.held, ShieldAlert],
     ['blocked', 'Blocked builds', w.blocked, Hourglass],
     ['tester', 'Tests', w.tester, ClipboardCheck],
+    ['merge', 'Merges', w.merge, GitMerge],
   ];
   return (
     <div className="wrap">
@@ -581,6 +588,56 @@ function Stations({ stations, onOpen }: { stations: StationStats[]; onOpen: (sta
           <ChevronRight size={18} aria-hidden />
         </button>
       ))}
+    </div>
+  );
+}
+
+const outcomeColumns = ['fixed', 'ignored', 'wrong', 'dropped', 'open', 'unknown'] as const;
+
+/** Review runs, how often the first review passed, and what became of the findings. */
+function Reviews({ reviews: r }: { reviews: ReviewInsights }) {
+  const first = r.firstRound;
+  const passed = first.items === 0 ? '—' : `${first.passed} / ${first.items} · ${percentLabel(first.passed / first.items)}`;
+  return (
+    <div className="card padded" data-testid="reviews">
+      <div className="wrap stats">
+        <Stat testId="reviews.runs" label="review runs" value={`${r.runs}`} />
+        <Stat testId="reviews.firstRound" label="passed at the first review" value={passed} />
+        <Stat testId="reviews.wrongRate" label="findings marked wrong" value={percentLabel(r.wrongRate)} />
+        <Stat testId="reviews.fixedShare" label="fixed, of fixed and ignored" value={percentLabel(r.fixedShare)} />
+      </div>
+      <div className="wrap" data-testid="reviews.outcomes">
+        {outcomeColumns.map((o) => (
+          <span key={o} className="chip static" data-testid={`reviews.outcome.${o}`}>
+            {o} · {r.outcomes[o]}
+          </span>
+        ))}
+      </div>
+      <table className="numbers">
+        <thead>
+          <tr>
+            <th>Severity</th>
+            <th>Findings</th>
+            <th>Per review</th>
+            {outcomeColumns.map((o) => (
+              <th key={o}>{o.charAt(0).toUpperCase() + o.slice(1)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {r.bySeverity.map((s) => (
+            <tr key={s.severity} data-testid={`reviews.severity.${s.severity}`}>
+              <td>{s.severity}</td>
+              <td>{s.findings}</td>
+              <td>{s.perReview == null ? '—' : s.perReview.toFixed(2)}</td>
+              {outcomeColumns.map((o) => (
+                <td key={o}>{s[o]}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">Open and unknown findings are in no rate.</p>
     </div>
   );
 }

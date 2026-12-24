@@ -18,6 +18,8 @@ export const kSpace = (key: string) => `thrum.space.${key}`;
 export const kProjectFilter = (key: string) => `thrum.project-filter.${key}`;
 /** Whether the board's epics lane is folded to a strip, on this device. */
 export const kEpicsFolded = 'thrum.epics-folded';
+/** The project the feature map of org [key] last showed, on this device. */
+export const kMapProject = (key: string) => `thrum.feature-map.${key}`;
 
 /**
  * The server used when none is saved: `VITE_THRUM_URL` when the build names one,
@@ -79,6 +81,7 @@ class SafeStorage {
       // Nothing to forget.
     }
   }
+
 }
 
 /** Builds the API for a server and an optional token; tests pass one that returns a fake. */
@@ -174,6 +177,16 @@ export class Session {
     if (slug == null) this.prefs.remove(kProjectFilter(this.org.key));
     else this.prefs.set(kProjectFilter(this.org.key), slug);
     this.notify();
+  }
+
+  /** The project the feature map of the chosen org last showed on this device; null when none is kept or the storage fails. */
+  get mapProject(): string | null {
+    return this.org ? this.prefs.get(kMapProject(this.org.key)) : null;
+  }
+
+  /** The feature map showed [slug]: `#/feature-map` opens it next time. Nothing re-renders for it. */
+  rememberMapProject(slug: string): void {
+    if (this.org) this.prefs.set(kMapProject(this.org.key), slug);
   }
 
   // ---- Space ------------------------------------------------------------------

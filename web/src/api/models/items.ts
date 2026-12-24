@@ -1,6 +1,6 @@
+import { type Json, bool, boolOrNull, int, intOrNull, list, obj, objOrNull, str, stringMap, strings, strOrNull, time, timeOrNull } from './decode';
 import { type Decision, decodeDecision } from './decisions';
-import { type Json, bool, boolOrNull, int, intOrNull, list, obj, objOrNull, str, strOrNull, stringMap, strings, time } from './decode';
-import { type EpicMember, type EpicProgress, type EpicRef, decodeEpicMember, epicProgress, epicRef } from './epics';
+import { decodeEpicMember, type EpicMember, epicProgress, type EpicProgress, epicRef, type EpicRef } from './epics';
 import { type Space, spaceOrNull } from './identity';
 import { humanize, outcomeLabel, stateLabel, stationLabel, verdictLabel } from './lifecycle';
 import { type ProjectRef } from './orgs';
@@ -9,7 +9,7 @@ import { type ProjectRef } from './orgs';
 
 /** What an item waits for inside its column when no station works on it. */
 export interface Waiting {
-  /** `reporter`, `held`, `blocked`, `approval` or `tester`. */
+  /** `reporter`, `held`, `blocked`, `approval`, `tester` or `merge`. */
   kind: string;
   /** The station that holds it, or whose output waits for approval. */
   station: string | null;
@@ -20,17 +20,59 @@ export interface Waiting {
    * waits for another item. Whether that is the reader is the item's `needsYou`.
    */
   on: string | null;
+  /**
+   * A merge's, staff only: the CI jobs that failed again on its head after the
+   * board reran them once. Absent when none.
+   */
+  ciFailed?: string[];
+  /**
+   * A merge's in a project with `merge_after_review`, staff only: whether the board
+   * merges it and once what, or why staff do. Absent otherwise.
+   */
+  board?: BoardMerge;
 }
 
-export const decodeWaiting = (w: Json | null): Waiting | null =>
-  w
-    ? {
-        kind: str(w, 'kind', 'Waiting'),
-        station: strOrNull(w, 'station'),
-        verdict: strOrNull(w, 'verdict'),
-        on: strOrNull(w, 'on'),
-      }
-    : null;
+/** docs/api.md `BoardMerge`. */
+export interface BoardMerge {
+  merges: boolean;
+  because: string;
+  /** The contract files its pull requests touch, when they are why staff merge it. */
+  contractFiles: number | null;
+}
+
+export const decodeWaiting = (w: Json | null): Waiting | null => {
+  if (!w) return null;
+  const ciFailed = strings(w, 'ci_failed');
+  const b = objOrNull(w, 'board');
+  return {
+    kind: str(w, 'kind', 'Waiting'),
+    station: strOrNull(w, 'station'),
+    verdict: strOrNull(w, 'verdict'),
+    on: strOrNull(w, 'on'),
+    ...(ciFailed.length > 0 ? { ciFailed } : {}),
+    ...(b
+      ? {
+          board: {
+            merges: bool(b, 'merges'),
+            because: strOrNull(b, 'because') ?? '',
+            contractFiles: intOrNull(b, 'contract_files'),
+          },
+        }
+      : {}),
+  };
+};
+
+/**
+ * What a merge wait says of the board's merge: "The board merges this when …", or
+ * "Waits for you: touches 2 contract files". Null without one.
+ */
+export function boardMergeLabel(w: Waiting): string | null {
+  const b = w.board;
+  if (!b) return null;
+  if (b.merges) return `The board merges this when ${b.because}`;
+  if (b.contractFiles) return `Waits for you: touches ${b.contractFiles} contract file${b.contractFiles === 1 ? '' : 's'}`;
+  return `Waits for you: ${b.because}`;
+}
 
 /** Who a wait is for, after "waiting for": `the reporter`, `staff`, `a tester`. */
 export const waitsOnLabel = (on: string | null): string =>
@@ -56,6 +98,13 @@ export function waitingLabel(w: Waiting, needsYou: boolean): string | null {
         : `${stationLabel(w.station ?? 'plan')} waiting for staff`;
     case 'tester':
       return needsYou ? 'Waits for your test' : 'Waiting for a tester';
+    case 'merge': {
+      // The board merges it itself.
+      if (w.board?.merges) return boardMergeLabel(w);
+      const merge = needsYou ? 'Waits for you to merge' : 'Waiting for staff to merge';
+      // CI failed again after the board's one rerun.
+      return w.ciFailed?.length ? `${merge} · CI failed again: ${w.ciFailed.join(', ')}` : merge;
+    }
     default:
       return null;
   }
@@ -139,6 +188,17 @@ export const decodeLink = (j: Json): Link => ({
   title: strOrNull(j, 'title'),
 });
 
+/** A part staff file by hand (`POST /items/{key}/parts`); `after` names parts by number. */
+export interface SplitPart {
+  title: string;
+  repository: string;
+  tasks: string;
+  /** A bare number waits for that part to be merged; `stack` builds on its passed build. */
+  after: (number | { part: number; wait: 'stack' | 'merged' })[];
+  /** A pull request the item links, which this part takes over. */
+  pullRequest?: string;
+}
+
 /** One part of a split item, as it stands. */
 export interface PartLine {
   key: string;
@@ -159,6 +219,10 @@ export interface PartLine {
   base: string | null;
   behind: boolean;
   pullRequest: Link | null;
+  /** What it waits for, as its own card says: `merge` once its check and review passed. */
+  waiting: Waiting | null;
+  /** It waits for the reader, and nothing works on it. */
+  needsYou: boolean;
 }
 
 export const decodePartLine = (j: Json): PartLine => {
@@ -184,6 +248,8 @@ export const decodePartLine = (j: Json): PartLine => {
     base: strOrNull(j, 'base'),
     behind: bool(j, 'behind'),
     pullRequest: pr && typeof pr['url'] === 'string' ? decodeLink(pr) : null,
+    waiting: decodeWaiting(objOrNull(j, 'waiting')),
+    needsYou: bool(j, 'needs_you'),
   };
 };
 
@@ -211,7 +277,43 @@ export interface WaitLink {
   /** `stack`, `merged`, `verified` or `released`. */
   until: string;
   reached: boolean;
+  /** Who made the link, for staff; null for one the board made at a split. */
+  setBy: WaitSetBy | null;
+  /** Why, in the words of the station that declared it; for staff. */
+  reason: string | null;
+  /** On a part: the item whose link this is; it is dropped there. */
+  via: string | null;
 }
+
+/** Who made a wait: a person, or the agent of the plan or spec that declared it. */
+export interface WaitSetBy {
+  /** `staff` or `agent`. */
+  kind: string;
+  name: string | null;
+  /** `plan` or `spec`, for an agent. */
+  station: string | null;
+}
+
+const decodeWaitLink = (w: Json): WaitLink => {
+  const by = objOrNull(w, 'set_by');
+  return {
+    key: str(w, 'key', 'Wait'),
+    title: strOrNull(w, 'title') ?? '',
+    state: str(w, 'state', 'Wait'),
+    until: str(w, 'until', 'Wait'),
+    reached: bool(w, 'reached'),
+    setBy: by ? { kind: str(by, 'kind', 'Wait.set_by'), name: strOrNull(by, 'name'), station: strOrNull(by, 'station') } : null,
+    reason: strOrNull(w, 'reason'),
+    via: strOrNull(w, 'via'),
+  };
+};
+
+/** Who made a wait, as the item page says it under the link: `Set by the plan station`. */
+export const waitSetByLabel = (w: WaitLink): string | null => {
+  if (!w.setBy) return null;
+  if (w.setBy.kind === 'agent') return `Set by the ${(w.setBy.station ?? 'a').toLowerCase()} station`;
+  return `Set by ${w.setBy.name ?? 'staff'}`;
+};
 
 /** What a link may wait for, in order. */
 export const untilChoices = ['stack', 'merged', 'verified', 'released'] as const;
@@ -257,6 +359,25 @@ export interface ItemSummary {
   labels: string[];
   createdAt: Date;
   updatedAt: Date;
+  /** When it reached Close; null while it is open, and for an epic. */
+  closedAt: Date | null;
+  /**
+   * Staff only: the person whose own session drives it; no runner takes its jobs
+   * while it holds. Null for others, and while nobody drives it.
+   */
+  driven: Driven | null;
+}
+
+/** Who drives an item from their own session, and until when unless their work renews it. */
+export interface Driven {
+  by: string;
+  since: Date;
+  until: Date;
+}
+
+function decodeDriven(j: Json | null): Driven | null {
+  if (!j || typeof j['by'] !== 'string') return null;
+  return { by: j['by'], since: time(j, 'since', 'Drive'), until: time(j, 'until', 'Drive') };
 }
 
 /** Most urgent first, as the board sorts. */
@@ -297,13 +418,7 @@ export const decodeItemSummary = (j: Json): ItemSummary => {
         }
       : null,
     parts: list(j, 'parts', decodePartLine),
-    blockedBy: list(j, 'blocked_by', (w) => ({
-      key: str(w, 'key', 'Wait'),
-      title: strOrNull(w, 'title') ?? '',
-      state: str(w, 'state', 'Wait'),
-      until: str(w, 'until', 'Wait'),
-      reached: bool(w, 'reached'),
-    })),
+    blockedBy: list(j, 'blocked_by', decodeWaitLink),
     blocked: bool(j, 'blocked'),
     branch: strOrNull(j, 'branch'),
     decisionsOpen: intOrNull(j, 'decisions_open') ?? 0,
@@ -314,6 +429,8 @@ export const decodeItemSummary = (j: Json): ItemSummary => {
     labels: strings(j, 'labels'),
     createdAt: time(j, 'created_at', 'Item'),
     updatedAt: time(j, 'updated_at', 'Item'),
+    closedAt: timeOrNull(j, 'closed_at'),
+    driven: decodeDriven(objOrNull(j, 'driven')),
   };
 };
 

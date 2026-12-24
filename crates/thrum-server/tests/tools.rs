@@ -148,6 +148,7 @@ async fn a_station_reads_the_decisions_staff_answered_in_its_scope(pool: PgPool)
             },
         ],
         other: false,
+        answered: None,
     }];
     let (status, body) = submit(&app, &triage, &a).await;
     assert_eq!(status, StatusCode::OK, "{body}");

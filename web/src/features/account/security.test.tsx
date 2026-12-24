@@ -5,6 +5,7 @@ import {
   accountSessionJson,
   authEventJson,
   deviceSessionJson,
+  mcpSessionJson,
   itemJson,
   meJson,
   mfaStatusJson,
@@ -489,6 +490,19 @@ describe('sessions', () => {
     expect(screen.queryByTestId('session.s-1.terminal')).not.toBeInTheDocument();
     await user.click(within(terminal).getByTestId('session.s-3.end'));
     await waitFor(() => expect(board.sent('DELETE /me/sessions/s-3')).toHaveLength(1));
+  });
+
+  it('shows an MCP client by its name, and ends it as any other', async () => {
+    const board = securityBoard()
+      .on('GET /me/sessions', [accountSessionJson('s-1', true), mcpSessionJson('s-4')])
+      .on('DELETE /me/sessions/s-4', null);
+    const { user } = await renderApp(board, '/security');
+    const client = await screen.findByTestId('session.s-4');
+    expect(client).toHaveTextContent('Claude Code');
+    expect(within(client).getByTestId('session.s-4.mcp')).toHaveTextContent('MCP client');
+    expect(within(client).queryByTestId('session.s-4.terminal')).not.toBeInTheDocument();
+    await user.click(within(client).getByTestId('session.s-4.end'));
+    await waitFor(() => expect(board.sent('DELETE /me/sessions/s-4')).toHaveLength(1));
   });
 
   it('ends one', async () => {

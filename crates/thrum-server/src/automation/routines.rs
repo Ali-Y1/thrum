@@ -712,7 +712,7 @@ pub async fn leased(
         routine.org_id,
         Some(routine.project_id),
         crate::automation::connections::Target::Routine(&routine.body.0.connections),
-        runner,
+        crate::automation::connections::Receiver::Runner(runner),
         commands,
     )
     .await?;

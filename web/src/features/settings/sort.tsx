@@ -298,6 +298,17 @@ function SortFileForm({ form, testId }: { form: Draft; testId: string }) {
             </>
           )}
         />
+        <FormGrid>
+          <NumberField
+            label="Settle after (hours)"
+            value={num(at('settle_after_hours'))}
+            onChange={(v) => setNum(['settle_after_hours'], v)}
+            min={0}
+            max={720}
+            helper="Settle unanswered label decisions after this many hours, from 0 to 720: the board takes the recommended label. 0: never. Empty: 48."
+            testId={`${testId}.settleAfter`}
+          />
+        </FormGrid>
       </FormSection>
 
       <FormSection title="Priority" description="Whether Jev sets an item's priority once triage has passed.">

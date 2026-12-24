@@ -142,6 +142,7 @@
       }
     ]
   },
+  "agent_resolves_conflicts": true,
   "scopes": [
     "read_item",
     "read_artifacts",

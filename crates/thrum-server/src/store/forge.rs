@@ -1,5 +1,6 @@
 //! The queries behind `http/forge.rs`.
 
+use sqlx::postgres::PgQueryResult;
 use uuid::Uuid;
 
 pub async fn org_of_installation(
@@ -25,4 +26,19 @@ pub async fn items_linking(
     .bind(org_id)
     .fetch_all(conn)
     .await
+}
+
+/// The head a pull request was last read at.
+pub async fn set_head_sha(
+    conn: impl sqlx::PgExecutor<'_>,
+    org_id: Uuid,
+    url: &str,
+    head: &str,
+) -> sqlx::Result<PgQueryResult> {
+    sqlx::query("UPDATE forge_pull_requests SET head_sha = $3 WHERE org_id = $1 AND url = $2")
+        .bind(org_id)
+        .bind(url)
+        .bind(head)
+        .execute(conn)
+        .await
 }

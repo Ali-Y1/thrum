@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FeatureMapReport",
+  "description": "What a verify run or a survey saw of a project's screens: one observation per screen it visited, reached or not as the map describes it.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "$ref": "#/$defs/FeatureMapSchema"
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ScreenObservation"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "screens"
+  ],
+  "$defs": {
+    "ApiCall": {
+      "description": "An API call a screen makes, by its path with the ids as placeholders\n(`/api/v1/invoices/{id}`), never a query string.",
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/HttpMethod"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "path"
+      ]
+    },
+    "FeatureMapSchema": {
+      "description": "The report format.",
+      "type": "string",
+      "enum": [
+        "feature-map/v1"
+      ]
+    },
+    "HttpMethod": {
+      "description": "An HTTP method of an API call a screen makes.",
+      "type": "string",
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "ScreenObservation": {
+      "description": "What a run saw of one screen. A reached screen says what it is and how the run got there; a\nscreen the run could not reach as the map describes it carries only its slug and why.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "What can be done there: its buttons and menu actions.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "api": {
+          "description": "The API calls it made while the run was there.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiCall"
+          }
+        },
+        "area": {
+          "description": "The module or area it belongs to (`invoices`, `reports`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "description": "The labels of its key fields and columns.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "menu": {
+          "description": "The labels clicked to get there, in order: `[\"Accounting\", \"Invoices\"]`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "description": "What a person must know to use it (a company to pick first, a role it needs); may be\nempty when there is nothing to know, and an empty one says nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reached": {
+          "description": "The run reached it; `false`: it tried as the map describes and could not.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why it could not reach it; only when `reached` is false.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "screenshot": {
+          "description": "One of the run's own pictures that shows it, by its file name: `03-invoices.png`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shortcuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Shortcut"
+          }
+        },
+        "slug": {
+          "description": "The map's slug when the screen is an entry of it, else a new one.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What it shows, in a sentence or two.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Its name as the app shows it; a new entry needs one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Its path from the app's base address that what the org knows names, starting with `/`:\n`/accounting/invoices`, `/#/items/new`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "reached"
+      ]
+    },
+    "Shortcut": {
+      "description": "A keyboard shortcut of a screen.",
+      "type": "object",
+      "properties": {
+        "does": {
+          "description": "What they do: `save the invoice`.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "As a person presses them: `Ctrl+S`, `g i`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "keys",
+        "does"
+      ]
+    }
+  }
+}

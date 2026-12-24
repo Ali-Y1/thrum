@@ -27,6 +27,7 @@ import {
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ThrumApi } from '../../api/client';
 import {
+  awaitsStaff,
   countsLine,
   epicCounts,
   epicInColumns,
@@ -553,7 +554,7 @@ export function EpicContent({
   const wontDo = epic.state === 'wont_do';
   const keys = new Set(members.map((m) => m.key));
   const decisions = useOpenDecisions(orgOf(epic.key));
-  const openDecisions = (decisions.data ?? []).filter((d) => keys.has(d.item.key)).length;
+  const openDecisions = (decisions.data ?? []).filter((d) => keys.has(d.item.key) && awaitsStaff(d)).length;
   const first = groups.needsYou[0];
   const goal = goalText(epic.body);
   return (

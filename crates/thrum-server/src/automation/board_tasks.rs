@@ -1,7 +1,8 @@
 //! Board tasks: work the board hands to a runner that belongs to no item, leased
 //! like a chat turn to a runner that says it takes tasks. The first kind judges a
 //! related-items tuning's candidates ([`crate::triage::related_tuning`]); the second runs a
-//! routine ([`crate::automation::routines`]), only on a runner that says it runs those too.
+//! routine ([`crate::automation::routines`]), only on a runner that says it runs those too; a
+//! `feature_survey` maps a project's app ([`crate::feature_map`]), likewise.
 //!
 //! - **Leased last.** A runner gets a task only when it has no job and no chat turn to take,
 //!   and only when its labels cover the task's.
@@ -34,6 +35,10 @@ pub enum Kind {
     Routine,
     /// Ask a connection's command for its tools.
     ConnectionCheck,
+    /// Walk a project's app and map its screens.
+    FeatureSurvey,
+    /// Keep a project's feature files honest.
+    FeatureUpkeep,
 }
 
 impl Kind {
@@ -42,6 +47,8 @@ impl Kind {
             Kind::RelatedJudge => "related_judge",
             Kind::Routine => "routine",
             Kind::ConnectionCheck => "connection_check",
+            Kind::FeatureSurvey => "feature_survey",
+            Kind::FeatureUpkeep => "feature_upkeep",
         }
     }
 
@@ -50,6 +57,8 @@ impl Kind {
             "related_judge" => Some(Kind::RelatedJudge),
             "routine" => Some(Kind::Routine),
             "connection_check" => Some(Kind::ConnectionCheck),
+            "feature_survey" => Some(Kind::FeatureSurvey),
+            "feature_upkeep" => Some(Kind::FeatureUpkeep),
             _ => None,
         }
     }
@@ -126,28 +135,42 @@ const COLUMNS: &str = "id, org_id, kind, status, payload, model, effort, max_usd
     attempts, cost_usd_micros, cause, finished_at";
 
 /// Hand the oldest task `runner` may take to it, with a fresh token; a routine's only when
-/// the runner said it runs `routines`, one that starts a connection's command only
-/// when it said it may start `commands`.
+/// the runner said it runs `routines`, a survey only when it said it runs `surveys`, one that
+/// starts a connection's command only when it said it may start
+/// `commands`.
 pub async fn lease(
     conn: &mut PgConnection,
     runner: &RunnerRow,
     lease_seconds: i64,
     routines: bool,
+    surveys: bool,
+    upkeeps: bool,
     commands: bool,
 ) -> AppResult<Option<(Task, String)>> {
-    if runner.paused {
+    // As the runner stands now, not as its token was read: a long-poll may have begun before it
+    // was paused or said it cannot work. A runner that cannot work takes no task, a survey
+    // included, as it takes no job.
+    let able: bool =
+        sqlx::query_scalar("SELECT NOT paused AND health_cause IS NULL FROM runners WHERE id = $1")
+            .bind(runner.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !able {
         return Ok(None);
     }
     let row: Option<TaskRow> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM board_tasks \
          WHERE org_id = $1 AND status = 'queued' AND runner_labels <@ $2::text[] \
-           AND (kind <> 'routine' OR $3) AND (NOT needs_commands OR $4) \
+           AND (kind <> 'routine' OR $3) AND (kind <> 'feature_survey' OR $4) \
+           AND (NOT needs_commands OR $5) AND (kind <> 'feature_upkeep' OR $6) \
          ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
     ))
     .bind(runner.org_id)
     .bind(&runner.labels)
     .bind(routines)
+    .bind(surveys)
     .bind(commands)
+    .bind(upkeeps)
     .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else {

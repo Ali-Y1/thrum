@@ -83,6 +83,9 @@
   transform: translateX(16px);
   background: var(--on-primary, #fff);
 }
+.toggle input:disabled + .toggle-track {
+  opacity: 0.6;
+}
 .toggle input:focus-visible + .toggle-track {
   outline: 2px solid var(--primary);
   outline-offset: 2px;

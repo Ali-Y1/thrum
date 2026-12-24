@@ -4,7 +4,10 @@ argument-hint: <item key> <station>, e.g. AC-2 plan
 ---
 
 Run thrum's station for **$ARGUMENTS** (an item key, then a station name) here, in this
-session. Use the `thrum` skill. For `build`, follow `/build` instead.
+session. Use the `thrum` skill. For `build`, follow `/build` instead. For `check`, `review` and
+`verify`, run `thrumctl run <key> <station> --here` in the background and show its result: they
+run in a fresh session, as a runner runs them. The steps below are for the others, and
+for a person who asks to do one of those by hand.
 
 1. `thrumctl claim <key> <station>`; read the `prompt.md` it names and every file in its
    `attachments/`.
@@ -37,6 +40,12 @@ session. Use the `thrum` skill. For `build`, follow `/build` instead.
      first, then answers with `--duplicate-of <KEY>`: `--verdict fail` for an open item (or a
      won't do the reporter accepts), `--verdict needs_human` for one closed as done or a
      ruling they dispute (the `thrum` skill, "Duplicates").
+   - **A verify** reaches each screen as the brief's "The app's feature map" says, walks a flow
+     there that fits, and adds `--feature-map-file <file>` with the screens and actions it used
+     and the flow it walked (the `thrum` skill, "The feature map").
+     It saves each screenshot in the claim folder's `out/` (the brief's "Files to attach"),
+     named by its step's number and what it shows; `submit` attaches them. Never post them in
+     the conversation.
    - **The thinking chain**: on a pass, set the next station's model and effort with
      `--next-model <haiku|sonnet|opus> --next-effort <low|medium|high|xhigh|max>` (or
      `--next-file`), from what you now know of the work. The workflow step caps it; staff

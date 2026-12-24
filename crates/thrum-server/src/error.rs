@@ -120,6 +120,11 @@ impl AppError {
         )
     }
 
+    /// An OAuth endpoint's refusal, with RFC 6749's code (`invalid_grant`, `invalid_request`…).
+    pub fn oauth(code: &'static str, message: impl Into<String>) -> AppError {
+        AppError::new(ErrorKind::BadRequest, code, message)
+    }
+
     /// Too many failed tries; `retry_after` is `None` when only an administrator can help.
     pub fn too_many_attempts(retry_after: Option<i64>) -> AppError {
         let mut e = AppError::new(

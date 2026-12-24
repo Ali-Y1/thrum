@@ -255,3 +255,64 @@ async fn none_or_more_than_two_hundred_keys_are_refused(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
     assert_eq!(stored(&app).await, 0);
 }
+
+/// Each reader flattens the whole board or not, for themself only; not flat until
+/// they choose, and the choice per epic stays as it was.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_reader_flattens_the_whole_board_for_themself(pool: PgPool) {
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    let ac1 = epic(&app, &p, "ERP", None).await;
+    let (status, _, _) = choose(
+        &app,
+        &p.staff,
+        &format!(r#"{{"in_columns":{{"{ac1}":false}}}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for token in [&p.staff, &p.reporter] {
+        let (status, view) = app.get("/me/board", token).await;
+        assert_eq!((status, view), (StatusCode::OK, json!({ "flat": false })));
+    }
+    let (status, set) = app
+        .call(
+            reqwest::Method::PUT,
+            "/me/board",
+            &p.staff,
+            Some(json!({ "flat": true })),
+        )
+        .await;
+    assert_eq!((status, set), (StatusCode::OK, json!({ "flat": true })));
+    let (_, view) = app.get("/me/board", &p.staff).await;
+    assert_eq!(view, json!({ "flat": true }));
+    let (_, view) = app.get("/me/board", &p.reporter).await;
+    assert_eq!(
+        view,
+        json!({ "flat": false }),
+        "nobody else's board changes"
+    );
+    assert_eq!(
+        listed(&app, &p.staff, &ac1).await,
+        json!(false),
+        "the epic's choice stays"
+    );
+
+    // Any other field, or none, is refused and changes nothing.
+    for body in [json!({ "flat": false, "lane": true }), json!({})] {
+        let (status, _) = app
+            .call(reqwest::Method::PUT, "/me/board", &p.staff, Some(body))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (_, view) = app.get("/me/board", &p.staff).await;
+    assert_eq!(view, json!({ "flat": true }));
+    let (status, set) = app
+        .call(
+            reqwest::Method::PUT,
+            "/me/board",
+            &p.staff,
+            Some(json!({ "flat": false })),
+        )
+        .await;
+    assert_eq!((status, set), (StatusCode::OK, json!({ "flat": false })));
+}

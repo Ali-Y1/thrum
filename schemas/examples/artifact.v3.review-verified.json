@@ -1,0 +1,90 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000020",
+  "job": "0192f0a0-0000-7000-8000-00000000001e",
+  "item": "EX-12.1",
+  "column": "review",
+  "step": 1,
+  "station": {
+    "kind": "review",
+    "name": "review",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-sonnet-5-5",
+    "settings": {
+      "effort": "low"
+    }
+  },
+  "started_at": "2026-10-20T10:00:05Z",
+  "finished_at": "2026-10-20T10:12:40Z",
+  "verdict": "fail",
+  "summary": "One confirmed major finding: the width ignores negative totals.",
+  "body": "## Findings\n\n- [major] lib/statement/box.dart:18: a negative total is measured without its sign.\n- [major] lib/statement/box.dart:30: the cache may outlive a locale change.\n- [blocking] lib/statement/box.dart:41: the total may be null.\n\n## Verification\n\n- [major] lib/statement/box.dart:18: confirmed: line 18 measures `total.abs()`.\n- [major] lib/statement/box.dart:30: plausible: the cache is keyed by width only.\n- [blocking] lib/statement/box.dart:41: rejected: `total` is non-nullable since line 12.\n\n## Contracts\nThe header's public API is unchanged.\n",
+  "links": [
+    {
+      "kind": "other",
+      "url": "https://github.com/example/example-app/pull/41#pullrequestreview-7001",
+      "title": "GitHub review of example-app#41"
+    }
+  ],
+  "findings": [
+    {
+      "severity": "major",
+      "file": "lib/statement/box.dart",
+      "line": 18,
+      "problem": "A total of -1 200 is measured as 1 200 digits wide without its sign, so the minus sign overflows the box.",
+      "fix": "Measure the formatted string, sign included.",
+      "verification": {
+        "result": "confirmed",
+        "reason": "lib/statement/box.dart:18 measures `total.abs()`, dropping the sign."
+      }
+    },
+    {
+      "severity": "major",
+      "file": "lib/statement/box.dart",
+      "line": 30,
+      "problem": "The cached width outlives a change of locale, so a French total is measured with English separators.",
+      "fix": "Key the cache by locale as well.",
+      "verification": {
+        "result": "plausible",
+        "reason": "lib/statement/box.dart:30 keys the cache by width only; whether the locale changes while the box lives is not in the code."
+      }
+    },
+    {
+      "severity": "blocking",
+      "file": "lib/statement/box.dart",
+      "line": 41,
+      "problem": "A null total throws.",
+      "fix": "Default it to zero.",
+      "verification": {
+        "result": "rejected",
+        "reason": "`total` is a non-nullable `Decimal` since lib/statement/box.dart:12."
+      }
+    }
+  ],
+  "pull_requests": [
+    {
+      "url": "https://github.com/example/example-app/pull/41",
+      "repository": "example-app",
+      "head_sha": "4f1c2a9e0b7d3c5a8e6f1b2d4c7a9e0f3b5d8c1a",
+      "base": "thrum/ex-12.1",
+      "contract_files": {
+        "found": "touched",
+        "files": []
+      }
+    }
+  ],
+  "inputs": {
+    "item_digest": "1bd36c88a165963a0d25b8312400191b394140e036b4f8041cbffa1de0c91c75"
+  },
+  "cost": {
+    "tokens_in": 1400000,
+    "tokens_out": 12000,
+    "usd_micros": 1820000
+  }
+}

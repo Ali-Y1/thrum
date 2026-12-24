@@ -9,7 +9,11 @@ use thrum_lifecycle::{ActorKind, Budget, Effort, Outcome, State, StationKind, Wa
 use url::Url;
 use uuid::Uuid;
 
-use crate::{AutoFix, DecisionMade, FileRef, ItemKey, Link, Sha256, v2};
+use crate::{
+    AutoFix, DecisionMade, FEATURE_MAP_MAX_CHARS, FileRef, FindingError, ItemKey, JobDoctor,
+    JobFeatureMap, JobFeatures, LastReview, Link, MAX_PULL_READS, Sha256, check_findings,
+    is_commit, v2,
+};
 
 /// The job format a [`Job`] is read from and written as: `job/v2` or `job/v3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -433,6 +437,21 @@ pub struct Job {
     /// The org's and its project's root context (`v3`), when staff keep one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<RootContext>,
+    /// The item's project's feature map (`v3`), for verify, spec, plan and
+    /// build, when the project keeps one: how to reach each screen of its app, what it shows,
+    /// the actions that lead from it and the flows through them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_map: Option<JobFeatureMap>,
+    /// The project's features (`v3`), for verify, spec, plan and build, when its
+    /// repositories define some: the ones the item's approved spec names in full (before a
+    /// spec, plan and spec get the ones most like the item), a line for each other one, and
+    /// for verify the repositories' indexes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<JobFeatures>,
+    /// What the doctor checks before verify drives anything (`v3`): the deployed
+    /// commit of each repository with a merged pull request of the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doctor: Option<JobDoctor>,
     /// What staff decided on the item, oldest first: the decisions its stations
     /// asked and staff answered, a part's parent's included. They stand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -451,6 +470,29 @@ pub struct Job {
     /// elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_fix: Option<AutoFix>,
+    /// A review of a fix round, `auto_fix.rounds` 1 or more: what the review that
+    /// sent the item back to Build found and the heads it read. Absent elsewhere, and when the
+    /// board has neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_review: Option<LastReview>,
+    /// A build in a project with `agent_resolves_conflicts`: when the runner merges
+    /// the branch's target in (or the branch's own moved head, on pushing) and the merge
+    /// conflicts in no contract file, the build's agent resolves it with a merge commit. Off
+    /// elsewhere: a person resolves every conflict.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_resolves_conflicts: bool,
+    /// A build sent back to fix work built outside the board: the item
+    /// has no approved spec, links the pull request that carries its work, and the job's
+    /// feedback says what to fix (the review's findings, or a person's reason for the move).
+    /// The build writes no spec file and works from the feedback on the item's branch as the
+    /// remote has it. Off elsewhere: a build without an approved spec is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_without_spec: bool,
+    /// The artifact of this station's last run on the item, which stopped at its budget: this run
+    /// carries on from it, with a larger budget, and is told what it had
+    /// done. One of the readable artifacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<Uuid>,
     pub scopes: BTreeSet<Scope>,
     pub budget: Budget,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -495,6 +537,14 @@ impl Serialize for Job {
 pub enum JobError {
     #[error("{0} is longer than {CONTEXT_MAX_CHARS} characters")]
     ContextTooLong(&'static str),
+    #[error("feature_map is {0} characters; at most {FEATURE_MAP_MAX_CHARS}")]
+    FeatureMapTooLong(usize),
+    #[error("feature_map names {0} more than once")]
+    FeatureMapRepeats(String),
+    #[error("{0}")]
+    Features(String),
+    #[error("{0}")]
+    Doctor(String),
     #[error("a related item's excerpt is longer than {EXCERPT_MAX_CHARS} characters")]
     ExcerptTooLong,
     #[error("the deadline is not after issued_at")]
@@ -529,11 +579,35 @@ pub enum JobError {
     StackPlace(ItemKey),
     #[error("only a review job carries auto_fix")]
     AutoFixOutsideReview,
+    #[error("only a build job carries agent_resolves_conflicts")]
+    ResolvesConflictsOutsideBuild,
+    #[error("only a build job carries fix_without_spec")]
+    FixWithoutSpecOutsideBuild,
+    #[error("fix_without_spec on a job with an approved spec: the build implements that")]
+    FixWithoutSpecHasSpec,
+    #[error("fix_without_spec without feedback: nothing says what to fix")]
+    FixWithoutSpecNoFeedback,
+    #[error("fix_without_spec on an item that links no pull request: there is no work to fix")]
+    FixWithoutSpecNoPullRequest,
+    #[error("the run it continues, artifact {0}, is not readable")]
+    ContinuesNotReadable(Uuid),
     #[error(
         "auto_fix: {}/{} rounds; a project allows at least one, and no review has more",
         .0.rounds, .0.max_rounds
     )]
     AutoFixRounds(AutoFix),
+    #[error("only a review job of a fix round (auto_fix.rounds 1 or more) carries last_review")]
+    LastReviewOutOfPlace,
+    #[error("last_review head {0}: head_sha {1:?} is no commit (40 or 64 lowercase hex digits)")]
+    LastReviewBadSha(u32, String),
+    #[error("last_review: {0}")]
+    LastReviewFinding(FindingError),
+    #[error("last_review lists at most {MAX_PULL_READS} heads")]
+    LastReviewTooManyHeads,
+    #[error("last_review head {0}: its repository is empty")]
+    LastReviewHeadNoRepository(u32),
+    #[error("last_review head {0}: its pull request has a head already")]
+    LastReviewHeadTwice(u32),
     #[error("{0} is not part of job/v2; write job/v3")]
     NotInV2(&'static str),
     #[error("{0} is a part's key: an epic and its members are items")]
@@ -578,6 +652,45 @@ impl Job {
                 }
                 if text.chars().count() > CONTEXT_MAX_CHARS {
                     errors.push(JobError::ContextTooLong(field));
+                }
+            }
+        }
+        if let Some(m) = &self.feature_map {
+            if m.is_empty() {
+                errors.push(JobError::Empty("feature_map"));
+            }
+            let chars = m.chars();
+            if chars > FEATURE_MAP_MAX_CHARS {
+                errors.push(JobError::FeatureMapTooLong(chars));
+            }
+            for slug in m.repeated() {
+                errors.push(JobError::FeatureMapRepeats(slug.to_owned()));
+            }
+        }
+        if let Some(f) = &self.features {
+            errors.extend(f.problems().into_iter().map(JobError::Features));
+        }
+        if let Some(d) = &self.doctor {
+            if self.station.kind != StationKind::Verify {
+                errors.push(JobError::Doctor(
+                    "only a verify job carries a doctor".to_owned(),
+                ));
+            }
+            if d.checks.is_empty() {
+                errors.push(JobError::Empty("doctor"));
+            }
+            for c in &d.checks {
+                if c.merges.is_empty() {
+                    errors.push(JobError::Doctor(format!(
+                        "doctor: {} has no merge to check",
+                        c.repository
+                    )));
+                }
+                if !crate::doctor::is_pointer(&c.pointer) {
+                    errors.push(JobError::Doctor(format!(
+                        "doctor: {:?} is not a JSON pointer",
+                        c.pointer
+                    )));
                 }
             }
         }
@@ -685,6 +798,34 @@ impl Job {
                 errors.push(JobError::AutoFixRounds(fix));
             }
         }
+        self.check_last_review(&mut errors);
+        if self.agent_resolves_conflicts && self.station.kind != StationKind::Build {
+            errors.push(JobError::ResolvesConflictsOutsideBuild);
+        }
+        if self.fix_without_spec {
+            if self.station.kind != StationKind::Build {
+                errors.push(JobError::FixWithoutSpecOutsideBuild);
+            }
+            if self.approved.contains_key(&StationKind::Spec) {
+                errors.push(JobError::FixWithoutSpecHasSpec);
+            }
+            if self.feedback.is_none() {
+                errors.push(JobError::FixWithoutSpecNoFeedback);
+            }
+            if !self
+                .item
+                .links
+                .iter()
+                .any(|l| l.kind == crate::LinkKind::PullRequest)
+            {
+                errors.push(JobError::FixWithoutSpecNoPullRequest);
+            }
+        }
+        if let Some(stopped) = self.continues {
+            if !self.readable_artifacts.contains(&stopped) {
+                errors.push(JobError::ContinuesNotReadable(stopped));
+            }
+        }
         if self.schema == JobSchema::V2 {
             errors.extend(self.not_in_v2().into_iter().map(JobError::NotInV2));
         }
@@ -697,9 +838,10 @@ impl Job {
 
     /// What this job holds that `job/v2` cannot carry, by field: a part key, a repository's
     /// `base`, the item's `branch`, a part's stack place or `behind`, a `stack` wait,
-    /// `station.chosen_by`, `station.capped`, `decisions`, `epic`, `follows_up`, `auto_fix`.
-    /// Empty for every
-    /// job read from `v2`.
+    /// `station.chosen_by`, `station.capped`, `decisions`, `epic`, `follows_up`, `auto_fix`,
+    /// `last_review`, `agent_resolves_conflicts`, `fix_without_spec`, `continues`, `feature_map`, `features`,
+    /// `doctor`. Empty for
+    /// every job read from `v2`.
     pub fn not_in_v2(&self) -> Vec<&'static str> {
         let i = &self.item;
         let part_of = i.part_of.as_ref();
@@ -746,6 +888,9 @@ impl Job {
                 self.related.iter().any(|r| r.excerpt.is_some()),
             ),
             ("context", self.context.is_some()),
+            ("feature_map", self.feature_map.is_some()),
+            ("features", self.features.is_some()),
+            ("doctor", self.doctor.is_some()),
             (
                 "item.repositories[].base",
                 i.repositories.iter().any(|r| r.base.is_some()),
@@ -757,12 +902,52 @@ impl Job {
             ("epic", self.epic.is_some()),
             ("follows_up", self.follows_up.is_some()),
             ("auto_fix", self.auto_fix.is_some()),
+            ("last_review", self.last_review.is_some()),
+            ("agent_resolves_conflicts", self.agent_resolves_conflicts),
+            ("fix_without_spec", self.fix_without_spec),
+            ("continues", self.continues.is_some()),
         ] {
             if present {
                 fields.push(field);
             }
         }
         fields
+    }
+
+    /// `last_review` rides on a review of a fix round only, holds a finding or a head, and its
+    /// findings and heads are well formed.
+    fn check_last_review(&self, errors: &mut Vec<JobError>) {
+        let Some(last) = &self.last_review else {
+            return;
+        };
+        let in_round = self.station.kind == StationKind::Review
+            && self.auto_fix.is_some_and(|f| f.rounds >= 1);
+        if !in_round {
+            errors.push(JobError::LastReviewOutOfPlace);
+        }
+        if last.findings.is_empty() && last.heads.is_empty() {
+            errors.push(JobError::Empty("last_review"));
+        }
+        errors.extend(
+            check_findings(&last.findings)
+                .into_iter()
+                .map(JobError::LastReviewFinding),
+        );
+        if last.heads.len() > MAX_PULL_READS {
+            errors.push(JobError::LastReviewTooManyHeads);
+        }
+        for (i, head) in last.heads.iter().enumerate() {
+            let n = i as u32 + 1;
+            if head.repository.trim().is_empty() {
+                errors.push(JobError::LastReviewHeadNoRepository(n));
+            }
+            if !is_commit(&head.head_sha) {
+                errors.push(JobError::LastReviewBadSha(n, head.head_sha.clone()));
+            }
+            if last.heads[..i].iter().any(|h| h.url == head.url) {
+                errors.push(JobError::LastReviewHeadTwice(n));
+            }
+        }
     }
 
     /// A part key names its place: the job's item `AC-12.1` is part 1 of `AC-12`, and the

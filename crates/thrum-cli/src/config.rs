@@ -94,7 +94,7 @@ impl Config {
             .unwrap_or_else(|| home.join(".config/thrum/cli.json"))
     }
 
-    /// The sign-in, from `$THRUM_CONFIG` or `~/.config/thrum/cli.json`.
+    /// The sign-in.
     ///
     /// `THRUM_TOKEN` (with `THRUM_URL`) wins over both: thrumctl then acts with that token, as a
     /// chat turn's agent does with its chat's.

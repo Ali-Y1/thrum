@@ -4,6 +4,10 @@
   "description": "What a runner is handed: one station on one item, in the column the item stands in, with what it may read and spend. A runner answers with exactly one artifact.",
   "type": "object",
   "properties": {
+    "agent_resolves_conflicts": {
+      "description": "A build in a project with `agent_resolves_conflicts`: when the runner merges\nthe branch's target in (or the branch's own moved head, on pushing) and the merge\nconflicts in no contract file, the build's agent resolves it with a merge commit. Off\nelsewhere: a person resolves every conflict.",
+      "type": "boolean"
+    },
     "approved": {
       "description": "The artifacts a person approved on the way here, by station: the plan an item was\naccepted on, the spec it was specified on. Each is also readable.",
       "type": "object",
@@ -41,6 +45,14 @@
         }
       ]
     },
+    "continues": {
+      "description": "The artifact of this station's last run on the item, which stopped at its budget: this run\ncarries on from it, with a larger budget, and is told what it had\ndone. One of the readable artifacts.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
     "conversation": {
       "description": "The item's conversation as it stands at the lease: triage talks in it, every other\nstation reads it (the rulings people made there, their screenshots).",
       "anyOf": [
@@ -63,11 +75,44 @@
         "$ref": "#/$defs/DecisionMade"
       }
     },
+    "doctor": {
+      "description": "What the doctor checks before verify drives anything (`v3`): the deployed\ncommit of each repository with a merged pull request of the item.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobDoctor"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "epic": {
       "description": "The epic the item belongs to, a part's item's for a part: the goal it\nserves and the other items working towards it. Context for plan and spec.",
       "anyOf": [
         {
           "$ref": "#/$defs/EpicContext"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "feature_map": {
+      "description": "The item's project's feature map (`v3`), for verify, spec, plan and\nbuild, when the project keeps one: how to reach each screen of its app, what it shows,\nthe actions that lead from it and the flows through them.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobFeatureMap"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "features": {
+      "description": "The project's features (`v3`), for verify, spec, plan and build, when its\nrepositories define some: the ones the item's approved spec names in full (before a\nspec, plan and spec get the ones most like the item), a line for each other one, and\nfor verify the repositories' indexes.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobFeatures"
         },
         {
           "type": "null"
@@ -80,6 +125,10 @@
         "string",
         "null"
       ]
+    },
+    "fix_without_spec": {
+      "description": "A build sent back to fix work built outside the board: the item\nhas no approved spec, links the pull request that carries its work, and the job's\nfeedback says what to fix (the review's findings, or a person's reason for the move).\nThe build writes no spec file and works from the feedback on the item's branch as the\nremote has it. Off elsewhere: a build without an approved spec is refused.",
+      "type": "boolean"
     },
     "follows_up": {
       "description": "The item this one follows up, a part's item's for a part: what shipped, and\nthe problem found with it since. Context for every station, triage, plan and spec\nfirst.",
@@ -102,6 +151,17 @@
     },
     "item": {
       "$ref": "#/$defs/ItemSnapshot"
+    },
+    "last_review": {
+      "description": "A review of a fix round, `auto_fix.rounds` 1 or more: what the review that\nsent the item back to Build found and the heads it read. Absent elsewhere, and when the\nboard has neither.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LastReview"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "readable_artifacts": {
       "description": "Earlier artifacts the station may read.",
@@ -159,6 +219,43 @@
     "deadline"
   ],
   "$defs": {
+    "ActionKind": {
+      "description": "The control an action is.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "tab",
+            "link"
+          ]
+        },
+        {
+          "description": "An entry of the app's menu.",
+          "type": "string",
+          "const": "menu"
+        },
+        {
+          "description": "A button: what a label alone is taken for.",
+          "type": "string",
+          "const": "button"
+        },
+        {
+          "description": "A tile or card that is clicked.",
+          "type": "string",
+          "const": "tile"
+        },
+        {
+          "description": "A row of a list, opened.",
+          "type": "string",
+          "const": "row"
+        },
+        {
+          "description": "A keyboard shortcut: its label is the keys.",
+          "type": "string",
+          "const": "shortcut"
+        }
+      ]
+    },
     "ActorKind": {
       "description": "Who causes a move. The first three are people; an agent is a station running on a\nrunner; the forge is a GitHub event (branch pushed, pull request opened or merged,\nrelease published).",
       "oneOf": [
@@ -187,6 +284,23 @@
           "type": "string",
           "const": "forge"
         }
+      ]
+    },
+    "ApiCall": {
+      "description": "An API call a screen makes, by its path with the ids as placeholders\n(`/api/v1/invoices/{id}`), never a query string.",
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/HttpMethod"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "path"
       ]
     },
     "AutoFix": {
@@ -337,6 +451,66 @@
         "answer"
       ]
     },
+    "DoctorCheck": {
+      "description": "One repository the doctor checks.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "What the app is called in \"stage runs 372c9eb\".",
+          "type": "string"
+        },
+        "merges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoctorMerge"
+          }
+        },
+        "pointer": {
+          "description": "The JSON pointer (RFC 6901) to that commit in the answer: `/git_sha`.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository of the project, by its name.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The address that answers JSON with the commit the app runs.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "url",
+        "pointer",
+        "label",
+        "merges"
+      ]
+    },
+    "DoctorMerge": {
+      "description": "One merged pull request of the item.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "How staff name it: the repository's name and its number, `api#12`.",
+          "type": "string"
+        },
+        "pull": {
+          "description": "The pull request's address.",
+          "type": "string"
+        },
+        "sha": {
+          "description": "Its merge commit.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pull",
+        "name",
+        "sha"
+      ]
+    },
     "Effort": {
       "description": "How hard the agent thinks: Claude Code's effort levels.",
       "type": "string",
@@ -416,6 +590,73 @@
         "text"
       ]
     },
+    "FeatureChangeKind": {
+      "description": "What a spec's change does to a feature.",
+      "oneOf": [
+        {
+          "description": "It adds the feature (build writes its file).",
+          "type": "string",
+          "const": "add"
+        },
+        {
+          "description": "It changes what the feature does (build updates its file).",
+          "type": "string",
+          "const": "change"
+        },
+        {
+          "description": "It removes the feature (build removes its file; verify does not drive it).",
+          "type": "string",
+          "const": "remove"
+        },
+        {
+          "description": "It relies on the feature as it is (verify proves it still works).",
+          "type": "string",
+          "const": "uses"
+        }
+      ]
+    },
+    "FeatureIndexText": {
+      "description": "A repository's index (`README.md`): its baseline preconditions, driving conventions and\nproof rules.",
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "text"
+      ]
+    },
+    "FeatureLine": {
+      "description": "A feature a job names in a line.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "id",
+        "title",
+        "area"
+      ]
+    },
     "FileRef": {
       "description": "An attached file: a screenshot, a log, a report. The bytes live in object storage,\naddressed by the digest.",
       "type": "object",
@@ -441,6 +682,68 @@
         "media_type",
         "sha256",
         "bytes"
+      ]
+    },
+    "Finding": {
+      "description": "One problem the review found.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The file, relative to the repository's root.",
+          "type": "string"
+        },
+        "fix": {
+          "description": "The change that fixes it.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line in the pull request's version of the file, from 1; absent for a finding about\nthe whole file.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "locations": {
+          "description": "The other places of the same problem, in the same repository: what a search\nfor the same pattern found beyond `file` and `line`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Location"
+          }
+        },
+        "problem": {
+          "description": "What is wrong, with a concrete failure: the inputs and the wrong result.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository it is in, by its name in the org; needed only when the item has pull\nrequests in more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "verification": {
+          "description": "What the runner's verifier made of a blocking or major finding; absent on an\nadvice finding, one past the verifier's cap and every finding of a person's session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Verification"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "file",
+        "problem",
+        "fix"
       ]
     },
     "FollowsUp": {
@@ -494,6 +797,17 @@
         "key",
         "title",
         "state"
+      ]
+    },
+    "HttpMethod": {
+      "description": "An HTTP method of an API call a screen makes.",
+      "type": "string",
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
       ]
     },
     "ItemKey": {
@@ -609,11 +923,201 @@
         "body"
       ]
     },
+    "JobDoctor": {
+      "description": "What the doctor checks before verify (`job/v3`).",
+      "type": "object",
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoctorCheck"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checks"
+      ]
+    },
+    "JobFeature": {
+      "description": "A feature a job carries in full: its file, and what the item's spec said of it.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "type": "string"
+        },
+        "change": {
+          "description": "What the item's approved spec says its change does to it; none: the spec did not name\nit, it is like the item.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureChangeKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "last": {
+          "description": "Each sub-feature's last result, when a verify reported one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubFeatureLast"
+          }
+        },
+        "path": {
+          "description": "Its file, from the repository's root.",
+          "type": "string"
+        },
+        "prove": {
+          "description": "The sub-features verify proves, by their IDs: the ones the spec names, else all; none\nfor a feature the change removes or the spec did not name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "repository": {
+          "description": "The repository of the project that defines it, by its name.",
+          "type": "string"
+        },
+        "sha": {
+          "description": "The default branch's commit the board read it at.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The file's whole text.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "id",
+        "title",
+        "area",
+        "path",
+        "sha",
+        "text"
+      ]
+    },
+    "JobFeatureMap": {
+      "description": "The project's feature map as a job carries it (`job/v3`): its version,\nthe entries and flows most relevant to the item in full, and a line for each other one,\nwithin [`FEATURE_MAP_MAX_CHARS`]. At least one entry, flow or line.",
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MapEntry"
+          }
+        },
+        "flow_index": {
+          "description": "A line for each flow not carried in full.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MapFlowLine"
+          }
+        },
+        "flows": {
+          "description": "The flows in full.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MapFlow"
+          }
+        },
+        "index": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MapIndexEntry"
+          }
+        },
+        "omitted": {
+          "description": "Entries and flows left out for the size.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "version": {
+          "description": "The map's version when the job was leased: it grows with every change.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ]
+    },
+    "JobFeatures": {
+      "description": "The project's features as a job carries them (`job/v3`): the named ones in full,\na line for each other one, and for verify the repositories' indexes, within\n[`FEATURES_MAX_CHARS`]. At least one feature or line.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeatureLine"
+          }
+        },
+        "named": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobFeature"
+          }
+        },
+        "omitted": {
+          "description": "Features left out for the size.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "readme": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FeatureIndexText"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "JobSchema": {
       "description": "Tag of the job format.",
       "type": "string",
       "enum": [
         "job/v3"
+      ]
+    },
+    "LastReview": {
+      "description": "What the review that sent the item back to Build found and read, as the next\nreview job of the fix round carries it: the next review gives each finding a status and\nreviews for new ones only what changed since the heads.",
+      "type": "object",
+      "properties": {
+        "artifact_id": {
+          "description": "That review's artifact.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "findings": {
+          "description": "Its findings in order, every severity, without those its verifier rejected; the next\nreview's `previous_findings` number them from 1.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
+        "heads": {
+          "description": "The head of each pull request it read; absent for a review answered from a person's\nsession, which records none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewedHead"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "artifact_id"
       ]
     },
     "Link": {
@@ -648,6 +1152,365 @@
         "release",
         "item",
         "other"
+      ]
+    },
+    "Location": {
+      "description": "Another place of a finding's problem.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The file, relative to the repository's root.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line, from 1; absent for the whole file.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ]
+    },
+    "MapAction": {
+      "description": "One action of a screen as the map holds it and a job carries it: the control, where it\nleads and whether it changes data. On the wire, an action nothing more is known of than its\nlabel is the label alone (`\"Export\"`), as an older `job/v3` carried every action.",
+      "anyOf": [
+        {
+          "description": "An action nothing more is known of than its label: a button, seen.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/MapActionDetail"
+        }
+      ]
+    },
+    "MapActionDetail": {
+      "description": "An action of a screen with where it leads.",
+      "type": "object",
+      "properties": {
+        "changes_data": {
+          "description": "It saves, submits, deletes, approves, sends or otherwise changes data.",
+          "type": "boolean"
+        },
+        "condition": {
+          "description": "What a person must know before it works.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/ActionKind"
+        },
+        "label": {
+          "description": "The control's label as the app shows it.",
+          "type": "string"
+        },
+        "stale_reason": {
+          "description": "Why it is stale: what the run that tried it found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "The state it leaves that screen in, named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/MapStatus"
+        },
+        "to": {
+          "description": "The entry it leads to, by its slug; left out when it stays on its screen, or nobody\ntook it yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ]
+    },
+    "MapEntry": {
+      "description": "One screen of the project's map as a job carries it in full.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "What can be done there, and where each leads: a label alone, or the action in full.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MapAction"
+          }
+        },
+        "api": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiCall"
+          }
+        },
+        "area": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "What it is; a page when left out.",
+          "$ref": "#/$defs/ScreenKind"
+        },
+        "menu": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "description": "The entry it lives in, by its slug.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seen_at": {
+          "description": "When a run last reached it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "seen_by": {
+          "description": "Which run: the item whose verify saw it (`AC-12`), or `survey`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shortcuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Shortcut"
+          }
+        },
+        "slug": {
+          "type": "string"
+        },
+        "stale_reason": {
+          "description": "Why it is stale: what the run that could not reach it found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/MapStatus"
+        },
+        "step": {
+          "description": "How it is reached from its parent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "description": "Its path from the app's base address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "title",
+        "status"
+      ]
+    },
+    "MapFlow": {
+      "description": "A flow of the project's map as a job carries it in full: a named path through\nthe map's actions.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string"
+        },
+        "status": {
+          "description": "`stale` when one of its steps no longer holds.",
+          "$ref": "#/$defs/MapStatus"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MapFlowStep"
+          }
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "walked_at": {
+          "description": "When a run last walked it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "walked_by": {
+          "description": "For which item: the one whose verify walked it (`AC-12`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "title",
+        "steps",
+        "status"
+      ]
+    },
+    "MapFlowLine": {
+      "description": "A flow of the project's map as a job names it without its steps.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MapStatus"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "title",
+        "status"
+      ]
+    },
+    "MapFlowStep": {
+      "description": "One step of a flow as a job carries it.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "The action of that screen it takes, by its label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "description": "The screen the step happens on, by its slug.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What is done when no action of the map is taken, or what to mind while taking it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale": {
+          "description": "Why the step no longer holds: its screen or its action is stale, or gone from the map.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ]
+    },
+    "MapIndexEntry": {
+      "description": "One screen of the project's map as a job's index names it: the entries a job does not carry\nin full.",
+      "type": "object",
+      "properties": {
+        "parent": {
+          "description": "The entry it lives in, by its slug.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slug": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MapStatus"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "title",
+        "status"
+      ]
+    },
+    "MapStatus": {
+      "description": "Whether a screen is reached as its entry describes it.",
+      "oneOf": [
+        {
+          "description": "The last run that looked reached it as described.",
+          "type": "string",
+          "const": "seen"
+        },
+        {
+          "description": "A run could not reach it as described, or staff marked it so.",
+          "type": "string",
+          "const": "stale"
+        }
       ]
     },
     "Message": {
@@ -900,6 +1763,31 @@
         "url"
       ]
     },
+    "ReviewedHead": {
+      "description": "The commit a review read of one pull request.",
+      "type": "object",
+      "properties": {
+        "head_sha": {
+          "description": "40 (or 64) lowercase hexadecimal characters.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository's name in the org.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The pull request, as the item links it.",
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "repository",
+        "head_sha"
+      ]
+    },
     "RootContext": {
       "description": "What staff keep for every station of an org: the org's root context and the\nitem's project's, each lean Markdown (who the org is, what is active, the rulings, the\ntraps). At least one is set.",
       "type": "object",
@@ -942,10 +1830,84 @@
         }
       ]
     },
+    "ScreenKind": {
+      "description": "What a screen is: a page of its own, or something inside another screen.",
+      "oneOf": [
+        {
+          "description": "A screen with a path of its own: a list, a report, a dashboard.",
+          "type": "string",
+          "const": "page"
+        },
+        {
+          "description": "One row of a list opened: its path holds the row's id as `{id}`.",
+          "type": "string",
+          "const": "record"
+        },
+        {
+          "description": "A tab of its parent.",
+          "type": "string",
+          "const": "tab"
+        },
+        {
+          "description": "A dialog opened over its parent.",
+          "type": "string",
+          "const": "dialog"
+        },
+        {
+          "description": "A form or a panel inside its parent: an item form, a side panel.",
+          "type": "string",
+          "const": "form"
+        }
+      ]
+    },
+    "Severity": {
+      "description": "How much a finding matters.",
+      "oneOf": [
+        {
+          "description": "Wrong, unsafe or losing data: it must not be merged as it is.",
+          "type": "string",
+          "const": "blocking"
+        },
+        {
+          "description": "A real defect or a broken rule of the repository; fixed before the merge.",
+          "type": "string",
+          "const": "major"
+        },
+        {
+          "description": "Worth changing, not worth holding the merge for.",
+          "type": "string",
+          "const": "minor"
+        },
+        {
+          "description": "Taste: naming, wording, layout.",
+          "type": "string",
+          "const": "nit"
+        }
+      ]
+    },
     "Sha256": {
       "description": "A SHA-256 digest, 64 lowercase hex characters.",
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "Shortcut": {
+      "description": "A keyboard shortcut of a screen.",
+      "type": "object",
+      "properties": {
+        "does": {
+          "description": "What they do: `save the invoice`.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "As a person presses them: `Ctrl+S`, `g i`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "keys",
+        "does"
+      ]
     },
     "StackPlace": {
       "description": "A part's place among its parent's parts that change the same repository, in number\norder: `index` from 1, of `size`. Part 3 of an item whose parts 1 and 3 change\n`api` is `{ index: 2, size: 2 }`, titled `[api 2/2]`.",
@@ -1120,6 +2082,98 @@
         "name",
         "version",
         "instructions"
+      ]
+    },
+    "SubFeatureLast": {
+      "description": "A sub-feature's last result, as a job carries it.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "id": {
+          "type": "string"
+        },
+        "item": {
+          "description": "The item whose verify reported it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/SubFeatureStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "at"
+      ]
+    },
+    "SubFeatureStatus": {
+      "description": "What a run found of one sub-feature.",
+      "oneOf": [
+        {
+          "description": "Driven through every entry point, with evidence that it works.",
+          "type": "string",
+          "const": "proved"
+        },
+        {
+          "description": "Driven, and it does not work: what a person saw.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "It could not be reached: the unmet precondition and the route tried.",
+          "type": "string",
+          "const": "unreachable"
+        },
+        {
+          "description": "Not driven.",
+          "type": "string",
+          "const": "not_run"
+        }
+      ]
+    },
+    "Verification": {
+      "description": "A verifier's answer on one finding, with its evidence.",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "description": "One to three sentences of evidence; starts with `Not verified:` when the verifier could\nnot answer.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/VerifyResult"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "reason"
+      ]
+    },
+    "VerifyResult": {
+      "description": "What a verifier that saw only the code and the finding answered.",
+      "oneOf": [
+        {
+          "description": "The code shows the failure the finding states.",
+          "type": "string",
+          "const": "confirmed"
+        },
+        {
+          "description": "The code alone settles neither way, or the verifier could not run.",
+          "type": "string",
+          "const": "plausible"
+        },
+        {
+          "description": "The code shows the failure cannot happen, or the rule cited does not apply.",
+          "type": "string",
+          "const": "rejected"
+        }
       ]
     },
     "Wait": {

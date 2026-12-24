@@ -3,3 +3,7 @@ Copyright 2026 Ali Youssef
 
 This product includes software developed by others; `scripts/third-party-licenses.sh` lists the
 dependencies of a release and their licenses.
+
+The skills `create-verification-skill` and `maintain-verification-skill` in `plugins/thrum/skills`
+are adapted from pstack by Lauren Tan (github.com/cursor/plugins, `harness/pstack`), under the MIT
+License; its notice is in `plugins/thrum/skills/pstack-LICENSE`.

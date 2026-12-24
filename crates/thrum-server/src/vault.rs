@@ -125,7 +125,8 @@ impl<'a> Keys<'a> {
 }
 
 /// What a sealed value is bound to: its org, its project (or none) and its name. The label
-/// keeps the tool's first name: every stored value is bound to it, so it never changes.
+/// keeps the name the tool had when secrets were first sealed: every stored value is
+/// bound to it, so it never changes.
 pub fn aad(org_id: Uuid, project_id: Option<Uuid>, name: &str) -> String {
     let project = project_id.map_or_else(|| "-".to_owned(), |p| p.to_string());
     format!("cairn-secret/v1\n{org_id}\n{project}\n{name}")
@@ -239,6 +240,12 @@ pub async fn org_event(
 #[serde(transparent)]
 pub struct Env(pub BTreeMap<String, String>);
 
+impl Env {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl std::fmt::Debug for Env {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_set().entries(self.0.keys()).finish()
@@ -276,6 +283,74 @@ pub async fn deliver(
     .bind(job_id)
     .fetch_one(&mut *conn)
     .await?;
+    let person = matches!(holder, Holder::Person(_));
+    let (env, withheld) = open_for(conn, keys, org_id, project_id, &station, person).await?;
+    let (by, to) = match holder {
+        Holder::Runner(id) => (By::Board, json!({ "runner": runner_name(conn, id).await? })),
+        Holder::Person(id) => (By::Staff(id), json!({ "session": id })),
+    };
+    let about = json!({ "job_id": job_id, "item": item_key, "station": station, "to": to });
+    record(conn, keys, org_id, by, about, &env, &withheld).await?;
+    Ok(Env(env))
+}
+
+/// The secrets a feature map's survey of project `project_id` receives: the ones
+/// granted to the verify station, whose browser and sign-in it uses, as [`deliver`] gives a
+/// verify job; each delivery an org event naming the survey.
+pub async fn deliver_survey(
+    conn: &mut PgConnection,
+    keys: Keys<'_>,
+    org_id: Uuid,
+    project_id: Uuid,
+    survey_id: Uuid,
+    runner_id: Uuid,
+) -> AppResult<Env> {
+    let station = StationKind::Verify.as_str();
+    let (env, withheld) = open_for(conn, keys, org_id, project_id, station, false).await?;
+    let about = json!({
+        "survey_id": survey_id, "station": station,
+        "to": { "runner": runner_name(conn, runner_id).await? },
+    });
+    record(conn, keys, org_id, By::Board, about, &env, &withheld).await?;
+    Ok(Env(env))
+}
+
+/// The secrets granted to verify of org `org_id` and its project, for a board task that reaches
+/// stage as verify does (an upkeep); `about` names it in the delivery's event.
+pub async fn deliver_task(
+    conn: &mut PgConnection,
+    keys: Keys<'_>,
+    org_id: Uuid,
+    project_id: Uuid,
+    mut about: Value,
+    runner_id: Uuid,
+) -> AppResult<Env> {
+    let station = StationKind::Verify.as_str();
+    let (env, withheld) = open_for(conn, keys, org_id, project_id, station, false).await?;
+    about["station"] = json!(station);
+    about["to"] = json!({ "runner": runner_name(conn, runner_id).await? });
+    record(conn, keys, org_id, By::Board, about, &env, &withheld).await?;
+    Ok(Env(env))
+}
+
+async fn runner_name(conn: &mut PgConnection, id: Uuid) -> AppResult<String> {
+    Ok(sqlx::query_scalar("SELECT name FROM runners WHERE id = $1")
+        .bind(id)
+        .fetch_one(conn)
+        .await?)
+}
+
+/// The values of the secrets of org `org_id` or its project `project_id` (the project's wins)
+/// that name `station`, a person's session's only when staff let sessions have them; and the
+/// names that did not open.
+async fn open_for(
+    conn: &mut PgConnection,
+    keys: Keys<'_>,
+    org_id: Uuid,
+    project_id: Uuid,
+    station: &str,
+    person: bool,
+) -> AppResult<(BTreeMap<String, String>, Vec<String>)> {
     let rows: Vec<Sealed> = sqlx::query_as(
         "SELECT name, project_id, ciphertext, nonce, key_id, stations, sessions FROM secrets \
          WHERE org_id = $1 AND (project_id IS NULL OR project_id = $2) \
@@ -285,7 +360,6 @@ pub async fn deliver(
     .bind(project_id)
     .fetch_all(&mut *conn)
     .await?;
-    let person = matches!(holder, Holder::Person(_));
     let mut env = BTreeMap::new();
     let mut withheld = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -294,7 +368,9 @@ pub async fn deliver(
         if !seen.insert(row.name.clone()) {
             continue;
         }
-        if is_board_own(&row.name) || !row.stations.contains(&station) || (person && !row.sessions)
+        if is_board_own(&row.name)
+            || !row.stations.iter().any(|s| s == station)
+            || (person && !row.sessions)
         {
             continue;
         }
@@ -311,57 +387,56 @@ pub async fn deliver(
             None => withheld.push(row.name),
         }
     }
-    let (by, to) = match holder {
-        Holder::Runner(id) => {
-            let name: String = sqlx::query_scalar("SELECT name FROM runners WHERE id = $1")
-                .bind(id)
-                .fetch_one(&mut *conn)
-                .await?;
-            (By::Board, json!({ "runner": name }))
-        }
-        Holder::Person(id) => (By::Staff(id), json!({ "session": id })),
-    };
+    Ok((env, withheld))
+}
+
+/// The org events of one delivery: what was delivered, and what was held back.
+async fn record(
+    conn: &mut PgConnection,
+    keys: Keys<'_>,
+    org_id: Uuid,
+    by: By,
+    about: Value,
+    env: &BTreeMap<String, String>,
+    withheld: &[String],
+) -> AppResult<()> {
     if !env.is_empty() {
         let names: Vec<&String> = env.keys().collect();
-        org_event(
-            conn,
-            org_id,
-            "secrets_delivered",
-            by,
-            json!({ "job_id": job_id, "item": item_key, "station": station, "to": to, "names": names }),
-        )
-        .await?;
+        let mut data = about.clone();
+        data["names"] = json!(names);
+        org_event(conn, org_id, "secrets_delivered", by, data).await?;
     }
     if !withheld.is_empty() {
-        tracing::warn!(%job_id, ?withheld, "secrets held back: the board's key is missing or changed");
+        tracing::warn!(
+            ?about,
+            ?withheld,
+            "secrets held back: the board's key is missing or changed"
+        );
         let reason = if keys.current.is_none() {
             format!("{KEY_ENV} is not set on the board's host")
         } else {
             "sealed with another key, or for another row".to_owned()
         };
-        org_event(
-            conn,
-            org_id,
-            "secrets_withheld",
-            by,
-            json!({ "job_id": job_id, "item": item_key, "station": station, "to": to,
-                    "names": withheld, "reason": reason }),
-        )
-        .await?;
+        let mut data = about;
+        data["names"] = json!(withheld);
+        data["reason"] = json!(reason);
+        org_event(conn, org_id, "secrets_withheld", by, data).await?;
     }
-    Ok(Env(env))
+    Ok(())
 }
 
 /// The values of the secrets `names` that connections may name: of org `org_id`, or
 /// of its project `project_id` (which wins over the org's of the same name), and only those
 /// staff marked for connections. The values that opened, and the names that did not (missing,
-/// not marked, or under a key the board does not have).
+/// not marked, or under a key the board does not have). For a person's session (`person`), only
+/// those staff let sessions have too.
 pub async fn open_names(
     conn: &mut PgConnection,
     keys: Keys<'_>,
     org_id: Uuid,
     project_id: Option<Uuid>,
     names: &[String],
+    person: bool,
 ) -> AppResult<(Env, Vec<String>)> {
     if names.is_empty() {
         return Ok((Env::default(), Vec::new()));
@@ -381,7 +456,7 @@ pub async fn open_names(
     let mut seen = std::collections::BTreeSet::new();
     for row in rows {
         // The project's row comes first; it shadows the org's of that name.
-        if !seen.insert(row.name.clone()) || is_board_own(&row.name) {
+        if !seen.insert(row.name.clone()) || is_board_own(&row.name) || (person && !row.sessions) {
             continue;
         }
         if let Some(value) = keys.open(

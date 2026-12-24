@@ -1,4 +1,5 @@
 //! `thrum-runner [options] [-- <agent command…>]`
+//! `thrum-runner eval-review --repo <checkout> [options] [-- <agent command…>]`
 //!
 //! Without an agent command it runs Claude Code: `claude -p --output-format json`.
 
@@ -54,7 +55,8 @@ struct Cli {
     #[arg(long, default_value_t = 25)]
     wait_seconds: u64,
     /// A command a building or checking agent may run, as Claude Code writes it
-    /// (`Bash(cargo test:*)`); repeat it. Without any, the usual build and test commands.
+    /// (`Bash(cargo test:*)`); repeat it. Without any, the usual build and test commands. Each
+    /// repository's own `.thrum/commands`, read from its default branch, stand beside these.
     #[arg(long = "allow")]
     allowed: Vec<String>,
     /// GitHub's API, where the build opens its draft pull requests.
@@ -90,6 +92,10 @@ struct Cli {
     /// a command runs on this host. Without it a run gets only connections reached over HTTP.
     #[arg(long, env = "THRUM_RUNNER_MCP_COMMANDS")]
     mcp_commands: bool,
+    /// The least free space, in MB, a run needs on the work directory's and the home
+    /// directory's file systems; below it the runner takes no job until there is.
+    #[arg(long, env = "THRUM_RUNNER_MIN_FREE_MB", default_value_t = 1024)]
+    min_free_mb: u64,
     /// The agent command; the prompt arrives on its standard input.
     #[arg(last = true)]
     agent: Vec<String>,
@@ -102,6 +108,17 @@ async fn main() -> anyhow::Result<()> {
     // config. Nothing may log to its output.
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return thrum_runner::mcp::serve(thrum_runner::mcp::ToolBoard::from_env()?).await;
+    }
+    // The review eval: its table goes to standard output, its log to standard error.
+    if std::env::args().nth(1).as_deref() == Some("eval-review") {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
+            )
+            .with_writer(std::io::stderr)
+            .init();
+        let code = thrum_runner::eval_review::main(std::env::args_os().skip(1)).await?;
+        std::process::exit(code);
     }
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -163,7 +180,13 @@ async fn main() -> anyhow::Result<()> {
         task_seconds: cli.task_seconds.max(1),
         routines: cli.routines,
         mcp_commands: cli.mcp_commands,
+        health: thrum_runner::health::Health::default(),
+        min_free_mb: cli.min_free_mb,
     };
+    // Whether it can work, before its first lease; a job asked by id skips it.
+    if cli.job.is_none() {
+        thrum_runner::report_start(&cfg).await;
+    }
     if cli.once || cli.job.is_some() {
         match run_once(&cfg, cli.job).await? {
             Outcome::Idle => std::process::exit(3),

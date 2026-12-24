@@ -1,0 +1,40 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000016",
+  "job": "0192f0a0-0000-7000-8000-000000000014",
+  "item": "EX-12.2",
+  "column": "build",
+  "step": 0,
+  "station": {
+    "kind": "build",
+    "name": "build",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-sonnet-5-5",
+    "settings": {
+      "effort": "low"
+    }
+  },
+  "started_at": "2026-10-20T10:00:05Z",
+  "finished_at": "2026-10-20T11:00:05Z",
+  "verdict": "error",
+  "summary": "The station could not finish; see the error.",
+  "body": "## Error\n\nthe agent ran past its budget of 3600 s and was stopped\n\n## Progress\n\n- api: 1 commit on the branch (`4f2a9c1 fix(statement): read the box width`), 2 files changed and not committed; kept for the next run at `refs/thrum/unfinished/thrum/ex-12.1`.\n",
+  "cause": "time_budget",
+  "inputs": {
+    "item_digest": "03e1b2a09481595b820af2916c9f3076085e6ef174a02a59aa501e4a265b36cb",
+    "artifacts": [
+      "0192f0a0-0000-7000-8000-00000000000c"
+    ]
+  },
+  "cost": {
+    "tokens_in": 2100000,
+    "tokens_out": 31000,
+    "usd_micros": 2950000
+  }
+}

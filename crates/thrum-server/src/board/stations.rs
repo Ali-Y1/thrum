@@ -9,12 +9,19 @@ use sqlx::PgConnection;
 use thrum_lifecycle::StationKind;
 use thrum_lifecycle::Verdict;
 use thrum_protocol::required_sections;
+pub use thrum_protocol::{asks_for_lessons, instructions, split_frontmatter};
 use uuid::Uuid;
 
 use crate::error::AppResult;
 
-/// Version of the built-in definitions; an artifact records it.
-pub const VERSION: &str = "1";
+/// The version of `kind`'s built-in definition, its frontmatter's `version`: it goes up when
+/// the text the agent reads changes, and an artifact records it.
+pub fn builtin_version(kind: StationKind) -> &'static str {
+    split_frontmatter(builtin(kind))
+        .0
+        .and_then(|front| front.lines().find_map(|l| l.strip_prefix("version:")))
+        .map_or("1", str::trim)
+}
 
 /// The built-in definition of `kind`.
 pub fn builtin(kind: StationKind) -> &'static str {
@@ -38,7 +45,7 @@ pub const MAX_DEFINITION_CHARS: usize = 20_000;
 /// A station's definition in an org: the built-in one, or the org's latest version.
 #[derive(Debug, Clone, Serialize)]
 pub struct Definition {
-    /// `1` for the built-in definition, `custom-<n>` for the org's version `n`.
+    /// The built-in definition's own (`1`, `2`, …), `custom-<n>` for the org's version `n`.
     pub version: String,
     pub body: String,
     pub custom: bool,
@@ -65,7 +72,7 @@ pub async fn definition(
             custom: true,
         },
         _ => Definition {
-            version: VERSION.to_owned(),
+            version: builtin_version(kind).to_owned(),
             body: builtin(kind).to_owned(),
             custom: false,
         },
@@ -139,10 +146,12 @@ pub struct Skill {
 }
 
 /// The parts of a job a station may declare it reads.
-pub const INPUTS: [&str; 11] = [
+pub const INPUTS: [&str; 13] = [
     "item",
     "conversation",
     "context",
+    "feature_map",
+    "features",
     "related",
     "lessons",
     "decisions",
@@ -152,20 +161,6 @@ pub const INPUTS: [&str; 11] = [
     "repositories",
     "feedback",
 ];
-
-/// The frontmatter of `text` and the body after it; `None` and the whole text when it has none.
-pub fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
-    let Some(rest) = text.strip_prefix("---\n") else {
-        return (None, text);
-    };
-    match rest.find("\n---\n") {
-        Some(end) => (Some(&rest[..end]), &rest[end + 5..]),
-        None => match rest.strip_suffix("\n---") {
-            Some(front) => (Some(front), ""),
-            None => (None, text),
-        },
-    }
-}
 
 /// The skill `frontmatter` declares, or every problem with it at once.
 pub fn parse_skill(frontmatter: &str) -> Result<Skill, Vec<String>> {
@@ -308,7 +303,7 @@ pub fn check_skill(kind: StationKind, skill: &Skill) -> Vec<String> {
 }
 
 /// The problems with an org's definition `text` of `kind`: none without frontmatter (a version
-/// saved before definitions had one), else its frontmatter's, all at once.
+/// saved by an older board), else its frontmatter's, all at once.
 pub fn definition_problems(kind: StationKind, text: &str) -> Vec<String> {
     match split_frontmatter(text) {
         (None, _) => Vec::new(),
@@ -323,58 +318,6 @@ pub fn definition_problems(kind: StationKind, text: &str) -> Vec<String> {
             problems
         }
     }
-}
-
-/// What a run of `kind` is told: its definition, the artifact sections it writes, the lessons
-/// staff accepted in this org, and the ask for a lesson when the run carries feedback.
-pub fn instructions(kind: StationKind, body: &str, lessons: &[String], feedback: bool) -> String {
-    let sections = |verdict| {
-        required_sections(kind, verdict)
-            .iter()
-            .map(|set| {
-                set.iter()
-                    .map(|s| format!("## {s}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .collect::<Vec<_>>()
-            .join(" or ")
-    };
-    // The frontmatter is the board's; the agent reads the text after it.
-    let body = split_frontmatter(body).1;
-    let mut text = format!(
-        "{}\n\nYour artifact's body is Markdown with these level-two sections:\n\
-         - verdict pass: {}\n- verdict fail: {}\n- verdict needs_human: {}\n- verdict error: {}\n",
-        body.trim(),
-        sections(Verdict::Pass),
-        sections(Verdict::Fail),
-        sections(Verdict::NeedsHuman),
-        sections(Verdict::Error),
-    );
-    if !lessons.is_empty() {
-        text.push_str(
-            "\n## Lessons from this org\n\nRules staff approved from feedback on earlier \
-             runs of this station. Follow them:\n\n",
-        );
-        for l in lessons {
-            text.push_str(&format!("- {}\n", l.trim()));
-        }
-    }
-    if feedback && asks_for_lessons(kind) {
-        text.push_str(
-            "\n## A lesson from this feedback\n\nThis run carries feedback from a person. If it \
-             teaches a rule for future items of this org, not only this one, add a section \
-             `## Lesson` to your body with that rule, in one or two sentences, written as an \
-             instruction to this station. Leave the section out when the feedback concerns \
-             this item only.\n",
-        );
-    }
-    text
-}
-
-/// The close station writes a person's reason down; there is nothing for it to learn.
-pub fn asks_for_lessons(kind: StationKind) -> bool {
-    kind != StationKind::Close
 }
 
 #[cfg(test)]
@@ -412,7 +355,8 @@ mod tests {
             let (front, body) = split_frontmatter(builtin(kind));
             let skill = parse_skill(front.expect("frontmatter")).unwrap();
             assert_eq!(check_skill(kind, &skill), Vec::<String>::new(), "{kind}");
-            assert_eq!(skill.version, VERSION);
+            assert_eq!(skill.version, builtin_version(kind), "{kind}");
+            assert!(skill.version.parse::<u32>().is_ok_and(|v| v >= 1), "{kind}");
             assert!(
                 body.starts_with("You are the") || kind == StationKind::Sort,
                 "{kind}"
@@ -421,6 +365,25 @@ mod tests {
             let told = instructions(kind, builtin(kind), &[], false);
             assert!(!told.contains("allowed-tools:"), "{kind}");
         }
+        // Verify's text was rewritten for its evidence, then for what it may run
+        // and how it judges a step it could not run, then to read and keep the
+        // feature map, which plan, spec and build read too, then for the map's
+        // actions and flows (verify records the ones it used and walked, spec follows
+        // a flow by name, build says which it touches). Build's and check's also say they run
+        // the commands their repository lists, and build's how to finish a merge
+        // the runner leaves it. Check's then says CI is a gate, read for it by the
+        // runner, and build's how to fix work that has no spec. Plan's
+        // and spec's say what the item's build waits for. The feature map's flows
+        // made the plan, spec and build texts 3, 3 and 5, as the build's waits made the plan and
+        // spec and work built elsewhere the build; the texts that hold both are 4, 4 and 6. Review's verifier made it
+        // 2, its fix rounds and sweep 3. The others are as built.
+        assert_eq!(builtin_version(StationKind::Review), "3");
+        assert_eq!(builtin_version(StationKind::Verify), "7");
+        assert_eq!(builtin_version(StationKind::Plan), "5");
+        assert_eq!(builtin_version(StationKind::Spec), "5");
+        assert_eq!(builtin_version(StationKind::Build), "7");
+        assert_eq!(builtin_version(StationKind::Check), "3");
+        assert_eq!(builtin_version(StationKind::Triage), "1");
     }
 
     #[test]
@@ -481,7 +444,7 @@ mod tests {
                 "unknown field colour",
             ]
         );
-        // A version saved before definitions had frontmatter has none, and stands.
+        // A version saved by an older board has none, and stands.
         assert!(definition_problems(StationKind::Plan, "You plan.").is_empty());
         let front = split_frontmatter(builtin(StationKind::Plan)).0.unwrap();
         assert_eq!(

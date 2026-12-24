@@ -9,15 +9,17 @@ use crate::AppState;
 use crate::db::Dispatch;
 
 pub async fn dispatch_pending(state: &AppState) -> anyhow::Result<()> {
-    let due: Vec<(Uuid, Uuid, sqlx::types::Json<Dispatch>)> = sqlx::query_as(
+    // A driven item's jobs wait for its driver's session.
+    let sql = format!(
         "SELECT j.id, p.id, p.dispatch FROM jobs j JOIN orgs p ON p.id = j.org_id \
          WHERE j.status = 'queued' AND j.dispatched_at IS NULL AND 'github' = ANY (j.runner_labels) \
            AND (j.sort_hold_until IS NULL OR j.sort_hold_until < now()) \
-           AND p.dispatch IS NOT NULL \
+           AND p.dispatch IS NOT NULL AND NOT {driven} \
          ORDER BY j.created_at LIMIT 20",
-    )
-    .fetch_all(&state.db)
-    .await?;
+        driven = crate::drive::job_driven_sql("j"),
+    );
+    let due: Vec<(Uuid, Uuid, sqlx::types::Json<Dispatch>)> =
+        sqlx::query_as(&sql).fetch_all(&state.db).await?;
     for (job_id, org_id, target) in due {
         match start(state, job_id, org_id, &target.0).await {
             Ok(()) => {

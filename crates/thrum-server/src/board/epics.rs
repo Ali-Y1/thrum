@@ -363,6 +363,35 @@ pub async fn facts(
     })
 }
 
+/// Whether `user_id` flattened the board: every epic's members as cards in their
+/// columns and no epics lane. `false` until they choose.
+pub async fn board_flat(conn: &mut PgConnection, user_id: Uuid) -> AppResult<bool> {
+    let chosen: Option<bool> =
+        sqlx::query_scalar("SELECT flat FROM board_views WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_optional(conn)
+            .await?;
+    Ok(chosen.unwrap_or(false))
+}
+
+/// Set whether `user_id` flattens the board; answers what is stored. A view
+/// preference: no event, no timeline entry.
+pub async fn choose_board_flat(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    flat: bool,
+) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO board_views (user_id, flat) VALUES ($1, $2) \
+         ON CONFLICT (user_id) DO UPDATE SET flat = EXCLUDED.flat, updated_at = now() \
+         RETURNING flat",
+    )
+    .bind(user_id)
+    .bind(flat)
+    .fetch_one(conn)
+    .await?)
+}
+
 /// The most epics one `PUT /me/epic-board` sets.
 pub const BOARD_CHOICES_MAX: usize = 200;
 

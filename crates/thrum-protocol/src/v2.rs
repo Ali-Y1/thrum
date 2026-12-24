@@ -153,12 +153,16 @@ impl From<RunnerRef> for crate::RunnerRef {
             },
             id: r.id,
             run_url: r.run_url,
+            fresh: false,
         }
     }
 }
 
-/// The `v2` form of a runner, `None` for one `v2` does not name (the board's).
+/// The `v2` form of a runner, `None` for one `v2` does not name (the board's, a fresh session).
 pub(crate) fn runner_v2(r: &crate::RunnerRef) -> Option<RunnerRef> {
+    if r.fresh {
+        return None;
+    }
     let kind = match r.kind {
         crate::RunnerKind::Device => RunnerKind::Device,
         crate::RunnerKind::Github => RunnerKind::Github,
@@ -268,7 +272,12 @@ impl From<Artifact> for crate::Artifact {
             next: None,
             decisions: Vec::new(),
             findings: Vec::new(),
+            previous_findings: Vec::new(),
             duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
+            cause: None,
+            pull_requests: Vec::new(),
             inputs: a.inputs,
             cost: a.cost,
         }
@@ -608,10 +617,17 @@ impl From<Job> for crate::Job {
                 })
                 .collect(),
             context: None,
+            feature_map: None,
+            features: None,
+            doctor: None,
             decisions: Vec::new(),
             epic: None,
             follows_up: None,
             auto_fix: None,
+            last_review: None,
+            agent_resolves_conflicts: false,
+            fix_without_spec: false,
+            continues: None,
             scopes: j.scopes,
             budget: j.budget,
             runner_labels: j.runner_labels,

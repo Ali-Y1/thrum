@@ -230,6 +230,54 @@
         "staff"
       ],
       "reason": true
+    },
+    {
+      "from": "plan",
+      "to": "review",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "spec",
+      "to": "review",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "plan",
+      "to": "ship",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "spec",
+      "to": "ship",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "build",
+      "to": "ship",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
+    },
+    {
+      "from": "review",
+      "to": "ship",
+      "moved_by": [
+        "staff"
+      ],
+      "reason": true
     }
   ]
 }

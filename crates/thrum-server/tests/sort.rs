@@ -657,3 +657,182 @@ async fn an_org_without_a_sort_file_is_never_sorted(pool: PgPool) {
     let (status, _) = run_sort(&app, &p.staff, "AC-1").await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+/// The examples of the item `key`: (question, source, truth).
+async fn examples_of(app: &TestApp, key: &str) -> Vec<(String, String, Value)> {
+    sqlx::query_as(
+        "SELECT e.question, e.source, e.truth FROM sort_examples e \
+         JOIN items i ON i.id = e.item_id WHERE i.key = $1 ORDER BY e.question",
+    )
+    .bind(key)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+/// A label decision nobody answered within the sort file's `settle_after_hours` takes
+/// its likeliest option, answered by the board: the label is the board's (a later sort may
+/// change it), no example is kept, and staff's count of decisions to answer leaves it out.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn an_unanswered_label_decision_settles_itself(pool: PgPool) {
+    let (app, jev) = spawn_sorted(pool, true).await;
+    let p = org(&app).await;
+    let mut file_body = ac_file();
+    file_body["settle_after_hours"] = json!(721);
+    let (status, bad) = app.put("/orgs/AC/sort", &p.staff, file_body.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    assert_eq!(
+        bad["details"],
+        json!(["settle_after_hours 721 is more than 720 (0 never settles)"])
+    );
+    file_body["settle_after_hours"] = json!(2);
+    // Jev's stand-in may be slow under a loaded test run: wait for it as long as a file may.
+    file_body["timeout_seconds"] = json!(60);
+    let (status, saved) = app.put("/orgs/AC/sort", &p.staff, file_body).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["file"]["settle_after_hours"], 2);
+
+    let unsure = answers(json!({
+        "label-type": choice("error", 0.95, json!({ "error": 0.95, "feature": 0.05 })),
+        "label-module": choice("mod-billing", 0.62,
+            json!({ "mod-billing": 0.6, "mod-payments": 0.3, "none": 0.1 })),
+    }));
+    jev.answers(200, unsure.clone());
+    file(&app, &p, &p.staff, "Invoice totals are wrong").await;
+    sorted_once(&app, &p.staff, "AC-1").await;
+    // Read again: the item read that saw the sort may have counted before it was committed.
+    let item = app.item("AC-1", &p.staff).await;
+    let d = item["decisions"][0].clone();
+    assert_eq!(
+        (&d["key"], &d["status"]),
+        (&json!("module"), &json!("open")),
+        "{item}"
+    );
+    let asked: chrono::DateTime<chrono::Utc> = d["asked_at"].as_str().unwrap().parse().unwrap();
+    let settles: chrono::DateTime<chrono::Utc> = d["settles_at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(settles - asked, chrono::Duration::hours(2));
+    assert_eq!(
+        item["decisions_open"], 0,
+        "the board settles it: not staff's to answer"
+    );
+    let (_, listed) = app.get("/orgs/AC/decisions", &p.staff).await;
+    assert_eq!(listed[0]["settles_at"], d["settles_at"]);
+
+    // Not due yet: nothing happens.
+    assert_eq!(
+        thrum_server::board::decisions::settle_due(&app.state)
+            .await
+            .unwrap(),
+        0
+    );
+    app.sql("UPDATE decisions SET created_at = now() - interval '3 hours' WHERE station = 'sort'")
+        .await;
+    assert_eq!(
+        thrum_server::board::decisions::settle_due(&app.state)
+            .await
+            .unwrap(),
+        1
+    );
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(labels(&item), ["error", "mod-billing"]);
+    let d = &item["decisions"][0];
+    assert_eq!(d["status"], "answered");
+    assert_eq!(d["settles_at"], Value::Null);
+    assert_eq!(d["answer"]["choice"], 0);
+    assert_eq!(d["answer"]["settled"], true);
+    assert_eq!(d["answer"]["by"]["name"], Value::Null);
+    let answered = entries(&item, "decision_answered");
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0]["actor"]["kind"], "system");
+    assert_eq!(answered[0]["data"]["settled"], true);
+    assert_eq!(answered[0]["data"]["answer"], "mod-billing");
+    let set = entries(&item, "labels");
+    assert_eq!(set.last().unwrap()["actor"]["kind"], "system");
+    assert_eq!(
+        set.last().unwrap()["data"],
+        json!({ "added": ["mod-billing"], "removed": [], "by": "settled", "group": "module" })
+    );
+    // No example: the sort was unsure, and nobody said otherwise.
+    assert_eq!(examples_of(&app, "AC-1").await, []);
+    // Staff correcting it later is a correction, as of any label the board set.
+    let (status, body) = app
+        .post(
+            "/items/AC-1/labels",
+            &p.staff,
+            json!({ "add": ["mod-payments"], "remove": ["mod-billing"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let kept = examples_of(&app, "AC-1").await;
+    assert_eq!(
+        kept,
+        [(
+            "label:module".to_owned(),
+            "corrected".to_owned(),
+            json!("mod-payments")
+        )]
+    );
+
+    // A settled label stays open to a later sort: it is not pinned.
+    jev.answers(200, unsure);
+    file(&app, &p, &p.staff, "Refund totals are wrong").await;
+    sorted_once(&app, &p.staff, "AC-2").await;
+    app.sql("UPDATE decisions SET created_at = now() - interval '3 hours' WHERE status = 'open'")
+        .await;
+    assert_eq!(
+        thrum_server::board::decisions::settle_due(&app.state)
+            .await
+            .unwrap(),
+        1
+    );
+    jev.answers(
+        200,
+        answers(json!({
+            "label-type": choice("error", 0.95, json!({ "error": 0.95, "feature": 0.05 })),
+            "label-module": choice("mod-payments", 0.97, json!({ "mod-payments": 0.97 })),
+        })),
+    );
+    let (status, body) = run_sort(&app, &p.staff, "AC-2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let item = app.item("AC-2", &p.staff).await;
+    assert_eq!(labels(&item), ["error", "mod-payments"]);
+    assert_eq!(examples_of(&app, "AC-2").await, []);
+}
+
+/// `settle_after_hours: 0` never settles.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_sort_file_may_never_settle(pool: PgPool) {
+    let (app, jev) = spawn_sorted(pool, true).await;
+    let p = org(&app).await;
+    let mut file_body = ac_file();
+    file_body["settle_after_hours"] = json!(0);
+    file_body["timeout_seconds"] = json!(60);
+    let (status, saved) = app.put("/orgs/AC/sort", &p.staff, file_body).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    jev.answers(
+        200,
+        answers(json!({
+            "label-module": choice("mod-billing", 0.62,
+                json!({ "mod-billing": 0.6, "mod-payments": 0.3 })),
+        })),
+    );
+    file(&app, &p, &p.staff, "Invoice totals are wrong").await;
+    sorted_once(&app, &p.staff, "AC-1").await;
+    // Read again: the item read that saw the sort may have counted before it was committed.
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["decisions"][0]["key"], "module", "{item}");
+    assert_eq!(item["decisions"][0]["settles_at"], Value::Null);
+    assert_eq!(item["decisions_open"], 1);
+    app.sql("UPDATE decisions SET created_at = now() - interval '30 days'")
+        .await;
+    assert_eq!(
+        thrum_server::board::decisions::settle_due(&app.state)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        app.item("AC-1", &p.staff).await["decisions"][0]["status"],
+        "open"
+    );
+}

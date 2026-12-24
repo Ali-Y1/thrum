@@ -143,6 +143,13 @@ export function WaitingTag({ waiting, needsYou }: { waiting: Waiting; needsYou: 
           {label}
         </Tag>
       );
+    case 'merge':
+      // CI failed again on its head after the board's rerun: look before merging.
+      return (
+        <Tag tone={waiting.ciFailed?.length ? 'error' : 'primary'} icon={GitMerge}>
+          {label}
+        </Tag>
+      );
     default:
       return (
         <Tag tone="secondary" icon={ClipboardCheck}>

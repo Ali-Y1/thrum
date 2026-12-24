@@ -1,4 +1,4 @@
-//! Items split into parts : what a "blocked
+//! Items split into parts: what a "blocked
 //! by" link waits for, how a parent follows its parts, and which stations run on which.
 
 use std::fmt;

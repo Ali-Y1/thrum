@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FeatureMapReport",
+  "description": "What a verify run or a survey saw of a project's app: one observation per screen it visited, reached or not as the map describes it, with the actions that lead from it, and the flows it walked.",
+  "type": "object",
+  "properties": {
+    "flows": {
+      "description": "The flows the run walked, each a path through the screens' actions.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FlowObservation"
+      }
+    },
+    "schema": {
+      "$ref": "#/$defs/FeatureMapSchema"
+    },
+    "screens": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ScreenObservation"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "screens"
+  ],
+  "$defs": {
+    "ActionKind": {
+      "description": "The control an action is.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "tab",
+            "link"
+          ]
+        },
+        {
+          "description": "An entry of the app's menu.",
+          "type": "string",
+          "const": "menu"
+        },
+        {
+          "description": "A button: what a label alone is taken for.",
+          "type": "string",
+          "const": "button"
+        },
+        {
+          "description": "A tile or card that is clicked.",
+          "type": "string",
+          "const": "tile"
+        },
+        {
+          "description": "A row of a list, opened.",
+          "type": "string",
+          "const": "row"
+        },
+        {
+          "description": "A keyboard shortcut: its label is the keys.",
+          "type": "string",
+          "const": "shortcut"
+        }
+      ]
+    },
+    "ActionObservation": {
+      "description": "What a run saw of one action of a screen: the control, where it leads and whether it changes\ndata. An action the run did not take (a survey never takes one that changes data) says\nneither `to` nor `state`: where it leads stays as the map has it. One that no longer works\nas the map says carries only its label and `stale`.",
+      "type": "object",
+      "properties": {
+        "changes_data": {
+          "description": "It saves, submits, deletes, approves, sends or otherwise changes data.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "condition": {
+          "description": "What a person must know before it works: `Customer is disabled until a Branch is\nchosen`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "The control's label as the app shows it: `+ Travel Invoice`, `Save as Draft`.",
+          "type": "string"
+        },
+        "stale": {
+          "description": "Why it no longer works as the map says (the control is gone, it leads nowhere); then\nnothing else but its label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "The state it leaves that screen in, named: `saved as a draft`, `the filter panel is\nopen`. With no `to`, a state of the screen the action is on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "The screen it leads to, by its slug; left out when it stays on the screen it is on, or\nwhen the run did not take it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ]
+    },
+    "ApiCall": {
+      "description": "An API call a screen makes, by its path with the ids as placeholders\n(`/api/v1/invoices/{id}`), never a query string.",
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/$defs/HttpMethod"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "path"
+      ]
+    },
+    "FeatureMapSchema": {
+      "description": "The report format: `feature-map/v2`. A `v1` document reads through [`v1`].",
+      "type": "string",
+      "enum": [
+        "feature-map/v2"
+      ]
+    },
+    "FlowObservation": {
+      "description": "A flow a run walked: a named path through the map's actions, step by step.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "description": "The map's slug when the flow is one of its flows, else a new one.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "The steps as the run took them, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowStep"
+          }
+        },
+        "summary": {
+          "description": "What it does, in a sentence.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Its name: `Issue a ticket invoice`; a new flow needs one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "steps"
+      ]
+    },
+    "FlowStep": {
+      "description": "One step of a flow: on screen `entry`, use its action `action`, or do what `note` says\n(choose a Branch) when the step uses no action of the map.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "The action of that screen it takes, by its label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "description": "The screen the step happens on, by its slug.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What is done when no action of the map is taken, or what to mind while taking it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ]
+    },
+    "HttpMethod": {
+      "description": "An HTTP method of an API call a screen makes.",
+      "type": "string",
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "ScreenKind": {
+      "description": "What a screen is: a page of its own, or something inside another screen.",
+      "oneOf": [
+        {
+          "description": "A screen with a path of its own: a list, a report, a dashboard.",
+          "type": "string",
+          "const": "page"
+        },
+        {
+          "description": "One row of a list opened: its path holds the row's id as `{id}`.",
+          "type": "string",
+          "const": "record"
+        },
+        {
+          "description": "A tab of its parent.",
+          "type": "string",
+          "const": "tab"
+        },
+        {
+          "description": "A dialog opened over its parent.",
+          "type": "string",
+          "const": "dialog"
+        },
+        {
+          "description": "A form or a panel inside its parent: an item form, a side panel.",
+          "type": "string",
+          "const": "form"
+        }
+      ]
+    },
+    "ScreenObservation": {
+      "description": "What a run saw of one screen. A reached screen says what it is and how the run got there; a\nscreen the run could not reach as the map describes it carries only its slug and why.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "What can be done there, and where each leads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActionObservation"
+          }
+        },
+        "api": {
+          "description": "The API calls it made while the run was there.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiCall"
+          }
+        },
+        "area": {
+          "description": "The module or area it belongs to (`invoices`, `reports`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "description": "The labels of its key fields and columns.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "What it is: a page, one record of a list, or a tab, dialog or form inside its parent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScreenKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "menu": {
+          "description": "The labels clicked to get there, in order: `[\"Accounting\", \"Invoices\"]`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "description": "What a person must know to use it (a company to pick first, a role it needs); may be\nempty when there is nothing to know, and an empty one says nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "description": "The screen it lives in, by its slug: the page of a tab, the form a dialog opens over.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reached": {
+          "description": "The run reached it; `false`: it tried as the map describes and could not.",
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why it could not reach it; only when `reached` is false.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "screenshot": {
+          "description": "One of the run's own pictures that shows it, by its file name: `03-invoices.png`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shortcuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Shortcut"
+          }
+        },
+        "slug": {
+          "description": "The map's slug when the screen is an entry of it, else a new one.",
+          "type": "string"
+        },
+        "step": {
+          "description": "How it is reached from its parent: `click the \"Ticket\" tile`, `open a row`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "description": "What it shows, in a sentence or two.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Its name as the app shows it; a new entry needs one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Its path from the app's base address that what the org knows names, starting with `/`:\n`/accounting/invoices`, `/accounting/invoices/{id}`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "reached"
+      ]
+    },
+    "Shortcut": {
+      "description": "A keyboard shortcut of a screen.",
+      "type": "object",
+      "properties": {
+        "does": {
+          "description": "What they do: `save the invoice`.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "As a person presses them: `Ctrl+S`, `g i`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "keys",
+        "does"
+      ]
+    }
+  }
+}

@@ -81,7 +81,68 @@ export interface WaitingCounts {
   held: number;
   blocked: number;
   tester: number;
+  /** In Review with the check and the review passed: staff merge them. */
+  merge: number;
 }
+
+/** A count per effective outcome of review findings. */
+export interface OutcomeCounts {
+  fixed: number;
+  ignored: number;
+  wrong: number;
+  dropped: number;
+  open: number;
+  unknown: number;
+}
+
+export interface SeverityStats extends OutcomeCounts {
+  severity: string;
+  findings: number;
+  /** Findings per review run; null without runs. */
+  perReview: number | null;
+}
+
+/** docs/api.md `Reviews`: the review runs of the window and what became of their findings. */
+export interface Reviews {
+  runs: number;
+  firstRound: { items: number; passed: number };
+  /** blocking, major, minor, nit, in that order. */
+  bySeverity: SeverityStats[];
+  outcomes: OutcomeCounts;
+  /** wrong ÷ (fixed + ignored + wrong + dropped); null: nothing to divide. */
+  wrongRate: number | null;
+  /** fixed ÷ (fixed + ignored); null: nothing to divide. */
+  fixedShare: number | null;
+}
+
+const decodeOutcomeCounts = (j: Json): OutcomeCounts => ({
+  fixed: intOrNull(j, 'fixed') ?? 0,
+  ignored: intOrNull(j, 'ignored') ?? 0,
+  wrong: intOrNull(j, 'wrong') ?? 0,
+  dropped: intOrNull(j, 'dropped') ?? 0,
+  open: intOrNull(j, 'open') ?? 0,
+  unknown: intOrNull(j, 'unknown') ?? 0,
+});
+
+const decodeReviews = (j: Json): Reviews => {
+  const first = objOrNull(j, 'first_round') ?? {};
+  return {
+    runs: intOrNull(j, 'runs') ?? 0,
+    firstRound: { items: intOrNull(first, 'items') ?? 0, passed: intOrNull(first, 'passed') ?? 0 },
+    bySeverity: list(j, 'by_severity', (e) => ({
+      severity: str(e, 'severity', 'Reviews.by_severity'),
+      findings: intOrNull(e, 'findings') ?? 0,
+      perReview: numOrNull(e, 'per_review'),
+      ...decodeOutcomeCounts(e),
+    })),
+    outcomes: decodeOutcomeCounts(objOrNull(j, 'outcomes') ?? {}),
+    wrongRate: numOrNull(j, 'wrong_rate'),
+    fixedShare: numOrNull(j, 'fixed_share'),
+  };
+};
+
+/** A share in 0..1 as a whole percentage, "—" when there is none. */
+export const percentLabel = (share: number | null): string => (share == null ? '—' : `${Math.round(share * 100)}%`);
 
 export interface Insights {
   days: number;
@@ -97,9 +158,10 @@ export interface Insights {
   stations: StationStats[];
   pullRequests: PullRequestInsights;
   commits: CommitInsights;
+  reviews: Reviews;
 }
 
-const n0 = (j: Json, key: string) => intOrNull(j, key) ?? 0;
+export const n0 = (j: Json, key: string) => intOrNull(j, key) ?? 0;
 
 export const decodeInsights = (j: Json): Insights => {
   const w = objOrNull(j, 'waiting') ?? {};
@@ -114,6 +176,7 @@ export const decodeInsights = (j: Json): Insights => {
       held: n0(w, 'held'),
       blocked: n0(w, 'blocked'),
       tester: n0(w, 'tester'),
+      merge: n0(w, 'merge'),
     },
     working: n0(j, 'working'),
     weeks: list(j, 'weeks', (e) => ({
@@ -183,14 +246,15 @@ export const decodeInsights = (j: Json): Insights => {
         count: n0(r, 'count'),
       })),
     },
+    reviews: decodeReviews(objOrNull(j, 'reviews') ?? {}),
   };
 };
 
 export const openItems = (i: Insights): number => i.open.reduce((s, c) => s + c.items, 0);
 
-/** What waits for staff: approvals, held stations and tests. */
+/** What waits for staff: approvals, held stations, tests and merges. */
 export const waitingForYou = (i: Insights): number =>
-  i.waiting.approval + i.waiting.held + i.waiting.tester;
+  i.waiting.approval + i.waiting.held + i.waiting.tester + i.waiting.merge;
 
 /** The counts of one kind of item, zero when the board sent none. */
 export const kindCounts = (i: Insights, kind: string): KindCounts =>

@@ -1,8 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { formatAge, formatBytes, formatCount, formatDuration, formatHours, formatUsd, formatWait, pullRequestLabel } from './format';
+import {
+  fileTitle,
+  formatAge,
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatHours,
+  formatUsd,
+  formatWait,
+  pullRequestLabel,
+} from './format';
 import { mediaTypeOf, refusal } from './files';
 
 describe('formatting', () => {
+  it('reads what a picture shows from its file name: the step, then the words', () => {
+    expect(fileTitle('02-refund-saved.png')).toBe('Step 2 · Refund saved');
+    expect(fileTitle('08a-ticket-form-draft-refund-notice.jpg')).toBe('Step 8a · Ticket form draft refund notice');
+    expect(fileTitle('06-C-menu-final.png')).toBe('Step 6 · C menu final');
+    expect(fileTitle('01b_add_line.PNG')).toBe('Step 1b · Add line');
+    // No step: the name as words.
+    expect(fileTitle('x-02-ticket-001-sale.jpg')).toBe('X 02 ticket 001 sale');
+    expect(fileTitle('statement.webp')).toBe('Statement');
+    // A date is no step, and a name that is only a number stays as it is.
+    expect(fileTitle('2026-11-25-report.png')).toBe('2026 11 25 report');
+    expect(fileTitle('07.png')).toBe('07');
+  });
+
   it('shows micro-dollars as dollars, with integer arithmetic', () => {
     expect(formatUsd(310000)).toBe('$0.31');
     expect(formatUsd(0)).toBe('$0.00');

@@ -1,18 +1,21 @@
 // Staff: the org's runners. Enrol one (its token is shown
-// once), pause or resume one, give one a new token, or remove one.
+// once), pause or resume one, give one a new token, or remove one. Each says
+// whether it is online and, when it reported it cannot work, why and what fixes it.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cloud, EllipsisVertical, Monitor, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import { humanize, type Runner, type RunnerCreated } from '../../api/models';
-import { formatTime } from '../../shared/lib/format';
-import { AccountMenu, Secret } from '../account/account';
-import { IconButton, PageTitle, QueryView, Readable, TopBar } from '../../shared/ui/common';
+import { capitalized, causeLabel, humanize, type Runner, type RunnerCreated, type RunnerHealth } from '../../api/models';
+import { formatAge, formatTime } from '../../shared/lib/format';
+import { Secret } from '../account/account';
+import { FixText } from '../items/attention';
+import { IconButton, QueryView, Readable } from '../../shared/ui/common';
 import { ConfirmDialog, DialogShell, Field, SelectField } from '../../shared/ui/dialogs';
 import { Menu } from '../../shared/ui/menu';
 import { useDialog, useSession, useShowError } from '../../shared/providers';
+import { ScreenFrame } from '../account/screen-frame';
 
-export function RunnersScreen() {
+export function RunnersScreen({ embedded = false }: { embedded?: boolean }) {
   const session = useSession();
   const queries = useQueryClient();
   const dialog = useDialog();
@@ -92,18 +95,23 @@ export function RunnersScreen() {
     }
   };
 
+  const newButton = (
+    <button className="btn tonal compact" onClick={() => void create()} data-testid="runners.new">
+      <Plus size={16} aria-hidden /> New runner
+    </button>
+  );
+
   return (
-    <div className="page">
-      <TopBar
-        title={<PageTitle title="Runners" />}
-        actions={
-          <>
-            <IconButton icon={RefreshCw} label="Refresh" onClick={() => void runners.refetch()} />
-            <AccountMenu />
-          </>
-        }
-      />
-      <div className="page-body">
+    <ScreenFrame
+      embedded={embedded}
+      title="Runners"
+      actions={
+        <>
+          {embedded && newButton}
+          <IconButton icon={RefreshCw} label="Refresh" onClick={() => void runners.refetch()} />
+        </>
+      }
+    >
         <QueryView query={runners}>
           {(list) =>
             list.length === 0 ? (
@@ -123,11 +131,13 @@ export function RunnersScreen() {
                             humanize(r.kind),
                             r.labels.length > 0 ? r.labels.join(', ') : null,
                             r.paused ? 'paused' : 'active',
+                            r.online ? 'online' : 'offline',
                             r.lastSeenAt == null ? 'never seen' : `seen ${formatTime(r.lastSeenAt)}`,
                           ]
                             .filter(Boolean)
                             .join(' · ')}
                         </span>
+                        {r.health && <RunnerHealthLines id={r.id} health={r.health} />}
                       </span>
                       <label className="switch" title={r.paused ? 'Resume' : 'Pause'}>
                         <input
@@ -157,11 +167,35 @@ export function RunnersScreen() {
             )
           }
         </QueryView>
-      </div>
-      <button className="fab" onClick={() => void create()} data-testid="runners.new">
-        <Plus size={20} aria-hidden /> New runner
-      </button>
-    </div>
+      {!embedded && (
+        <button className="fab" onClick={() => void create()} data-testid="runners.new">
+          <Plus size={20} aria-hidden /> New runner
+        </button>
+      )}
+    </ScreenFrame>
+  );
+}
+
+/** Why the runner cannot work, since when, and what fixes it. */
+function RunnerHealthLines({ id, health: h }: { id: string; health: RunnerHealth }) {
+  return (
+    <>
+      <span className="small error-text" data-testid={`runner.health.${id}`}>
+        {[
+          `Cannot work: ${causeLabel(h.cause)}`,
+          h.since ? `since ${formatAge(h.since)}` : null,
+          h.nextCheckAt ? `checks again at ${formatTime(h.nextCheckAt)}` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+      {h.detail && <span className="small muted">{capitalized(h.detail)}</span>}
+      {h.fix && (
+        <span className="small" data-testid={`runner.fix.${id}`}>
+          <FixText text={h.fix} />
+        </span>
+      )}
+    </>
   );
 }
 

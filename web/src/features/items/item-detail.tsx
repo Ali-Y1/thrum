@@ -18,6 +18,7 @@ import {
   Ban,
   Building,
   Check,
+  PackageCheck,
   CircleCheck,
   CircleDashed,
   Clock,
@@ -28,6 +29,8 @@ import {
   Forward,
   FolderInput,
   GitBranch,
+  GitMerge,
+  GitPullRequestArrow,
   Hand,
   Hourglass,
   Info,
@@ -40,6 +43,7 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  Split,
   RotateCcw,
   Route,
   SkipForward,
@@ -59,11 +63,12 @@ import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { ThrumApi } from '../../api/client';
 import {
+  awaitsStaff,
+  boardMergeLabel,
   decisionsBeforeApproving,
   describeChoice,
   duplicateStanding,
   hasOverride,
-  isOpenDecision,
   humanize,
   isApproval,
   isEmptyChoice,
@@ -85,12 +90,15 @@ import {
   type DecisionReply,
   type Item,
   type Move,
+  type SplitPart,
   type PartOf,
   type Thinking,
   type WaitLink,
+  waitSetByLabel,
 } from '../../api/models';
-import { formatTime } from '../../shared/lib/format';
+import { formatTime, pullRequestLabel } from '../../shared/lib/format';
 import { orgOf } from '../../shared/session';
+import { ItemEvidence } from './artifact';
 import { BackButton } from '../../shared/ui/back';
 import {
   Clamp,
@@ -115,7 +123,8 @@ import {
   type Tone,
 } from '../../shared/ui/common';
 import { ConversationPanel } from './conversation';
-import { ItemDecisions, useAnswerDecision } from '../decisions/decisions';
+import { ItemDecisions, useAnswerDecision, useTakeRecommended } from '../decisions/decisions';
+import { ItemFeatures } from '../feature-map/features';
 import {
   BlockDialog,
   FormDialog,
@@ -130,6 +139,8 @@ import { PriorityTag } from './items-view';
 import { EpicContent, EpicMenu, ItemEpic, useEpicWrites } from '../epics/epics';
 import { Menu } from '../../shared/ui/menu';
 import { PartRow, PartsGraph } from './parts';
+import { ItemReviewFindings } from './review-findings';
+import { SplitDialog } from './split';
 import { useBusy, useDialog, useProjects, useSession, useShowError, useToast } from '../../shared/providers';
 import { TimelineView } from './timeline';
 import { WorkingLine } from '../../shared/ui/working';
@@ -146,6 +157,7 @@ export function ItemDetailScreen() {
   const showError = useShowError();
   const { busy, run } = useBusy();
   const answer = useAnswerDecision();
+  const takeRecommended = useTakeRecommended(run);
   const staff = session.isStaff;
 
   const item = useQuery({
@@ -263,6 +275,33 @@ export function ItemDetailScreen() {
     await act((api) => api.moveItem(it.key, target.value.slug));
   };
 
+  /** Staff split the item in Build into parts by hand, or add parts to it. */
+  const split = async (it: Item) => {
+    let list;
+    try {
+      list = await queries.fetchQuery({
+        queryKey: ['projects', orgOf(it.key)],
+        queryFn: () => session.request((api) => api.listProjects(orgOf(it.key))),
+        staleTime: Infinity,
+      });
+    } catch (e) {
+      await showError(e);
+      return;
+    }
+    const repositories = (list.find((p) => p.slug === it.project.slug)?.repositories ?? []).map((r) => r.name);
+    const parts = await dialog<SplitPart[]>((close) => (
+      <SplitDialog
+        itemKey={it.key}
+        existing={it.parts}
+        repositories={repositories}
+        pullRequests={it.links.filter((l) => l.kind === 'pull_request').map((l) => l.url)}
+        close={close}
+      />
+    ));
+    if (!parts) return;
+    await act((api) => api.splitItem(it.key, parts));
+  };
+
   /**
    * Staff move the item (with its parts), or an epic, to another space or make it
    * internal. The board refuses a part, and a space its epic or its members
@@ -363,6 +402,54 @@ export function ItemDetailScreen() {
     ];
   };
 
+  /** Staff ship work done outside the board, naming its pull requests. */
+  const shippedElsewhere = async (it: Item, m: Move) => {
+    const why = await reason(
+      `${it.key} shipped elsewhere`,
+      'Which pull requests carried it: links, owner/name#12 or api#12. Once they are released it closes as done.',
+      'Move to Ship',
+    );
+    if (why == null) return;
+    await act((api) => api.move(it.key, m.to, why));
+  };
+
+  const shipEntry = (it: Item) => {
+    const m = staff ? shipMove(it) : null;
+    if (m == null) return [];
+    return [
+      {
+        label: 'Shipped elsewhere…',
+        icon: PackageCheck,
+        onSelect: () => void shippedElsewhere(it, m),
+        testId: 'move.shippedElsewhere',
+      },
+    ];
+  };
+
+  /** Staff send work built in a session of their own to Review, naming its pull requests. */
+  const builtElsewhere = async (it: Item, m: Move) => {
+    const why = await reason(
+      `${it.key} built elsewhere`,
+      'Which pull requests carry it: links, owner/name#12 or api#12. The check and the review run on them; several become one part each. A draft waits until it is ready for review.',
+      'Move to Review',
+    );
+    if (why == null) return;
+    await act((api) => api.move(it.key, m.to, why));
+  };
+
+  const builtEntry = (it: Item) => {
+    const m = staff ? builtMove(it) : null;
+    if (m == null) return [];
+    return [
+      {
+        label: 'Built elsewhere…',
+        icon: GitPullRequestArrow,
+        onSelect: () => void builtElsewhere(it, m),
+        testId: 'move.builtElsewhere',
+      },
+    ];
+  };
+
   /** Staff set what a station runs with on this item, not capped by its step. */
   const editThinking = async (it: Item, t: Thinking) => {
     const chosen = await dialog<[string | null, string | null]>((close) => (
@@ -443,6 +530,16 @@ export function ItemDetailScreen() {
                   ...(staff && data.partOf == null
                     ? [{ label: 'Sort with Jev', icon: Sparkles, onSelect: () => void sortNow(data), testId: 'item.sort' }]
                     : []),
+                  ...(staff && maySplit(data)
+                    ? [
+                        {
+                          label: data.parts.length > 0 ? 'Add parts…' : 'Split into parts…',
+                          icon: Split,
+                          onSelect: () => void split(data),
+                          testId: 'item.split',
+                        },
+                      ]
+                    : []),
                   ...(staff && mayMarkDuplicate(data)
                     ? [
                         {
@@ -453,6 +550,8 @@ export function ItemDetailScreen() {
                         },
                       ]
                     : []),
+                  ...builtEntry(data),
+                  ...shipEntry(data),
                   ...dropEntry(data),
                 ]}
               />
@@ -509,6 +608,7 @@ export function ItemDetailScreen() {
                   clearThinking: (t) => void clearThinking(it, t),
                   openStation: (s) => navigate(`/stations/${encodeURIComponent(s)}`),
                   answerDecision: (d, reply) => run(() => answer(it.key, d, reply)),
+                  takeRecommended: (decisions) => void takeRecommended(it.key, decisions),
                   setEpic: () => void epics.setEpic(it),
                   removeEpic: () => void epics.removeEpic(it),
                   followUp: () => navigate(`/items/${encodeURIComponent(it.key)}/follow-up`),
@@ -672,6 +772,23 @@ const approveLabel = (station: string) =>
 /** Closing as won't do: not a next step, so it sits in the page's menu. In Ship, closing is the next step. */
 const dropMove = (item: Item) => item.moves.find((m) => m.to === 'close' && item.state !== 'ship' && !isApproval(m)) ?? null;
 
+/**
+ * Staff's move to Ship for work done outside the board: from a column before Test,
+ * or the tester's pass from Test, then with the pull requests named.
+ */
+const shipMove = (item: Item) => item.moves.find((m) => m.to === 'ship' && !isApproval(m)) ?? null;
+
+/** Staff's move to Review for work built outside the board: from Plan or Spec. */
+const builtMove = (item: Item) =>
+  item.moves.find((m) => m.to === 'review' && (item.state === 'plan' || item.state === 'spec') && !isApproval(m)) ?? null;
+
+/**
+ * Shipping from a column before Test, or sending work built elsewhere to Review, is no next step:
+ * each sits in the page's menu.
+ */
+const outOfTurn = (item: Item, m: Move) =>
+  (m.to === 'ship' && item.state !== 'test') || m === builtMove(item);
+
 /** A move that goes on through the columns, as against one back or out of them. */
 const forward = (item: Item, m: Move) => m.to !== 'close' && columnIndex(m.to) > columnIndex(item.state);
 
@@ -679,6 +796,9 @@ const forward = (item: Item, m: Move) => m.to !== 'close' && columnIndex(m.to) >
 const talking = (item: Item) => item.state === 'plan' && stationRun(item, 'triage')?.verdict !== 'pass';
 
 /** A link holds only the build: it can be added until the item leaves Build. */
+/** The board splits an item by hand in Build only, never a part. */
+const maySplit = (item: Item) => item.state === 'build' && item.partOf == null;
+
 const mayWait = (item: Item) => item.parts.length === 0 && ['plan', 'spec', 'build'].includes(item.state);
 
 interface Actions {
@@ -696,6 +816,8 @@ interface Actions {
   openStation: (station: string) => void;
   /** Resolves true when the answer was taken. */
   answerDecision: (d: Decision, reply: DecisionReply) => Promise<boolean>;
+  /** Takes the recommended option of each of [decisions] that has one, after asking. */
+  takeRecommended: (decisions: Decision[]) => void;
   setEpic: () => void;
   removeEpic: () => void;
   /** Report a problem with it. */
@@ -748,7 +870,8 @@ function ItemContent({
     />
   );
   const decisions = staff ? item.decisions : [];
-  const openDecisions = decisions.filter(isOpenDecision).length;
+  // Those staff must answer; the board settles the sort's others by itself.
+  const openDecisions = decisions.filter(awaitsStaff).length;
   const reviewed = new Set(item.moves.filter(isApproval).flatMap((m) => m.requires));
   const offered = item.reruns.filter((s) => !reviewed.has(s));
   const runAgainMenu =
@@ -774,7 +897,12 @@ function ItemContent({
             before approving.
           </p>
         )}
-        <ItemDecisions decisions={decisions} busy={busy} onAnswer={on.answerDecision} />
+        <ItemDecisions
+          decisions={decisions}
+          busy={busy}
+          onAnswer={on.answerDecision}
+          onTakeRecommended={on.takeRecommended}
+        />
       </div>
     </Panel>
   );
@@ -839,6 +967,12 @@ function ItemContent({
                   </Clamp>
                 </Panel>
               )}
+              {/* What the last verify saved, to judge the item by. */}
+              <ItemEvidence item={item} />
+              {/* What the spec named of the product's features and what verify proved. */}
+              {staff && <ItemFeatures itemKey={item.key} />}
+              {/* What each review found and what became of it. */}
+              {staff && <ItemReviewFindings itemKey={item.key} />}
               {hasParts && (
                 <Panel title={item.parts.length > 0 ? 'Parts' : `Parts of ${item.partOf?.key}`} count={family.length}>
                   <div className="stack">
@@ -927,6 +1061,39 @@ function ItemHeader({ item, staff }: { item: Item; staff: boolean }) {
               <WaitingTag waiting={item.waiting} needsYou={item.needsYou} />
             </span>
           )}
+          {item.driven && (
+            <Tag
+              icon={Terminal}
+              tone="primary"
+              testId="item.driven"
+              title={`No runner takes its jobs until ${item.driven.until.toLocaleString()}, unless their work renews it`}
+            >
+              Driven from {item.driven.by}'s session
+            </Tag>
+          )}
+          {working == null &&
+            item.waiting?.kind === 'merge' &&
+            item.links
+              .filter((l) => l.kind === 'pull_request')
+              .map((l) => (
+                <a
+                  key={l.url}
+                  href={l.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="small strong"
+                  title={l.title ?? 'The pull request to merge'}
+                  data-testid={`item.merge.${pullRequestLabel(l.url)}`}
+                >
+                  <GitMerge size={13} aria-hidden /> {pullRequestLabel(l.url)}
+                </a>
+              ))}
+          {working == null && item.waiting?.board && !item.waiting.board.merges && (
+            // Why the board leaves this merge to staff.
+            <span className="small" data-testid="item.boardMerge">
+              {boardMergeLabel(item.waiting)}
+            </span>
+          )}
           {item.outcome && (
             <span data-testid="item.outcome">
               <OutcomeTag outcome={item.outcome} />
@@ -941,7 +1108,7 @@ function ItemHeader({ item, staff }: { item: Item; staff: boolean }) {
           )}
         </div>
         <h2 className="item-title">{item.title}</h2>
-        {working && <WorkingLine job={working} testId="item.working" />}
+        {working && <WorkingLine job={working} drivenBy={item.driven?.by ?? null} testId="item.working" />}
       </div>
       <LifeCycle item={item} />
       {item.columnStations.length > 0 && <ColumnSteps item={item} staff={staff} />}
@@ -995,7 +1162,7 @@ function NextStep({
 }) {
   const held = staff && item.waiting?.kind === 'held' ? item.waiting.station : null;
   const approvals = item.moves.filter(isApproval);
-  const others = item.moves.filter((m) => !isApproval(m) && m !== dropMove(item));
+  const others = item.moves.filter((m) => !isApproval(m) && m !== dropMove(item) && !outOfTurn(item, m));
   if (held == null && approvals.length === 0 && others.length === 0 && openDecisions === 0) return null;
   return (
     <Panel title="Next step" icon={Forward} tone={item.needsYou ? 'attention' : undefined} flush testId="item.nextStep">
@@ -1381,10 +1548,18 @@ function Waits({ item, staff, busy, on }: { item: Item; staff: boolean; busy: bo
               <span className="small muted">
                 {untilLabel(w.until)} · {w.state === 'close' ? 'it is closed' : `it is in ${stateLabel(w.state).toLowerCase()}`}
                 {w.reached ? ' · met' : ''}
+                {w.via != null ? ` · through ${w.via}` : ''}
               </span>
+              {/* Who made the link and why: a plan or spec may declare one. */}
+              {waitSetByLabel(w) != null && (
+                <span className="small muted" data-testid={`wait-by.${w.key}`}>
+                  {waitSetByLabel(w)}
+                  {w.reason ? `: ${w.reason}` : ''}
+                </span>
+              )}
             </span>
           </button>
-          {staff && !w.reached && (
+          {staff && !w.reached && w.via == null && (
             <button className="btn text" disabled={busy} onClick={() => on.unblock(w)} data-testid={`unblock.${w.key}`}>
               Drop
             </button>

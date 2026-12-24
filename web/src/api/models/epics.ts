@@ -1,5 +1,5 @@
 import { type Json, bool, intOrNull, list, objOrNull, str, strOrNull } from './decode';
-import { type ItemSummary, type OpenJob, type PartWait, type Waiting, decodeOpenJob, decodeWaiting, waitingFor, workingJob } from './items';
+import { decodeOpenJob, decodeWaiting, type ItemSummary, type OpenJob, type PartWait, type Waiting, waitingFor, workingJob } from './items';
 import { humanize, lifecycleStates, stateLabel } from './lifecycle';
 
 // ---- Epics, staff only ---------------------------------------------------
@@ -145,6 +145,45 @@ export function epicSlot(key: string): number {
   return n ? Number(n[1]) % epicSlots : 0;
 }
 
+/** An epic that is done, or closed as won't do. */
+export const isFinishedEpic = (i: ItemSummary): boolean => isEpic(i) && (i.state === 'done' || i.state === 'wont_do');
+
+/** What the board left out: finished epics, and items closed before `before`. */
+export interface HiddenWork {
+  epics: number;
+  closed: number;
+  before: Date;
+}
+
+/**
+ * The board's list without its finished work: no finished epic but the one chosen,
+ * no item closed more than [days] before [now] (one closed at a time the board does not say
+ * reads as long ago). A hidden epic's members stay, and so stand in their columns. [hidden]
+ * counts only what the epic filter would have shown.
+ */
+export function withoutFinished(
+  list: ItemSummary[],
+  filter: EpicFilter,
+  days: number,
+  now: Date,
+): { list: ItemSummary[]; hidden: HiddenWork } {
+  const before = new Date(now.getTime() - days * 86_400_000);
+  const hidden: HiddenWork = { epics: 0, closed: 0, before };
+  const inView = (i: ItemSummary) =>
+    filter.kind === 'all' || (filter.kind === 'none' ? i.epic == null : i.epic?.key === filter.key);
+  const kept = list.filter((i) => {
+    if (isEpic(i)) {
+      if (!isFinishedEpic(i) || (filter.kind === 'one' && filter.key === i.key)) return true;
+      if (filter.kind === 'all') hidden.epics++;
+      return false;
+    }
+    if (i.state !== 'close' || (i.closedAt != null && i.closedAt >= before)) return true;
+    if (inView(i)) hidden.closed++;
+    return false;
+  });
+  return { list: kept, hidden };
+}
+
 /** The board's epic filter, from the address: every item, items in no epic, or one epic's. */
 export type EpicFilter = { kind: 'all' } | { kind: 'none' } | { kind: 'one'; key: string };
 
@@ -170,8 +209,10 @@ export interface BoardShown {
  * loose items and the members of the epics in the columns as cards, the grouped members counted
  * per column. One epic: that epic alone and its members as cards, whatever the choice. None: no
  * lane, only items in no epic. [list] keeps the board's order; [mine] keeps only what needs the reader.
+ * [flat], with every item: no lane, and every member a card in its column, whatever
+ * was chosen per epic.
  */
-export function boardShown(list: ItemSummary[], filter: EpicFilter, mine = false): BoardShown {
+export function boardShown(list: ItemSummary[], filter: EpicFilter, mine = false, flat = false): BoardShown {
   const all = groupByEpic(list);
   const { epics, loose } = mine ? needsYouOnly(all) : all;
   const order = new Map(list.map((i, n) => [i.key, n]));
@@ -186,6 +227,10 @@ export function boardShown(list: ItemSummary[], filter: EpicFilter, mine = false
     return { epics: chosen, cards: inOrder(members), grouped, single: true };
   }
   const cards = [...loose];
+  if (flat) {
+    for (const g of epics) cards.push(...g.members);
+    return { epics: [], cards: inOrder(cards), grouped, single: false };
+  }
   for (const g of epics) {
     if (epicInColumns(g.epic)) {
       cards.push(...g.members);

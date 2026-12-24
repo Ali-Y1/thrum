@@ -4,17 +4,21 @@
 mod common;
 
 use common::{
-    box_width_decision, duplicate_artifact, duplicate_job, follow_up_job, id, part_build_artifact,
-    part_build_job, review_artifact, review_job, spec_artifact, spec_job, triage_artifact,
-    triage_job, ts,
+    box_width_decision, continuing_build_job, duplicate_artifact, duplicate_job,
+    feature_map_report, feature_map_report_v1, feature_results, feature_spec_artifact,
+    feature_verify_job, fix_build_job, flow_verify_job, follow_up_job, id, part_build_artifact,
+    part_build_job, review_artifact, review_job, review_round_artifact, review_round_job,
+    review_verified_artifact, spec_artifact, spec_job, stopped_build_artifact, triage_artifact,
+    triage_job, ts, verify_job, waiting_plan_artifact,
 };
 use serde_json::{Value, json};
 use thrum_protocol::{
-    After, AnswerError, Artifact, ArtifactError, ArtifactSchema, AutoFix, ChosenBy, Decision,
-    DecisionError, DecisionMade, DecisionOption, Effort, EpicMember, FileRef, FindingError,
-    ItemKey, Job, JobError, JobSchema, Link, LinkKind, PartError, PartPlan, PartWait, RunnerKind,
-    RunnerRef, Scope, Severity, Sha256, StackPlace, State, StationKind, Thinking, Verdict,
-    check_decisions, check_parts, v2,
+    After, AnswerError, Answered, Artifact, ArtifactError, ArtifactSchema, AutoFix, Cause,
+    ChosenBy, Decision, DecisionError, DecisionMade, DecisionOption, Effort, EpicMember, FileRef,
+    FindingError, ItemKey, Job, JobError, JobSchema, Link, LinkKind, MAX_FINDINGS, MAX_PULL_READS,
+    PREVIOUS_REASON_MAX_CHARS, PartError, PartPlan, PartWait, PreviousFinding, PreviousStatus,
+    RunnerKind, RunnerRef, Scope, Severity, Sha256, StackPlace, State, StationKind, Thinking,
+    Until, Verdict, VerifyResult, WaitAsk, WaitError, check_decisions, check_parts, v2,
 };
 
 fn artifact_errors(a: &Artifact) -> Vec<ArtifactError> {
@@ -659,6 +663,7 @@ fn v3_content_on_a_v2_value_is_an_error() {
             JobError::NotInV2("station.capped"),
             JobError::NotInV2("decisions"),
             JobError::NotInV2("epic"),
+            JobError::NotInV2("agent_resolves_conflicts"),
         ]
     );
     assert!(serde_json::to_value(&j).is_err());
@@ -845,6 +850,7 @@ fn decision(id: &str, options: Vec<DecisionOption>, other: bool) -> Decision {
         why: None,
         options,
         other,
+        answered: None,
     }
 }
 
@@ -968,6 +974,69 @@ fn decisions_block_on_needs_human_and_stay_open_on_a_passing_plan_or_spec() {
     v2.schema = ArtifactSchema::V2;
     v2.item = "EX-14".parse().unwrap();
     assert_eq!(artifact_errors(&v2), [ArtifactError::NotInV2("decisions")]);
+}
+
+/// `d` answered in the session that asked it.
+fn answered(mut d: Decision, answer: &str) -> Decision {
+    d.answered = Some(Answered {
+        answer: answer.to_owned(),
+        note: None,
+    });
+    d
+}
+
+#[test]
+fn a_session_answers_its_own_decisions_and_no_agent_does() {
+    let two = || vec![option("ADR-0040", true), option("ADR-0037", false)];
+    // An option's label (spaces aside), or the person's own text when that is allowed.
+    let ok = [
+        answered(decision("by-label", two(), false), " ADR-0040 "),
+        answered(decision("own-text", two(), true), "ADR-0099, a new one"),
+    ];
+    assert_eq!(check_decisions(&ok), []);
+    assert_eq!(ok[0].chosen(), Some(0));
+    assert_eq!(ok[1].chosen(), None);
+    assert!(!ok[0].is_open());
+
+    let mut noted = answered(decision("noted", two(), true), "ADR-0040");
+    noted.answered.as_mut().unwrap().note = Some(" ".to_owned());
+    let bad = [
+        answered(decision("blank", two(), true), "  "),
+        answered(decision("not-offered", two(), false), "ADR-0099"),
+        noted,
+    ];
+    assert_eq!(
+        check_decisions(&bad),
+        [
+            DecisionError::Empty(1, "answered.answer"),
+            DecisionError::AnswerNotAnOption(2),
+            DecisionError::Empty(3, "answered.note"),
+        ]
+    );
+
+    // A session's build may carry what the person answered: the place rules hold for the
+    // decisions it asks, and an answered one asks nothing.
+    let mut build = part_build_artifact(&part_build_job());
+    build.runner.kind = RunnerKind::Session;
+    build.runner.run_url = None;
+    build.decisions = vec![answered(decision("adr", two(), false), "ADR-0040")];
+    assert_eq!(build.validate(), Ok(()));
+    build.decisions.push(decision("still-open", two(), false));
+    assert_eq!(
+        artifact_errors(&build),
+        [ArtifactError::DecisionsOutOfPlace {
+            station: StationKind::Build,
+            verdict: Verdict::Pass,
+        }]
+    );
+
+    // An agent asks; it never answers.
+    let mut spec = spec_artifact(&spec_job());
+    spec.decisions = vec![answered(decision("adr", two(), false), "ADR-0040")];
+    assert_eq!(
+        artifact_errors(&spec),
+        [ArtifactError::AnsweredOutsideSession]
+    );
 }
 
 #[test]
@@ -1256,6 +1325,7 @@ fn findings_belong_to_a_review_and_are_whole() {
     let mut v2 = review_artifact(&review_job());
     v2.schema = ArtifactSchema::V2;
     v2.item = key("EX-12");
+    v2.pull_requests.clear();
     assert_eq!(artifact_errors(&v2), [ArtifactError::NotInV2("findings")]);
     // Strict: an unknown field of a finding is refused.
     let mut doc = serde_json::to_value(review_artifact(&review_job())).unwrap();
@@ -1264,6 +1334,334 @@ fn findings_belong_to_a_review_and_are_whole() {
     let mut doc = serde_json::to_value(review_artifact(&review_job())).unwrap();
     doc["findings"][0]["severity"] = json!("critical");
     assert!(serde_json::from_value::<Artifact>(doc).is_err());
+}
+
+#[test]
+fn only_confirmed_or_unverified_findings_decide_a_review() {
+    let job = review_job();
+    let verified = review_verified_artifact(&job);
+    assert_eq!(verified.validate(), Ok(()));
+    assert_eq!(verified.answers(&job), Ok(()));
+    let value = serde_json::to_value(&verified).unwrap();
+    assert_eq!(value["findings"][2]["verification"]["result"], "rejected");
+    assert_eq!(serde_json::from_value::<Artifact>(value).unwrap(), verified);
+    let counted: Vec<u32> = verified
+        .blocking_findings()
+        .filter_map(|f| f.line)
+        .collect();
+    assert_eq!(counted, [18]);
+    // Plausible and rejected ones do not count: without the confirmed one it passes.
+    let mut a = verified.clone();
+    a.findings.remove(0);
+    assert_eq!(
+        artifact_errors(&a),
+        [ArtifactError::FailWithoutBlockingFinding]
+    );
+    a.verdict = Verdict::Pass;
+    assert_eq!(a.validate(), Ok(()));
+    // A confirmed one never passes.
+    a.findings[0].verification.as_mut().unwrap().result = VerifyResult::Confirmed;
+    assert_eq!(artifact_errors(&a), [ArtifactError::BlockingFindingOnPass]);
+    // A stored review without the field reads as it did: its major finding counts.
+    let stored = review_artifact(&job);
+    assert!(stored.findings.iter().all(|f| f.verification.is_none()));
+    assert_eq!(stored.blocking_findings().count(), 1);
+    // Strict: an unknown field of a verification, or an unknown result, is refused.
+    let mut doc = serde_json::to_value(&verified).unwrap();
+    doc["findings"][0]["verification"]["by"] = json!("agent");
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+    let mut doc = serde_json::to_value(&verified).unwrap();
+    doc["findings"][0]["verification"]["result"] = json!("likely");
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+}
+
+#[test]
+fn a_malformed_or_session_verification_is_refused_whole() {
+    let job = review_job();
+    let mut a = review_verified_artifact(&job);
+    a.runner = RunnerRef {
+        kind: RunnerKind::Session,
+        ..a.runner.clone()
+    };
+    a.findings[1].severity = Severity::Minor;
+    a.findings[2].verification.as_mut().unwrap().reason = String::new();
+    assert_eq!(
+        artifact_errors(&a),
+        [
+            ArtifactError::VerificationFromSession,
+            ArtifactError::Finding(FindingError::VerificationOnAdvice(2)),
+            ArtifactError::Finding(FindingError::Empty(3, "verification reason")),
+        ]
+    );
+}
+
+#[test]
+fn a_fresh_session_verifies_but_answers_no_decision() {
+    let mut a = review_verified_artifact(&review_job());
+    a.runner = RunnerRef {
+        kind: RunnerKind::Session,
+        fresh: true,
+        ..a.runner.clone()
+    };
+    assert_eq!(a.validate(), Ok(()));
+    let back: Artifact = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    assert!(back.runner.fresh);
+
+    a.verdict = Verdict::NeedsHuman;
+    a.decisions = vec![Decision {
+        id: "gates".to_owned(),
+        question: "Which gate?".to_owned(),
+        why: None,
+        options: Vec::new(),
+        other: true,
+        answered: Some(thrum_protocol::Answered {
+            answer: "All".to_owned(),
+            note: None,
+        }),
+    }];
+    assert!(artifact_errors(&a).contains(&ArtifactError::AnsweredOutsideSession));
+
+    a.runner.kind = RunnerKind::Device;
+    assert!(artifact_errors(&a).contains(&ArtifactError::FreshOutsideSession));
+}
+
+#[test]
+fn review_round_fixtures_hold() {
+    let job = review_round_job();
+    assert_eq!(job.validate(), Ok(()));
+    let review = review_round_artifact(&job);
+    assert_eq!(review.validate(), Ok(()));
+    assert_eq!(review.answers(&job), Ok(()));
+    let value = serde_json::to_value(&job).unwrap();
+    let last = &value["last_review"];
+    assert_eq!(last["artifact_id"], json!(id(32)));
+    let lines: Vec<&Value> = last["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["line"])
+        .collect();
+    assert_eq!(lines, [&json!(18), &json!(30)]);
+    assert_eq!(
+        last["heads"][0]["head_sha"],
+        "4f1c2a9e0b7d3c5a8e6f1b2d4c7a9e0f3b5d8c1a"
+    );
+    assert_eq!(serde_json::from_value::<Job>(value).unwrap(), job);
+    let value = serde_json::to_value(&review).unwrap();
+    assert_eq!(
+        value["findings"][0]["locations"],
+        json!([
+            { "file": "lib/statement/footer.dart", "line": 20 },
+            { "file": "lib/statement/summary.dart" },
+        ])
+    );
+    assert_eq!(value["previous_findings"][1]["status"], "not_applicable");
+    assert_eq!(serde_json::from_value::<Artifact>(value).unwrap(), review);
+    // A single-place finding is written as an older runner wrote it.
+    let value = serde_json::to_value(review_artifact(&review_job())).unwrap();
+    assert_eq!(value["findings"][0].get("locations"), None);
+    assert_eq!(value.get("previous_findings"), None);
+    // Strict: an unknown field of a location, or an unknown status, is refused.
+    let mut doc = serde_json::to_value(&review).unwrap();
+    doc["findings"][0]["locations"][0]["column"] = json!(4);
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+    let mut doc = serde_json::to_value(&review).unwrap();
+    doc["previous_findings"][0]["status"] = json!("partly_fixed");
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+}
+
+#[test]
+fn last_review_rides_on_a_fix_round_only() {
+    let mut j = review_round_job();
+    j.auto_fix = Some(AutoFix {
+        rounds: 0,
+        max_rounds: 3,
+    });
+    let last = j.last_review.as_mut().unwrap();
+    last.heads[0].head_sha = "4F1C".to_owned();
+    last.findings[1].fix = " ".to_owned();
+    assert_eq!(
+        job_errors(&j),
+        [
+            JobError::LastReviewOutOfPlace,
+            JobError::LastReviewFinding(FindingError::Empty(2, "fix")),
+            JobError::LastReviewBadSha(1, "4F1C".to_owned()),
+        ]
+    );
+    let mut j = review_round_job();
+    j.auto_fix = None;
+    let last = j.last_review.as_mut().unwrap();
+    last.findings.clear();
+    last.heads.clear();
+    assert_eq!(
+        job_errors(&j),
+        [
+            JobError::LastReviewOutOfPlace,
+            JobError::Empty("last_review")
+        ]
+    );
+    // At most as many heads as a review reads pull requests, each with its repository, and
+    // one per pull request.
+    let mut j = review_round_job();
+    let last = j.last_review.as_mut().unwrap();
+    let head = last.heads[0].clone();
+    last.heads[0].repository = " ".to_owned();
+    last.heads.push(head.clone());
+    let mut other = head;
+    other.url = "https://github.com/example/example-app/pull/42"
+        .parse()
+        .unwrap();
+    last.heads
+        .extend(std::iter::repeat_n(other, MAX_PULL_READS - 1));
+    assert_eq!(
+        job_errors(&j),
+        [
+            JobError::LastReviewTooManyHeads,
+            JobError::LastReviewHeadNoRepository(1),
+            JobError::LastReviewHeadTwice(2),
+        ]
+        .into_iter()
+        .chain((4..=MAX_PULL_READS as u32 + 1).map(JobError::LastReviewHeadTwice))
+        .collect::<Vec<_>>()
+    );
+    // A session-answered round has findings and no heads; a build never carries it.
+    let mut j = review_round_job();
+    j.last_review.as_mut().unwrap().heads.clear();
+    assert_eq!(job_errors(&j), []);
+    let mut build = part_build_job();
+    build.last_review = review_round_job().last_review;
+    assert_eq!(job_errors(&build), [JobError::LastReviewOutOfPlace]);
+    // job/v2 never carries it.
+    let mut v2 = triage_job();
+    v2.last_review = review_round_job().last_review;
+    assert_eq!(
+        job_errors(&v2),
+        [
+            JobError::LastReviewOutOfPlace,
+            JobError::NotInV2("last_review"),
+        ]
+    );
+    let mut doc = serde_json::to_value(triage_job()).unwrap();
+    doc["last_review"] = serde_json::to_value(review_round_job().last_review).unwrap();
+    assert!(serde_json::from_value::<Job>(doc).is_err());
+}
+
+#[test]
+fn a_status_is_numbered_and_says_why_unless_fixed() {
+    let job = review_round_job();
+    let status = |finding, status, reason: Option<String>| PreviousFinding {
+        finding,
+        status,
+        reason,
+    };
+    let mut a = review_round_artifact(&job);
+    a.previous_findings = vec![
+        status(0, PreviousStatus::Fixed, None),
+        status(1, PreviousStatus::NotFixed, None),
+        status(2, PreviousStatus::NotFixed, Some(" ".to_owned())),
+        status(
+            2,
+            PreviousStatus::NotApplicable,
+            Some("x".repeat(PREVIOUS_REASON_MAX_CHARS + 1)),
+        ),
+        // A fixed one needs no reason, so a blank one is no fault.
+        status(1, PreviousStatus::Fixed, Some(" ".to_owned())),
+    ];
+    assert_eq!(
+        artifact_errors(&a),
+        [
+            ArtifactError::PreviousFindingZero(1),
+            ArtifactError::PreviousFindingNoReason(2),
+            ArtifactError::PreviousFindingEmptyReason(3),
+            ArtifactError::PreviousFindingReasonTooLong(4),
+        ]
+    );
+    let mut many = review_round_artifact(&job);
+    many.previous_findings = (1..=MAX_FINDINGS as u32 + 1)
+        .map(|n| status(n, PreviousStatus::Fixed, None))
+        .collect();
+    assert_eq!(
+        artifact_errors(&many),
+        [ArtifactError::TooManyPreviousFindings]
+    );
+    let mut build = part_build_artifact(&part_build_job());
+    build.previous_findings = review_round_artifact(&job).previous_findings;
+    assert_eq!(
+        artifact_errors(&build),
+        [ArtifactError::PreviousFindingsOutsideReview]
+    );
+    let mut v2 = triage_artifact(&triage_job());
+    v2.station.kind = StationKind::Review;
+    v2.verdict = Verdict::Error;
+    v2.body = "## Error\nThe agent crashed.\n".to_owned();
+    v2.previous_findings = review_round_artifact(&job).previous_findings;
+    assert_eq!(
+        artifact_errors(&v2),
+        [ArtifactError::NotInV2("previous_findings")]
+    );
+}
+
+#[test]
+fn a_fix_rounds_review_gives_each_previous_finding_one_status() {
+    let job = review_round_job();
+    let status = |finding| PreviousFinding {
+        finding,
+        status: PreviousStatus::Fixed,
+        reason: None,
+    };
+    let mut a = review_round_artifact(&job);
+    a.body = a
+        .body
+        .replace("## Previous findings", "## Earlier findings");
+    a.previous_findings = vec![status(3), status(1), status(1), status(0)];
+    let errors = answer_errors(&a, &job);
+    assert_eq!(
+        errors,
+        [
+            AnswerError::PreviousFindingsSectionMissing,
+            AnswerError::PreviousFindingUnknown(3),
+            AnswerError::PreviousFindingTwice(1),
+            AnswerError::PreviousFindingUnknown(0),
+            AnswerError::PreviousFindingMissing(2),
+        ]
+    );
+    assert!(errors.iter().all(AnswerError::is_mismatch));
+    assert_eq!(a.previous_findings_problems(&job), errors);
+    // needs_human gives them too; an error does not have to.
+    let mut held = review_round_artifact(&job);
+    held.verdict = Verdict::NeedsHuman;
+    held.body = "## Handover\nThe loop is spent.\n".to_owned();
+    held.previous_findings.clear();
+    assert_eq!(
+        answer_errors(&held, &job),
+        [
+            AnswerError::PreviousFindingsSectionMissing,
+            AnswerError::PreviousFindingMissing(1),
+            AnswerError::PreviousFindingMissing(2),
+        ]
+    );
+    held.verdict = Verdict::Error;
+    held.body = "## Error\nThe agent crashed.\n".to_owned();
+    held.findings.clear();
+    assert_eq!(held.answers(&job), Ok(()));
+    // Without a last review there is nothing to give a status, and none is asked.
+    let round_one = review_job();
+    let mut early = review_artifact(&round_one);
+    assert_eq!(early.answers(&round_one), Ok(()));
+    early.previous_findings = vec![status(1)];
+    assert_eq!(
+        answer_errors(&early, &round_one),
+        [AnswerError::PreviousFindingsWithoutLastReview]
+    );
+    // A last review with heads only asks for no status.
+    let mut heads_only = review_round_job();
+    heads_only.last_review.as_mut().unwrap().findings.clear();
+    let mut a = review_round_artifact(&heads_only);
+    a.previous_findings.clear();
+    a.body = a
+        .body
+        .replace("## Previous findings", "## Earlier findings");
+    assert_eq!(a.answers(&heads_only), Ok(()));
 }
 
 #[test]
@@ -1302,6 +1700,221 @@ fn auto_fix_rides_on_a_review_job_only() {
 }
 
 #[test]
+fn agent_resolves_conflicts_rides_on_a_build_job_only() {
+    let build = part_build_job();
+    assert!(build.agent_resolves_conflicts);
+    assert_eq!(job_errors(&build), []);
+    let value = serde_json::to_value(&build).unwrap();
+    assert_eq!(value["agent_resolves_conflicts"], true);
+    // Off, it is left out of the document, and reads back off.
+    let mut off = build.clone();
+    off.agent_resolves_conflicts = false;
+    let value = serde_json::to_value(&off).unwrap();
+    assert_eq!(value.get("agent_resolves_conflicts"), None);
+    assert!(
+        !serde_json::from_value::<Job>(value)
+            .unwrap()
+            .agent_resolves_conflicts
+    );
+    let mut review = review_job();
+    review.agent_resolves_conflicts = true;
+    assert_eq!(
+        job_errors(&review),
+        [JobError::ResolvesConflictsOutsideBuild]
+    );
+    // job/v2 never carries it.
+    let mut doc = serde_json::to_value(triage_job()).unwrap();
+    doc["agent_resolves_conflicts"] = json!(true);
+    assert!(serde_json::from_value::<Job>(doc).is_err());
+    let mut v2 = triage_job();
+    v2.station.kind = StationKind::Build;
+    v2.agent_resolves_conflicts = true;
+    assert!(job_errors(&v2).contains(&JobError::NotInV2("agent_resolves_conflicts")));
+}
+
+/// A passing plan or spec says what its item's build waits for: theirs only, on a
+/// pass only, each wait checked, in v3 only.
+#[test]
+fn only_a_passing_plan_or_spec_says_what_the_build_waits_for() {
+    let plan = waiting_plan_artifact();
+    assert_eq!(artifact_errors(&plan), []);
+    let value = serde_json::to_value(&plan).unwrap();
+    assert_eq!(
+        value["waits_for"],
+        json!([{ "key": "EX-9", "until": "merged",
+                 "reason": "It reads the totals from the statement endpoint EX-9 adds." }])
+    );
+    assert_eq!(serde_json::from_value::<Artifact>(value).unwrap(), plan);
+    // A spec may too, beside its parts.
+    let mut spec = spec_artifact(&spec_job());
+    spec.waits_for = plan.waits_for.clone();
+    assert_eq!(artifact_errors(&spec), []);
+    // None, it is left out of the document.
+    let value = serde_json::to_value(spec_artifact(&spec_job())).unwrap();
+    assert_eq!(value.get("waits_for"), None);
+
+    // Not with another verdict, and not from another station.
+    let mut asking = plan.clone();
+    asking.verdict = Verdict::NeedsHuman;
+    asking.body = "## Handover\nStaff decide.\n".to_owned();
+    assert_eq!(
+        artifact_errors(&asking),
+        [ArtifactError::WaitsOutOfPlace {
+            station: StationKind::Plan,
+            verdict: Verdict::NeedsHuman,
+        }]
+    );
+    let mut build = part_build_artifact(&part_build_job());
+    build.waits_for = plan.waits_for.clone();
+    assert_eq!(
+        artifact_errors(&build),
+        [ArtifactError::WaitsOutOfPlace {
+            station: StationKind::Build,
+            verdict: Verdict::Pass,
+        }]
+    );
+    // Each wait is checked, every problem at once: the item itself, a reason left out.
+    let mut wrong = plan.clone();
+    wrong.waits_for.push(WaitAsk {
+        key: "EX-12".parse().unwrap(),
+        until: Until::Released,
+        reason: " ".to_owned(),
+    });
+    assert_eq!(
+        artifact_errors(&wrong),
+        [
+            ArtifactError::Wait(WaitError::NoReason(2)),
+            ArtifactError::Wait(WaitError::Itself(2, "EX-12".parse().unwrap())),
+        ]
+    );
+    assert_eq!(
+        wrong.validate().unwrap_err()[1].to_string(),
+        "wait 2: EX-12 is the item itself"
+    );
+    // Read strictly: no `stack`, no unknown field.
+    let mut doc = serde_json::to_value(&plan).unwrap();
+    doc["waits_for"][0]["until"] = json!("stack");
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+    // artifact/v2 never carries it.
+    let mut doc = serde_json::to_value(triage_artifact(&triage_job())).unwrap();
+    doc["waits_for"] = json!([]);
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+    let mut v2 = plan.clone();
+    v2.schema = ArtifactSchema::V2;
+    assert_eq!(artifact_errors(&v2), [ArtifactError::NotInV2("waits_for")]);
+    assert!(serde_json::to_value(&v2).is_err());
+}
+
+/// A build sent back to fix work built elsewhere says so: a build's only, with no
+/// approved spec, with feedback and a linked pull request, in v3 only.
+#[test]
+fn fix_without_spec_rides_on_a_spec_less_build_that_has_feedback_and_a_pull_request() {
+    let fix = fix_build_job();
+    assert!(fix.fix_without_spec);
+    assert_eq!(job_errors(&fix), []);
+    let value = serde_json::to_value(&fix).unwrap();
+    assert_eq!(value["fix_without_spec"], true);
+    assert_eq!(value.get("approved"), None);
+    assert_eq!(serde_json::from_value::<Job>(value).unwrap(), fix);
+    // Off, it is left out of the document, and reads back off.
+    let value = serde_json::to_value(part_build_job()).unwrap();
+    assert_eq!(value.get("fix_without_spec"), None);
+    assert!(
+        !serde_json::from_value::<Job>(value)
+            .unwrap()
+            .fix_without_spec
+    );
+    // Every way it does not hold, at once.
+    let mut wrong = review_job();
+    wrong.fix_without_spec = true;
+    wrong.item.links.clear();
+    assert_eq!(
+        job_errors(&wrong),
+        [
+            JobError::FixWithoutSpecOutsideBuild,
+            JobError::FixWithoutSpecHasSpec,
+            JobError::FixWithoutSpecNoFeedback,
+            JobError::FixWithoutSpecNoPullRequest,
+        ]
+    );
+    let mut silent = fix.clone();
+    silent.feedback = None;
+    assert_eq!(job_errors(&silent), [JobError::FixWithoutSpecNoFeedback]);
+    let mut first = fix.clone();
+    first.item.links.clear();
+    assert_eq!(job_errors(&first), [JobError::FixWithoutSpecNoPullRequest]);
+    // job/v2 never carries it.
+    let mut doc = serde_json::to_value(triage_job()).unwrap();
+    doc["fix_without_spec"] = json!(true);
+    assert!(serde_json::from_value::<Job>(doc).is_err());
+    let mut v2 = fix.clone();
+    v2.schema = JobSchema::V2;
+    assert!(job_errors(&v2).contains(&JobError::NotInV2("fix_without_spec")));
+}
+
+/// An error names why it ended when the runner can tell: only an error, only in v3,
+/// and read strictly.
+#[test]
+fn only_an_error_names_its_cause_and_only_in_v3() {
+    let stopped = stopped_build_artifact(&part_build_job());
+    assert_eq!(artifact_errors(&stopped), []);
+    let value = serde_json::to_value(&stopped).unwrap();
+    assert_eq!(value["cause"], "time_budget");
+    assert_eq!(serde_json::from_value::<Artifact>(value).unwrap(), stopped);
+    for cause in Cause::ALL {
+        let mut a = stopped.clone();
+        a.cause = Some(cause);
+        assert_eq!(artifact_errors(&a), [], "{cause}");
+    }
+    // Every other verdict names none.
+    let mut passed = part_build_artifact(&part_build_job());
+    passed.cause = Some(Cause::DiskFull);
+    assert_eq!(
+        artifact_errors(&passed),
+        [ArtifactError::CauseWithoutError(Verdict::Pass)]
+    );
+    // An unknown cause is refused, as any unknown value.
+    let mut doc = serde_json::to_value(&stopped).unwrap();
+    doc["cause"] = json!("tired");
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+    // artifact/v2 never carries it.
+    let mut doc = serde_json::to_value(triage_artifact(&triage_job())).unwrap();
+    doc["cause"] = json!("disk_full");
+    assert!(serde_json::from_value::<Artifact>(doc).is_err());
+    let mut v2 = triage_artifact(&triage_job());
+    v2.verdict = Verdict::Error;
+    v2.body = "## Error\nThe disk is full.\n".to_owned();
+    v2.cause = Some(Cause::DiskFull);
+    assert_eq!(artifact_errors(&v2), [ArtifactError::NotInV2("cause")]);
+    assert!(serde_json::to_value(&v2).is_err());
+}
+
+/// A run that carries on from one stopped at its budget names it: a readable
+/// artifact, in v3 only.
+#[test]
+fn a_continuation_names_a_readable_artifact_and_only_in_v3() {
+    let job = continuing_build_job();
+    assert_eq!(job_errors(&job), []);
+    let value = serde_json::to_value(&job).unwrap();
+    assert_eq!(value["continues"], json!(id(22)));
+    assert_eq!(serde_json::from_value::<Job>(value).unwrap(), job);
+    let mut unreadable = job.clone();
+    unreadable.readable_artifacts.retain(|a| *a != id(22));
+    assert_eq!(
+        job_errors(&unreadable),
+        [JobError::ContinuesNotReadable(id(22))]
+    );
+    let mut v2 = triage_job();
+    v2.readable_artifacts = vec![id(2)];
+    v2.scopes.insert(Scope::ReadArtifacts);
+    v2.continues = Some(id(2));
+    assert_eq!(job_errors(&v2), [JobError::NotInV2("continues")]);
+    let mut doc = serde_json::to_value(triage_job()).unwrap();
+    doc["continues"] = json!(id(2));
+    assert!(serde_json::from_value::<Job>(doc).is_err());
+}
+
+#[test]
 fn only_the_board_writes_a_sort_and_v2_names_neither() {
     // A sort the board ran: open decisions on a pass, never v2.
     let mut sort = spec_artifact(&spec_job());
@@ -1311,6 +1924,7 @@ fn only_the_board_writes_a_sort_and_v2_names_neither() {
         kind: RunnerKind::Board,
         id: "board".to_owned(),
         run_url: None,
+        fresh: false,
     };
     sort.parts.clear();
     sort.next = None;
@@ -1469,4 +2083,255 @@ fn a_root_context_is_v3_bounded_and_never_empty() {
         project: None,
     });
     assert_eq!(job_errors(&j), [JobError::Empty("context")]);
+}
+
+#[test]
+fn a_verify_job_carries_the_feature_map_within_its_limit() {
+    let job = verify_job();
+    assert_eq!(job.validate(), Ok(()));
+    let value = serde_json::to_value(&job).unwrap();
+    assert_eq!(value["feature_map"]["version"], 7);
+    assert_eq!(value["feature_map"]["index"][1]["status"], "stale");
+    assert!(value["feature_map"].get("omitted").is_none());
+    assert_eq!(serde_json::from_value::<Job>(value).unwrap(), job);
+    assert_eq!(feature_map_report().validate(), Ok(()));
+
+    // Too long, a slug twice, and nothing in it: every problem at once.
+    let mut long = verify_job();
+    let map = long.feature_map.as_mut().unwrap();
+    map.entries[0].summary = Some("x".repeat(thrum_protocol::FEATURE_MAP_MAX_CHARS));
+    map.index[0].slug = "reports-statement".to_owned();
+    let chars = map.chars();
+    assert_eq!(
+        job_errors(&long),
+        [
+            JobError::FeatureMapTooLong(chars),
+            JobError::FeatureMapRepeats("reports-statement".to_owned()),
+        ]
+    );
+    let mut empty = verify_job();
+    let map = empty.feature_map.as_mut().unwrap();
+    map.entries.clear();
+    map.index.clear();
+    assert_eq!(job_errors(&empty), [JobError::Empty("feature_map")]);
+
+    // job/v2 cannot carry it.
+    let mut v2 = verify_job();
+    v2.schema = JobSchema::V2;
+    assert_eq!(job_errors(&v2), [JobError::NotInV2("feature_map")]);
+    assert!(serde_json::to_value(&v2).is_err());
+}
+
+#[test]
+fn a_job_carries_screens_inside_screens_their_actions_and_the_flows() {
+    let job = flow_verify_job();
+    assert_eq!(job.validate(), Ok(()));
+    let value = serde_json::to_value(&job).unwrap();
+    let map = &value["feature_map"];
+    // An action nothing more is known of is its label; the others say where they lead.
+    assert_eq!(map["entries"][0]["actions"][2], "Export");
+    assert_eq!(
+        map["entries"][0]["actions"][0],
+        json!({ "label": "+ Travel Invoice", "to": "invoices-new" })
+    );
+    assert_eq!(
+        map["entries"][1]["actions"][1],
+        json!({ "label": "Save as Draft", "to": "invoice", "state": "saved as a draft",
+                "changes_data": true })
+    );
+    assert_eq!(map["entries"][2]["kind"], "form");
+    assert_eq!(map["entries"][2]["parent"], "invoices-new");
+    assert!(
+        map["entries"][0].get("kind").is_none(),
+        "a page is the default"
+    );
+    assert_eq!(map["index"][0]["parent"], "invoice");
+    assert_eq!(map["flows"][0]["steps"][1]["note"], "Choose a Branch");
+    assert_eq!(map["flow_index"][0]["status"], "stale");
+    assert_eq!(serde_json::from_value::<Job>(value).unwrap(), job);
+
+    // The flows weigh too, and a flow named twice is said like an entry.
+    let mut long = flow_verify_job();
+    let map = long.feature_map.as_mut().unwrap();
+    map.flows[0].summary = Some("x".repeat(thrum_protocol::FEATURE_MAP_MAX_CHARS));
+    map.flow_index[0].slug = "issue-a-ticket-invoice".to_owned();
+    let chars = map.chars();
+    assert_eq!(
+        job_errors(&long),
+        [
+            JobError::FeatureMapTooLong(chars),
+            JobError::FeatureMapRepeats("issue-a-ticket-invoice".to_owned()),
+        ]
+    );
+    // A map of flows alone is a map; flattened, a runner that reads no more gets what
+    // the first version carried, and the verify job's own map is unchanged by it.
+    let mut flows = flow_verify_job();
+    let map = flows.feature_map.as_mut().unwrap();
+    map.entries.clear();
+    map.index.clear();
+    assert_eq!(flows.validate(), Ok(()));
+    let flat = flow_verify_job().feature_map.unwrap().flattened();
+    assert!(flat.flows.is_empty() && flat.flow_index.is_empty());
+    assert!(flat.entries.iter().all(|e| e.parent.is_none()
+        && e.step.is_none()
+        && e.kind == thrum_protocol::ScreenKind::Page
+        && e.actions.iter().all(thrum_protocol::MapAction::is_plain)));
+    assert_eq!(flat.index[0].parent, None);
+    let plain = verify_job().feature_map.unwrap();
+    assert_eq!(plain.clone().flattened(), plain);
+}
+
+#[test]
+fn a_report_is_written_as_v2_and_read_from_either_version() {
+    let report = feature_map_report();
+    assert_eq!(report.validate(), Ok(()));
+    let value = serde_json::to_value(&report).unwrap();
+    assert_eq!(value["schema"], "feature-map/v2");
+    assert_eq!(value["screens"][2]["parent"], "invoices-new");
+    assert_eq!(
+        value["screens"][3]["actions"][1],
+        json!({ "label": "Allocations", "stale": "the invoice has no Allocations tab" })
+    );
+    assert_eq!(value["flows"][0]["steps"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        serde_json::from_value::<thrum_protocol::FeatureMapReport>(value).unwrap(),
+        report
+    );
+    // The frozen v1 file an older runner sends reads as the same screens, actions by label.
+    let v1 = serde_json::to_vec(&feature_map_report_v1()).unwrap();
+    let read = thrum_protocol::FeatureMapReport::parse(&v1).unwrap();
+    assert_eq!(read.screens.len(), 2);
+    assert_eq!(
+        read.screens[0].actions,
+        [
+            thrum_protocol::ActionObservation::label("Show"),
+            thrum_protocol::ActionObservation::label("Export to PDF")
+        ]
+    );
+    assert!(!read.screens[1].reached);
+    assert!(read.flows.is_empty());
+}
+
+#[test]
+fn a_verify_job_carries_the_named_features_and_the_doctor_only_in_v3() {
+    let job = feature_verify_job();
+    assert_eq!(job.validate(), Ok(()));
+    let value = serde_json::to_value(&job).unwrap();
+    assert_eq!(
+        value["features"]["named"][0]["prove"],
+        json!(["totals-in-box"])
+    );
+    assert_eq!(value["doctor"]["checks"][0]["pointer"], "/git_sha");
+    assert_eq!(serde_json::from_value::<Job>(value).unwrap(), job);
+    let named = job.features.as_ref().unwrap();
+    assert_eq!(
+        named.to_prove(),
+        [(
+            "example-app",
+            "statement-totals",
+            &["totals-in-box".to_owned()][..]
+        )]
+    );
+    // The file it carries is a feature/v1 file that holds.
+    let f = thrum_protocol::parse_feature("statement-totals.md", &named.named[0].text).unwrap();
+    assert_eq!(f.sub_feature_ids(), ["totals-in-box", "export-pdf"]);
+    assert!(!f.changes_data);
+
+    // Too long, named twice, a doctor of another station: every problem at once.
+    let mut bad = feature_job_with(|f| {
+        f.named[0].text = "x".repeat(thrum_protocol::FEATURES_MAX_CHARS);
+        f.index[0].id = "statement-totals".to_owned();
+    });
+    bad.station.kind = StationKind::Spec;
+    bad.doctor.as_mut().unwrap().checks[0].pointer = "git_sha".to_owned();
+    let chars = bad.features.as_ref().unwrap().chars();
+    assert_eq!(
+        job_errors(&bad),
+        [
+            JobError::Features(format!("features is {chars} characters; at most 12000")),
+            JobError::Features("features names example-app/statement-totals more than once".into()),
+            JobError::Doctor("only a verify job carries a doctor".into()),
+            JobError::Doctor("doctor: \"git_sha\" is not a JSON pointer".into()),
+        ]
+    );
+
+    let mut v2 = feature_verify_job();
+    v2.schema = JobSchema::V2;
+    v2.feature_map = None;
+    assert_eq!(
+        job_errors(&v2),
+        [JobError::NotInV2("features"), JobError::NotInV2("doctor")]
+    );
+}
+
+fn feature_job_with(f: impl FnOnce(&mut thrum_protocol::JobFeatures)) -> Job {
+    let mut job = feature_verify_job();
+    f(job.features.as_mut().unwrap());
+    job
+}
+
+#[test]
+fn only_a_passing_spec_names_the_features_it_touches_and_only_in_v3() {
+    let a = feature_spec_artifact(&spec_job());
+    assert_eq!(a.validate(), Ok(()));
+    let mut review = feature_spec_artifact(&spec_job());
+    review.verdict = Verdict::Fail;
+    review.body = SPEC_FAIL_BODY.to_owned();
+    review.features[1].id = "Issue".to_owned();
+    let errors = artifact_errors(&review);
+    assert!(errors.contains(&ArtifactError::FeaturesOutOfPlace {
+        station: StationKind::Spec,
+        verdict: Verdict::Fail,
+    }));
+    assert!(errors.contains(&ArtifactError::Feature(
+        "feature 2: \"Issue\" is not a slug".into()
+    )));
+    let mut v2 = feature_spec_artifact(&spec_job());
+    v2.schema = ArtifactSchema::V2;
+    assert!(artifact_errors(&v2).contains(&ArtifactError::NotInV2("features")));
+    // The results a verify attaches hold, and a cause says it waits for a deploy.
+    assert_eq!(feature_results().validate(), Ok(()));
+    assert!(Cause::NotDeployed.is_waiting() && !Cause::NotDeployed.is_infrastructure());
+}
+
+const SPEC_FAIL_BODY: &str = "## Why it cannot be specified\n\nThe report is gone.\n";
+
+#[test]
+fn only_a_check_or_a_review_lists_the_pull_requests_it_read_and_only_in_v3() {
+    let review = review_artifact(&review_job());
+    assert_eq!(review.validate(), Ok(()));
+    // A check reads heads too, but no contract files.
+    let mut check = review.clone();
+    check.station.kind = StationKind::Check;
+    check.findings.clear();
+    check.verdict = Verdict::Pass;
+    check.body = "## Gates\nok\n\n## Diff summary\nOne file.\n".to_owned();
+    check.links.push(Link {
+        kind: LinkKind::PullRequest,
+        url: "https://github.com/example/example-app/pull/41"
+            .parse()
+            .unwrap(),
+        title: None,
+    });
+    assert_eq!(
+        artifact_errors(&check),
+        [ArtifactError::ContractFilesOutsideReview]
+    );
+    check.pull_requests[0].contract_files = None;
+    assert_eq!(check.validate(), Ok(()));
+    // A build does not, and a bad sha is named.
+    let mut build = part_build_artifact(&part_build_job());
+    build.pull_requests = review.pull_requests.clone();
+    build.pull_requests[0].head_sha = "HEAD".to_owned();
+    assert_eq!(
+        artifact_errors(&build),
+        [
+            ArtifactError::PullReadsOutOfPlace(StationKind::Build),
+            ArtifactError::ContractFilesOutsideReview,
+            ArtifactError::PullRead(thrum_protocol::PullReadError::BadSha(1, "HEAD".to_owned())),
+        ]
+    );
+    let mut v2 = review.clone();
+    v2.schema = ArtifactSchema::V2;
+    assert!(artifact_errors(&v2).contains(&ArtifactError::NotInV2("pull_requests")));
 }

@@ -30,6 +30,40 @@
   flex: 1;
   min-width: 0;
 }
+.decision-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.decision-group + .decision-group {
+  margin-top: 8px;
+}
+.decision-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.decision-group-head .decision-item {
+  flex: 1 1 220px;
+}
+.take-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding-left: 22px;
+}
+.take-list li > span {
+  display: block;
+}
+.take-list .take-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
 .decision-question {
   margin: 0;
   font-size: 15px;

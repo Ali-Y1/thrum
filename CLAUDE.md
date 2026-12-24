@@ -14,7 +14,7 @@ tokens, backups) out of the repository.
 | `crates/thrum-protocol` | `Job`, `Artifact` (+ `validate`, `answers`), `ItemKey::scan`, `Sha256`, `required_sections`, `schema_files` |
 | `crates/thrum-protocol/tests/common` | the fixtures, also written out as `schemas/examples/` |
 | `crates/thrum-server/stations/` | the built-in station definitions, one Agent Skills folder per kind (`<kind>/SKILL.md`, frontmatter checked by `stations::check_skill`) |
-| `crates/thrum-server` | `thrum serve`, grouped by feature: `board/engine.rs` applies the rules in transactions, `http/` is docs/api.md, `store/` its SQL, `board/views.rs` the item JSON, `identity`, `automation`, `triage`, `integrations` the rest, `lib.rs::tick` the background work; one migration dir |
+| `crates/thrum-server` | `thrum serve`, grouped by feature: `board/engine.rs` applies the rules in transactions, `http/` is docs/api.md (`http/mcp/` the board as an MCP server, `http/oauth.rs` its sign-in), `store/` its SQL, `board/views.rs` the item JSON, `identity`, `automation`, `triage`, `integrations` the rest, `lib.rs::tick` the background work; one migration dir |
 | `crates/thrum-runner` | `thrum-runner`: `client.rs` the runner protocol, `agent.rs` the agent adapters, `run.rs` one job to one artifact |
 | `crates/thrum-cli` | `thrumctl`: the board from a terminal or a Claude Code session; `claim` + `submit` answer a station from a person's session |
 | `plugins/thrum`, `.claude-plugin/marketplace.json` | the Claude Code plugin: `/board`, `/item`, `/build`, `/station`, `/approve`, `/sendback`, `/say` |

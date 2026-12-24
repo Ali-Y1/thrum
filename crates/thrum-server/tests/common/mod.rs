@@ -308,6 +308,7 @@ pub fn artifact(job: &Job, verdict: Verdict, body: &str) -> Artifact {
             kind: RunnerKind::Device,
             id: "laptop".to_owned(),
             run_url: None,
+            fresh: false,
         },
         model: Some(ModelRef {
             name: "test-model".to_owned(),
@@ -324,7 +325,12 @@ pub fn artifact(job: &Job, verdict: Verdict, body: &str) -> Artifact {
         next: None,
         decisions: Vec::new(),
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+        cause: None,
+        pull_requests: Vec::new(),
         inputs: Inputs {
             item_digest: job.item.digest(),
             artifacts: Vec::new(),

@@ -1,0 +1,43 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-00000000000d",
+  "job": "0192f0a0-0000-7000-8000-00000000000a",
+  "item": "EX-12",
+  "column": "plan",
+  "step": 0,
+  "station": {
+    "kind": "plan",
+    "name": "plan",
+    "version": "3"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-opus-5-5",
+    "settings": {
+      "effort": "high"
+    }
+  },
+  "started_at": "2026-10-20T09:00:05Z",
+  "finished_at": "2026-10-20T09:12:40Z",
+  "verdict": "pass",
+  "summary": "Size the box from the widest total, on top of the statement endpoint EX-9 adds.",
+  "body": "## Approach\nSize the box from the widest total the statement endpoint returns.\n\n## Files\napp/lib/statement.dart\n\n## Risks\nNone beyond EX-9's endpoint.\n\n## Size\nS\n",
+  "waits_for": [
+    {
+      "key": "EX-9",
+      "until": "merged",
+      "reason": "It reads the totals from the statement endpoint EX-9 adds."
+    }
+  ],
+  "inputs": {
+    "item_digest": "f865928e0926abf953658421dae8bc6a8ce9c3832a15c8e46caef3de071b720c"
+  },
+  "cost": {
+    "tokens_in": 410000,
+    "tokens_out": 9800,
+    "usd_micros": 1240000
+  }
+}

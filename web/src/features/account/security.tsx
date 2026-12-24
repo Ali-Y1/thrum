@@ -4,7 +4,7 @@
 // enrol here until they have a factor; then they go back where they were heading.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, Laptop, Plus, ShieldCheck, Terminal, Trash2 } from 'lucide-react';
+import { Bot, Copy, KeyRound, Laptop, Plus, ShieldCheck, Terminal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../api/client';
@@ -782,10 +782,20 @@ function SessionsSection() {
           <div className="stack tight">
             {list.map((s) => (
               <div key={s.id} className="card list-row" data-testid={`session.${s.id}`}>
-                {s.kind === 'device' ? <Terminal size={22} aria-hidden /> : <Laptop size={22} aria-hidden />}
+                {s.kind === 'device' ? (
+                  <Terminal size={22} aria-hidden />
+                ) : s.kind === 'mcp' ? (
+                  <Bot size={22} aria-hidden />
+                ) : (
+                  <Laptop size={22} aria-hidden />
+                )}
                 <span className="row-card-text">
                   <span className="ellipsis" title={s.userAgent ?? undefined}>
-                    {s.kind === 'device' ? (s.name ?? 'A terminal') : (s.userAgent ?? 'Unknown device')}
+                    {s.kind === 'device'
+                      ? (s.name ?? 'A terminal')
+                      : s.kind === 'mcp'
+                        ? (s.name ?? 'An MCP client')
+                        : (s.userAgent ?? 'Unknown device')}
                   </span>
                   <span className="small muted">
                     {[s.ip, `last seen ${formatAge(s.lastSeenAt)}`, `until ${formatTime(s.expiresAt)}`]
@@ -794,6 +804,7 @@ function SessionsSection() {
                   </span>
                 </span>
                 {s.kind === 'device' && <Tag testId={`session.${s.id}.terminal`}>Terminal</Tag>}
+                {s.kind === 'mcp' && <Tag testId={`session.${s.id}.mcp`}>MCP client</Tag>}
                 {s.current ? (
                   <Tag tone="primary" testId={`session.${s.id}.current`}>
                     This session

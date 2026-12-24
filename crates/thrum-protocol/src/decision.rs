@@ -6,6 +6,9 @@
 //!   verdict, never from a flag.
 //! - [`DecisionMade`]: one answered decision, as a `job/v3` carries it to every later
 //!   station on the item.
+//! - [`Answered`]: a decision the person answered in the session that asked it:
+//!   an artifact from a person's session may carry their answer with the question, and the
+//!   board records the decision answered, never open.
 
 use std::collections::BTreeSet;
 
@@ -34,6 +37,34 @@ pub struct Decision {
     /// A free-text answer is allowed besides the options.
     #[serde(default = "other_by_default")]
     pub other: bool,
+    /// The person's answer, given in the session that asked: only on an artifact
+    /// from a person's session. Absent, the decision is asked of staff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered: Option<Answered>,
+}
+
+impl Decision {
+    /// Whether staff still answer it: it carries no answer of the session that asked it.
+    pub fn is_open(&self) -> bool {
+        self.answered.is_none()
+    }
+
+    /// The option `answered` chose, by its label (trimmed), if it names one.
+    pub fn chosen(&self) -> Option<usize> {
+        let answer = self.answered.as_ref()?.answer.trim();
+        self.options.iter().position(|o| o.label.trim() == answer)
+    }
+}
+
+/// What the person answered in their session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Answered {
+    /// An option's label, as offered, or the person's own answer when `other` allows it.
+    pub answer: String,
+    /// What the person added to their answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 fn other_by_default() -> bool {
@@ -85,6 +116,8 @@ pub enum DecisionError {
     OneOptionWithoutOther(u32),
     #[error("decision {0}: more than one option is recommended")]
     TwoRecommended(u32),
+    #[error("decision {0}: its answer is none of its options, and it allows no answer of its own")]
+    AnswerNotAnOption(u32),
 }
 
 /// Every problem with `decisions`, in order: the count, then each decision's id, question,
@@ -127,6 +160,16 @@ pub fn check_decisions(decisions: &[Decision]) -> Vec<DecisionError> {
         }
         if d.options.iter().filter(|o| o.recommended).count() > 1 {
             errors.push(DecisionError::TwoRecommended(n));
+        }
+        if let Some(a) = &d.answered {
+            if a.answer.trim().is_empty() {
+                errors.push(DecisionError::Empty(n, "answered.answer"));
+            } else if !d.other && d.chosen().is_none() {
+                errors.push(DecisionError::AnswerNotAnOption(n));
+            }
+            if a.note.as_ref().is_some_and(|t| t.trim().is_empty()) {
+                errors.push(DecisionError::Empty(n, "answered.note"));
+            }
         }
     }
     errors

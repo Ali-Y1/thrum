@@ -1,0 +1,149 @@
+{
+  "schema": "job/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000037",
+  "item": {
+    "key": "EX-12",
+    "kind": "bug",
+    "title": "Totals sit outside the box on the statement",
+    "state": "test",
+    "body": "The amounts at the top of the statement are outside the box.",
+    "contract": {
+      "directive": "The three totals of the statement sit inside their box.",
+      "context": "The statement report's header block.",
+      "verification": "1. Open the March statement at 1280 px: each total is inside its box."
+    },
+    "labels": [
+      "reports"
+    ],
+    "repositories": [
+      {
+        "name": "example-app",
+        "url": "https://github.com/example/example-app",
+        "github": "example/example-app"
+      }
+    ]
+  },
+  "column": "test",
+  "step": 0,
+  "station": {
+    "kind": "verify",
+    "name": "verify",
+    "version": "7",
+    "instructions": "Prove on stage that the merged change does what the item asked."
+  },
+  "feature_map": {
+    "version": 7,
+    "entries": [
+      {
+        "slug": "reports-statement",
+        "title": "Statement",
+        "area": "reports",
+        "url": "/reports/statement",
+        "menu": [
+          "Reports",
+          "Statement"
+        ],
+        "summary": "A party's statement for a period: the opening, movement and closing totals, then each entry.",
+        "notes": "Pick the company first; the report opens on this month.",
+        "fields": [
+          "Party",
+          "From",
+          "To"
+        ],
+        "actions": [
+          "Show",
+          "Export to PDF"
+        ],
+        "api": [
+          {
+            "method": "GET",
+            "path": "/api/v1/reports/statement"
+          }
+        ],
+        "status": "seen",
+        "seen_at": "2026-10-15T10:20:00Z",
+        "seen_by": "EX-9"
+      }
+    ],
+    "index": [
+      {
+        "slug": "invoices",
+        "title": "Invoices",
+        "url": "/invoices",
+        "status": "seen"
+      },
+      {
+        "slug": "reports-aging",
+        "title": "Aging",
+        "status": "stale"
+      }
+    ]
+  },
+  "features": {
+    "named": [
+      {
+        "repository": "example-app",
+        "id": "statement-totals",
+        "title": "Read a party's statement",
+        "area": "Reports",
+        "path": ".thrum/features/statement-totals.md",
+        "sha": "4f1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
+        "text": "---\nid: statement-totals\ntitle: Read a party's statement\narea: Reports\nscreens: [reports-statement]\n---\n\n# Read a party's statement\n\nA user opens a party's statement for a period and reads its opening, movement and closing totals.\n\n## Sub-features\n\n- `totals-in-box` shows each total inside its box at any width.\n- `export-pdf` exports the statement as a PDF with the same totals.\n\n## How to get to it (user POV)\n\n- Reports › Statement.\n- A party's page › `Statement` button.\n\n## Driving it\n\nPreconditions:\n\n- Signed in to the test company with a party that has entries this month.\n\n- **Open the statement.** Choose Reports › Statement. Handle: route `/reports/statement`. Expect: a heading `Statement`.\n- **Show a party.** Pick the party and choose `Show`. Handle: button `Show`. Expect: three totals, each inside its box.\n\n## Proof\n\n- End state: the three totals sit inside their boxes at 1280 and 375 px.\n- Side effects: None.\n\n## Gotchas\n\n- The report opens on this month; pick the period first.\n",
+        "change": "change",
+        "prove": [
+          "totals-in-box"
+        ],
+        "last": [
+          {
+            "id": "totals-in-box",
+            "status": "failed",
+            "at": "2026-10-15T10:20:00Z",
+            "item": "EX-9"
+          }
+        ]
+      }
+    ],
+    "index": [
+      {
+        "repository": "example-app",
+        "id": "issue-invoice",
+        "title": "Issue an invoice",
+        "area": "Sales"
+      }
+    ],
+    "readme": [
+      {
+        "repository": "example-app",
+        "text": "# Features\n\n## Baseline preconditions\n\n- The test company exists.\n\n## Features\n\n- [Read a party's statement](./statement-totals.md) totals.\n"
+      }
+    ]
+  },
+  "doctor": {
+    "checks": [
+      {
+        "repository": "example-app",
+        "url": "https://stage.example.com/api/version",
+        "pointer": "/git_sha",
+        "label": "stage",
+        "merges": [
+          {
+            "pull": "https://github.com/example/example-app/pull/42",
+            "name": "example-app#42",
+            "sha": "9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b"
+          }
+        ]
+      }
+    ]
+  },
+  "scopes": [
+    "read_item",
+    "write_artifact"
+  ],
+  "budget": {
+    "tokens": 4000000,
+    "seconds": 1800,
+    "usd_micros": 3000000
+  },
+  "issued_at": "2026-10-17T09:00:00Z",
+  "deadline": "2026-10-17T09:15:00Z"
+}

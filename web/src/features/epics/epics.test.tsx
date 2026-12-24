@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { decodeEpicMember, epicSlot } from '../../api/models';
 import { FakeBoard, Reply, type Recorded } from '../../test/fake-board';
 import {
+  daysAgo,
   epicJson,
   orgDecisionJson,
   epicSummaryJson,
@@ -446,6 +447,128 @@ describe('members in the columns', () => {
     expect(screen.getByTestId('card.epic.AC-25.head.colour')).toHaveAttribute('data-tone', 'epic-1');
     // The lane's actions stay while folded.
     expect(screen.getByTestId('board.epics.groupAll')).toBeInTheDocument();
+  });
+});
+
+describe('finished work', () => {
+  const payments = { key: 'AC-60', title: 'Payments' };
+  /**
+   * AC-25 is done and grouped: AC-4 closed two days ago, AC-5 thirty. AC-60 is open with AC-61.
+   * Loose: AC-1 in Plan, AC-2 closed twenty days ago, AC-3 yesterday.
+   */
+  const finishedBoard = () =>
+    boardWith([
+      epicSummaryJson('AC-25', { state: 'done', in_columns: false }),
+      epicSummaryJson('AC-60', { title: 'Payments' }),
+      summaryJson({ key: 'AC-4', title: 'Bookings feed', state: 'close', outcome: 'done', epic: inEpic, closed_at: daysAgo(2) }),
+      summaryJson({ key: 'AC-5', title: 'Refunds feed', state: 'close', outcome: 'done', epic: inEpic, closed_at: daysAgo(30) }),
+      summaryJson({ key: 'AC-61', title: 'Card fees', state: 'build', epic: payments }),
+      summaryJson({ key: 'AC-1', title: 'Statement totals overflow', state: 'plan' }),
+      summaryJson({ key: 'AC-2', title: 'Old one', state: 'close', outcome: 'wont_do', closed_at: daysAgo(20) }),
+      summaryJson({ key: 'AC-3', title: 'Recent one', state: 'close', outcome: 'done', closed_at: daysAgo(1) }),
+    ]);
+
+  it('leaves out done epics and items closed over the window; "Show closed" brings them back', async () => {
+    const { user } = await renderApp(finishedBoard());
+    expect(await screen.findByTestId('card.epic.AC-60')).toBeInTheDocument();
+    expect(screen.queryByTestId('card.epic.AC-25')).toBeNull();
+    const close = screen.getByTestId('column.close');
+    // A finished epic's recent member stands in its column with the tag, though it was grouped.
+    expect(within(close).getByTestId('card.AC-4')).toBeInTheDocument();
+    expect(screen.getByTestId('card.epicTag.AC-4')).toHaveTextContent('AC-25');
+    expect(within(close).getByTestId('card.AC-3')).toBeInTheDocument();
+    expect(screen.queryByTestId('card.AC-5')).toBeNull();
+    expect(screen.queryByTestId('card.AC-2')).toBeNull();
+    expect(screen.getByTestId('column.foot.closed')).toHaveTextContent(/^\+2 closed before /);
+    expect(screen.getByTestId('filter.closed')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('filter.closed.count')).toHaveTextContent('3');
+    // The picker lists the open epic only.
+    await user.click(screen.getByTestId('filter.epic'));
+    const panel = await screen.findByTestId('filter.epic.panel');
+    expect(within(panel).getByTestId('filter.epic.AC-60')).toBeInTheDocument();
+    expect(within(panel).queryByTestId('filter.epic.AC-25')).toBeNull();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByTestId('filter.closed'));
+    expect(window.location.hash).toContain('closed=all');
+    expect(await screen.findByTestId('card.epic.AC-25')).toBeInTheDocument();
+    expect(screen.getByTestId('card.AC-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('column.foot.closed')).toBeNull();
+    expect(screen.queryByTestId('filter.closed.count')).toBeNull();
+    expect(screen.getByTestId('filter.closed')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it("the Close column's foot shows what it hides", async () => {
+    const { user } = await renderApp(finishedBoard());
+    await user.click(await screen.findByTestId('column.foot.closed'));
+    expect(window.location.hash).toContain('closed=all');
+    expect(await screen.findByTestId('card.AC-2')).toBeInTheDocument();
+  });
+
+  it('a link to a done epic still opens it, with its recent members', async () => {
+    await renderApp(finishedBoard(), '/?epic=AC-25');
+    expect(await screen.findByTestId('card.epic.AC-25')).toBeInTheDocument();
+    expect(within(screen.getByTestId('column.close')).getByTestId('card.AC-4')).toBeInTheDocument();
+    expect(screen.queryByTestId('card.AC-5')).toBeNull();
+    // The foot counts what of this epic it hides, not the loose AC-2.
+    expect(screen.getByTestId('column.foot.closed')).toHaveTextContent(/^\+1 closed before /);
+  });
+});
+
+describe('the flat board', () => {
+  const flatBoard = (flat: { on: boolean }) =>
+    boardWith(boardList(false))
+      .on('GET /me/board', () => ({ flat: flat.on }))
+      .on('PUT /me/board', (r: Recorded) => {
+        flat.on = (r.body as { flat: boolean }).flat;
+        return { flat: flat.on };
+      });
+
+  it('hides the lane and puts every member in its column, tagged, whatever was chosen per epic', async () => {
+    const { user } = await renderApp(flatBoard({ on: true }));
+    const build = await screen.findByTestId('column.build');
+    expect(within(build).getByTestId('card.AC-4')).toBeInTheDocument();
+    expect(within(screen.getByTestId('column.plan')).getByTestId('card.AC-5')).toBeInTheDocument();
+    expect(screen.getByTestId('card.epicTag.AC-4')).toHaveTextContent('AC-25 · Acme integration');
+    expect(screen.queryByTestId('card.epic.AC-25')).toBeNull();
+    expect(screen.queryByTestId('column.foot.build')).toBeNull();
+    expect(screen.getByTestId('filter.flat')).toHaveAttribute('aria-pressed', 'true');
+    // The picker still shows one epic, with its card.
+    await pickEpic(user, 'AC-25');
+    expect(await screen.findByTestId('card.epic.AC-25')).toBeInTheDocument();
+    expect(screen.queryByTestId('card.AC-1')).toBeNull();
+  });
+
+  it('a choice made before the board answered what it holds stays', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const board = boardWith(boardList(false))
+      .on('GET /me/board', () => new Promise((r) => (answer = r)))
+      .on('PUT /me/board', (r: Recorded) => r.body as { flat: boolean });
+    const { user } = await renderApp(board);
+    await user.click(await screen.findByTestId('filter.flat'));
+    await waitFor(() => expect(board.sent('PUT /me/board')).toHaveLength(1));
+    // The read answers last, with what the board held before.
+    answer({ flat: false });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByTestId('filter.flat')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('card.epic.AC-25')).toBeNull();
+  });
+
+  it('the chip saves the choice with the board, and the lane comes back as the reader left it', async () => {
+    const flat = { on: false };
+    const board = flatBoard(flat);
+    const { user } = await renderApp(board);
+    expect(await screen.findByTestId('card.epic.AC-25')).toBeInTheDocument();
+    // Grouped: the members are rows of the card.
+    expect(screen.queryByTestId('card.AC-4')).toBeNull();
+    await user.click(screen.getByTestId('filter.flat'));
+    await waitFor(() => expect(screen.queryByTestId('card.epic.AC-25')).toBeNull());
+    expect(screen.getByTestId('card.AC-4')).toBeInTheDocument();
+    expect(board.sent('PUT /me/board').map((r) => r.body)).toEqual([{ flat: true }]);
+    await user.click(screen.getByTestId('filter.flat'));
+    expect(await screen.findByTestId('card.epic.AC-25')).toBeInTheDocument();
+    expect(screen.queryByTestId('card.AC-4')).toBeNull();
+    expect(board.sent('PUT /me/board').map((r) => r.body)).toEqual([{ flat: true }, { flat: false }]);
   });
 });
 

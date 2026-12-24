@@ -26,6 +26,7 @@ fn decision(id: &str, question: &str, labels: &[&str]) -> Decision {
             })
             .collect(),
         other: true,
+        answered: None,
     }
 }
 

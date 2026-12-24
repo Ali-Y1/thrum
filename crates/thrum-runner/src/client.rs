@@ -54,10 +54,13 @@ pub struct LeasedTask {
     /// May only report on this task, until it ends.
     pub task_token: ChatToken,
     pub lease_seconds: i64,
-    /// A routine's connections, or the one a check asks for its tools; none for
-    /// any other task, or from an older board.
+    /// A routine's connections, a survey's (verify's), or the one a check asks for its tools; none
+    /// for any other task, or from an older board.
     #[serde(default)]
     pub connections: crate::connections::Connections,
+    /// A survey's secrets, those granted to verify, for the agent's environment.
+    #[serde(default)]
+    pub env: SecretEnv,
 }
 
 /// docs/api.md `BoardTask`. Read leniently: a board may add fields.
@@ -272,8 +275,11 @@ impl Board {
 
     /// The next job this runner may take (or exactly `only`), if there is one, waiting up to
     /// `wait` seconds for one to be queued. With `chat`, a chat turn may come instead; with `tasks`, a board task when there is nothing else, a
-    /// routine's run among them with `routines`; never while asking for one job.
-    /// With `commands`, the runner may start a connection's command.
+    /// routine's run among them with `routines`, and a feature map's survey; never while asking for
+    /// one job. With `commands`, the runner may start a
+    /// connection's command. It always says `flows`: it reads a job's feature map
+    /// with its screens inside screens, their actions and its flows, and reports them
+    /// (`feature-map/v2`).
     pub async fn lease(
         &self,
         only: Option<Uuid>,
@@ -283,7 +289,7 @@ impl Board {
         routines: bool,
         commands: bool,
     ) -> anyhow::Result<Option<Lease>> {
-        let mut body = json!({ "job_id": only, "wait": wait });
+        let mut body = json!({ "job_id": only, "wait": wait, "flows": true, "features": true });
         if commands {
             body["mcp_commands"] = json!(true);
         }
@@ -292,6 +298,11 @@ impl Board {
         }
         if tasks && only.is_none() {
             body["tasks"] = json!(true);
+            // A survey reaches stage as a verify job does, with verify's browser and secrets:
+            // a runner that takes tasks takes it (its labels pick which runner).
+            body["surveys"] = json!(true);
+            // An upkeep too: it reads the repositories and drives the app as verify.
+            body["upkeeps"] = json!(true);
             if routines {
                 body["routines"] = json!(true);
             }
@@ -409,6 +420,72 @@ impl Board {
         Ok(answered["proposed"].as_u64().unwrap_or(0))
     }
 
+    /// A picture a `feature_survey` task's report names. Screen it first.
+    pub async fn task_file(
+        &self,
+        leased: &LeasedTask,
+        name: &str,
+        media_type: &str,
+        bytes: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let res = self
+            .http
+            .post(format!(
+                "{}/runner/tasks/{}/files",
+                self.base, leased.task.id
+            ))
+            .query(&[("name", name), ("media_type", media_type)])
+            .bearer_auth(&leased.task_token.0)
+            .body(bytes)
+            .send()
+            .await?;
+        anyhow::ensure!(
+            res.status().is_success(),
+            "upload of {name} answered {}",
+            res.status()
+        );
+        Ok(())
+    }
+
+    /// A `feature_survey` task's report, once: what merging it did.
+    pub async fn task_map(&self, leased: &LeasedTask, report: &Value) -> anyhow::Result<Value> {
+        let res = self
+            .http
+            .post(format!("{}/runner/tasks/{}/map", self.base, leased.task.id))
+            .bearer_auth(&leased.task_token.0)
+            .json(report)
+            .send()
+            .await?;
+        let status = res.status();
+        anyhow::ensure!(
+            status.is_success(),
+            "{status}: {}",
+            res.text().await.unwrap_or_default()
+        );
+        Ok(res.json().await?)
+    }
+
+    /// An upkeep's report, once.
+    pub async fn task_upkeep(&self, leased: &LeasedTask, report: &Value) -> anyhow::Result<Value> {
+        let res = self
+            .http
+            .post(format!(
+                "{}/runner/tasks/{}/upkeep",
+                self.base, leased.task.id
+            ))
+            .bearer_auth(&leased.task_token.0)
+            .json(report)
+            .send()
+            .await?;
+        let status = res.status();
+        anyhow::ensure!(
+            status.is_success(),
+            "{status}: {}",
+            res.text().await.unwrap_or_default()
+        );
+        Ok(res.json().await?)
+    }
+
     /// End the task: done, or failed with `error`; what it cost.
     pub async fn task_finish(
         &self,
@@ -477,6 +554,34 @@ impl Board {
             res.text().await.unwrap_or_default()
         );
         Ok(())
+    }
+
+    /// Tell the board whether this runner can work: `None` when it can, else why
+    /// not and when it checks again. An older board, which has no such endpoint, is told
+    /// nothing.
+    pub async fn health(&self, unhealthy: Option<&crate::health::Unhealthy>) -> anyhow::Result<()> {
+        let body = match unhealthy {
+            None => json!({ "cause": null }),
+            Some(u) => json!({
+                "cause": u.cause, "detail": u.detail, "since": u.since,
+                "next_check_at": u.next_check,
+            }),
+        };
+        let res = self
+            .http
+            .put(format!("{}/runner/health", self.base))
+            .bearer_auth(&self.token)
+            .json(&body)
+            .send()
+            .await?;
+        match res.status() {
+            s if s.is_success() => Ok(()),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Ok(()),
+            s => anyhow::bail!(
+                "health answered {s}: {}",
+                res.text().await.unwrap_or_default()
+            ),
+        }
     }
 
     pub async fn heartbeat(&self, leased: &Leased) -> anyhow::Result<()> {

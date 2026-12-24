@@ -529,3 +529,54 @@ async fn a_secret_keeps_its_connections_mark_when_an_older_app_leaves_it_out(poo
         .await;
     assert_eq!(s["connections"], false);
 }
+
+/// A runner that said it cannot work is leased no routine run, though it asks for one;
+/// once it says it can, the run is its.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_runner_that_cannot_work_takes_no_routine(pool: PgPool) {
+    let (app, p) = board(pool).await;
+    set_secret(&app, &p, "GRAFANA_TOKEN", true).await;
+    grafana(&app, &p).await;
+    let (status, saved) = app
+        .put(
+            &format!("/orgs/{}/routines/prod-errors", p.key),
+            &p.staff,
+            body(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, run) = app
+        .post(
+            &format!("/orgs/{}/routines/prod-errors/run", p.key),
+            &p.staff,
+            json!({}),
+        )
+        .await;
+    assert!(status.is_success(), "{status}: {run}");
+    let (status, sick) = app
+        .call(
+            reqwest::Method::PUT,
+            "/runner/health",
+            &p.runner,
+            Some(json!({ "cause": "agent_sign_in", "detail": "OAuth session expired" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sick}");
+    assert!(
+        lease_routine(&app, &p.runner).await.is_none(),
+        "a runner that cannot work takes no routine"
+    );
+    let (status, well) = app
+        .call(
+            reqwest::Method::PUT,
+            "/runner/health",
+            &p.runner,
+            Some(json!({ "cause": null })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{well}");
+    assert!(
+        lease_routine(&app, &p.runner).await.is_some(),
+        "the run, once the runner works"
+    );
+}

@@ -110,11 +110,15 @@ board's own GitHub App, made once:
    - **Setup URL**: `https://$THRUM_DOMAIN/api/v1/github/setup`, with *Redirect on update* on.
    - **Webhook**: active, URL `https://$THRUM_DOMAIN/api/v1/forge/github-app`, secret
      `openssl rand -hex 32` (that value is `THRUM_GITHUB_APP_WEBHOOK_SECRET`).
-   - **Repository permissions**: Contents *Read-only*, Pull requests *Read and write*,
-     Metadata *Read-only* (GitHub adds it). Add Actions *Read and write* only for an org whose
-     `dispatch` starts GitHub Actions runs without its own token.
-   - **Subscribe to events**: Pull request, Push, Release (Installation and installation
-     repositories events are always sent).
+   - **Repository permissions**: Contents *Read and write* (the board merges the pull requests
+     that need no person in a project with `merge_after_review`; *Read-only* is enough without
+     it), Pull requests *Read and write* (it marks drafts ready, retargets a stack and merges),
+     Actions *Read and write* (the board reruns a pull request's failed CI jobs once; an org's
+     `dispatch` also starts GitHub Actions runs with it; a check's runner reads the failed jobs'
+     logs with a token minted read-only from it), Metadata *Read-only* (GitHub adds it).
+   - **Subscribe to events**: Pull request, Push, Release, Workflow runs, Check runs and Check
+     suites (the board's merge looks again when a required check finishes; it also looks every
+     minute without them; Installation and installation repositories events are always sent).
    - **Where can this GitHub App be installed?**: *Any account* when it should reach
      repositories of more than one account; *Only on this account*
      otherwise. A connect is refused unless the person who installs it can reach the

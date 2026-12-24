@@ -11,9 +11,14 @@ use uuid::Uuid;
 
 use crate::sections::missing_sections;
 use crate::{
-    Decision, DecisionError, Finding, FindingError, ItemKey, Job, Sha256, check_decisions,
-    check_findings, v2,
+    Cause, Decision, DecisionError, FeatureChange, Finding, FindingError, ItemKey, Job,
+    MAX_FINDINGS, PREVIOUS_REASON_MAX_CHARS, PreviousFinding, PreviousStatus, PullRead,
+    PullReadError, Sha256, WaitAsk, WaitError, body_sections, check_decisions,
+    check_feature_changes, check_findings, check_pull_reads, check_waits, v2,
 };
+
+/// The section a review of a fix round gives its statuses in.
+pub const PREVIOUS_FINDINGS_SECTION: &str = "Previous findings";
 
 /// The artifact format an [`Artifact`] is read from and written as: `artifact/v2` or
 /// `artifact/v3`.
@@ -75,6 +80,17 @@ pub struct RunnerRef {
     /// The GitHub Actions run; required when `kind` is `github`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_url: Option<Url>,
+    /// A `session`'s only: the station ran in a Claude Code session of its own that the runner's
+    /// code started on the person's machine, not in the session that claimed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
+}
+
+impl RunnerRef {
+    /// Whether the person's own session wrote the answer, rather than a run started for it.
+    pub fn is_own_session(&self) -> bool {
+        self.kind == RunnerKind::Session && !self.fresh
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -195,15 +211,47 @@ pub struct Artifact {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<Decision>,
     /// What a review found on the pull request, each with its severity. A
-    /// `blocking` or `major` one fails the review; a passing review lists only `minor` and
-    /// `nit` ones. The runner posts them on GitHub as one review.
+    /// `blocking` or `major` one that the runner's verifier confirmed, or never verified,
+    /// fails the review; a passing review lists no such one. The runner posts them
+    /// on GitHub as one review.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Finding>,
+    /// A review of a fix round: one status for each of its job's
+    /// `last_review.findings`, by number. Absent when the job carries no `last_review`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_findings: Vec<PreviousFinding>,
     /// The item a triage rules this one a duplicate of: with verdict `fail` (a
     /// duplicate) or `needs_human` (a suspected one, for staff), and one of the job's related
     /// items. The board acts on it by where that item stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicate_of: Option<ItemKey>,
+    /// The items of the org a passing plan or spec says this item's build waits for, at most ten:
+    /// work it builds on that is not merged (or verified, or released)
+    /// yet. The board applies each as a "blocked by" link set by the agent, which staff see
+    /// with its reason and may drop; the build, and the builds of the item's parts, start once
+    /// each is met.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<WaitAsk>,
+    /// The features a passing spec's change touches, at most forty, each with what
+    /// it does to it (adds, changes, removes, uses) and the sub-features it touches. The
+    /// board gives later jobs of the item those features in full; verify proves their
+    /// sub-features.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<FeatureChange>,
+    /// Why an `error` run ended, when its runner can tell: its own trouble (the
+    /// agent's sign-in, a full disk, a repository it could not reach, the model provider), for
+    /// which the board queues the job again on a healthy runner, or the run's budget, for which
+    /// it runs the station once more with a larger one. Absent for every other error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
+    /// The pull requests a check or a review read, as the runner checked them out:
+    /// each one's head commit and the branch it targeted, and for a review the contract files
+    /// it touches. The board merges a pull request itself only when the latest
+    /// passing check and review read its current head and base and the review found no
+    /// contract file, in a project with `merge_after_review`. Written by the runner, never by
+    /// the agent; absent from a person's session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_requests: Vec<PullRead>,
     pub inputs: Inputs,
     pub cost: Cost,
 }
@@ -524,17 +572,40 @@ pub enum ArtifactError {
     },
     #[error("{0}")]
     Decision(DecisionError),
+    #[error("only a person's session answers a decision it asks (`answered`); an agent asks staff")]
+    AnsweredOutsideSession,
+    #[error("only a person's session runs a station in a fresh session (`runner.fresh`)")]
+    FreshOutsideSession,
     #[error("only the review station lists findings")]
     FindingsOutsideReview,
-    #[error("a passing review lists no blocking or major finding; it fails")]
+    #[error(
+        "a passing review lists no confirmed or unverified blocking or major finding; it fails"
+    )]
     BlockingFindingOnPass,
     #[error(
-        "a failing review with findings lists at least one blocking or major one; with only \
-         minor and nit ones it passes"
+        "a failing review with findings lists at least one confirmed or unverified blocking or \
+         major one; without one it passes"
     )]
     FailWithoutBlockingFinding,
+    #[error("only the runner's verifier sets a finding's verification, never a person's session")]
+    VerificationFromSession,
     #[error("{0}")]
     Finding(FindingError),
+    #[error("only the review station gives previous findings a status")]
+    PreviousFindingsOutsideReview,
+    #[error("a review gives at most {MAX_FINDINGS} previous findings a status")]
+    TooManyPreviousFindings,
+    #[error("previous finding entry {0}: findings are numbered from 1")]
+    PreviousFindingZero(u32),
+    #[error("previous finding entry {0}: a status other than fixed needs a reason")]
+    PreviousFindingNoReason(u32),
+    #[error("previous finding entry {0}: its reason is empty")]
+    PreviousFindingEmptyReason(u32),
+    #[error(
+        "previous finding entry {0}: its reason is longer than {PREVIOUS_REASON_MAX_CHARS} \
+         characters"
+    )]
+    PreviousFindingReasonTooLong(u32),
     #[error("only the triage station names the item this one duplicates")]
     DuplicateOutsideTriage,
     #[error(
@@ -544,6 +615,34 @@ pub enum ArtifactError {
     DuplicateOutOfPlace(Verdict),
     #[error("{0} is a part: name its item as the original")]
     DuplicateOfPart(ItemKey),
+    #[error("only an error artifact names a cause, not one with verdict {0}")]
+    CauseWithoutError(Verdict),
+    #[error(
+        "only a passing plan or spec says what its item's build waits for, not a {station} \
+         artifact with verdict {verdict}"
+    )]
+    WaitsOutOfPlace {
+        station: StationKind,
+        verdict: Verdict,
+    },
+    #[error("{0}")]
+    Wait(WaitError),
+    #[error(
+        "only a passing spec names the features its change touches, not a {station} \
+         artifact with verdict {verdict}"
+    )]
+    FeaturesOutOfPlace {
+        station: StationKind,
+        verdict: Verdict,
+    },
+    #[error("{0}")]
+    Feature(String),
+    #[error("only a check or a review lists the pull requests it read, not a {0} artifact")]
+    PullReadsOutOfPlace(StationKind),
+    #[error("only a review lists a pull request's contract files")]
+    ContractFilesOutsideReview,
+    #[error("{0}")]
+    PullRead(PullReadError),
     #[error("{0} is not part of artifact/v2; write artifact/v3")]
     NotInV2(&'static str),
 }
@@ -577,6 +676,16 @@ pub enum AnswerError {
     UnknownRepository { part: u32, repository: String },
     #[error("{0} is not one of the job's related items; a duplicate is one of them")]
     DuplicateNotRelated(ItemKey),
+    #[error("the job carries no last_review, so there are no previous findings to give a status")]
+    PreviousFindingsWithoutLastReview,
+    #[error("a review of a fix round has a `## {PREVIOUS_FINDINGS_SECTION}` section")]
+    PreviousFindingsSectionMissing,
+    #[error("previous finding {0} has no status")]
+    PreviousFindingMissing(u32),
+    #[error("previous finding {0} is not one of the job's last_review.findings")]
+    PreviousFindingUnknown(u32),
+    #[error("previous finding {0} has two statuses")]
+    PreviousFindingTwice(u32),
 }
 
 impl AnswerError {
@@ -593,6 +702,11 @@ impl AnswerError {
                 | AnswerError::UnreadableInput(_)
                 | AnswerError::UnknownRepository { .. }
                 | AnswerError::DuplicateNotRelated(_)
+                | AnswerError::PreviousFindingsWithoutLastReview
+                | AnswerError::PreviousFindingsSectionMissing
+                | AnswerError::PreviousFindingMissing(_)
+                | AnswerError::PreviousFindingUnknown(_)
+                | AnswerError::PreviousFindingTwice(_)
         )
     }
 }
@@ -616,6 +730,9 @@ impl Artifact {
         }
         if self.runner.kind == RunnerKind::Github && self.runner.run_url.is_none() {
             errors.push(ArtifactError::GithubRunWithoutUrl);
+        }
+        if self.runner.fresh && self.runner.kind != RunnerKind::Session {
+            errors.push(ArtifactError::FreshOutsideSession);
         }
         if (self.runner.kind == RunnerKind::Board) != self.station.kind.is_board_run() {
             errors.push(ArtifactError::BoardRunnerOutOfPlace);
@@ -650,7 +767,11 @@ impl Artifact {
             );
         }
         if !self.decisions.is_empty() {
-            if !self.may_ask_decisions() {
+            // Only a person's session answers its own questions; an agent asks.
+            if !self.runner.is_own_session() && self.decisions.iter().any(|d| !d.is_open()) {
+                errors.push(ArtifactError::AnsweredOutsideSession);
+            }
+            if self.decisions.iter().any(Decision::is_open) && !self.may_ask_decisions() {
                 errors.push(ArtifactError::DecisionsOutOfPlace {
                     station: self.station.kind,
                     verdict: self.verdict,
@@ -665,6 +786,9 @@ impl Artifact {
         if !self.findings.is_empty() {
             self.check_findings(&mut errors);
         }
+        if !self.previous_findings.is_empty() {
+            self.check_previous_findings(&mut errors);
+        }
         if let Some(original) = &self.duplicate_of {
             if self.station.kind != StationKind::Triage {
                 errors.push(ArtifactError::DuplicateOutsideTriage);
@@ -676,6 +800,53 @@ impl Artifact {
                 errors.push(ArtifactError::DuplicateOfPart(original.clone()));
             }
         }
+        if self.cause.is_some() && self.verdict != Verdict::Error {
+            errors.push(ArtifactError::CauseWithoutError(self.verdict));
+        }
+        if !self.waits_for.is_empty() {
+            if !self.may_declare_waits() {
+                errors.push(ArtifactError::WaitsOutOfPlace {
+                    station: self.station.kind,
+                    verdict: self.verdict,
+                });
+            }
+            errors.extend(
+                check_waits(&self.item, &self.waits_for)
+                    .into_iter()
+                    .map(ArtifactError::Wait),
+            );
+        }
+        if !self.features.is_empty() {
+            if self.station.kind != StationKind::Spec || self.verdict != Verdict::Pass {
+                errors.push(ArtifactError::FeaturesOutOfPlace {
+                    station: self.station.kind,
+                    verdict: self.verdict,
+                });
+            }
+            errors.extend(
+                check_feature_changes(&self.features)
+                    .into_iter()
+                    .map(ArtifactError::Feature),
+            );
+        }
+        if !self.pull_requests.is_empty() {
+            if !matches!(self.station.kind, StationKind::Check | StationKind::Review) {
+                errors.push(ArtifactError::PullReadsOutOfPlace(self.station.kind));
+            }
+            if self.station.kind != StationKind::Review
+                && self
+                    .pull_requests
+                    .iter()
+                    .any(|r| r.contract_files.is_some())
+            {
+                errors.push(ArtifactError::ContractFilesOutsideReview);
+            }
+            errors.extend(
+                check_pull_reads(&self.pull_requests)
+                    .into_iter()
+                    .map(ArtifactError::PullRead),
+            );
+        }
         if self.schema == ArtifactSchema::V2 {
             errors.extend(self.not_in_v2().into_iter().map(ArtifactError::NotInV2));
         }
@@ -686,7 +857,8 @@ impl Artifact {
         }
     }
 
-    /// Findings belong to a review, and its verdict follows from their severities: a pass lists no blocking or major one, a fail at least one.
+    /// Findings belong to a review, and its verdict follows from the ones that count: a pass
+    /// lists none, a fail at least one.
     fn check_findings(&self, errors: &mut Vec<ArtifactError>) {
         if self.station.kind != StationKind::Review {
             errors.push(ArtifactError::FindingsOutsideReview);
@@ -697,6 +869,9 @@ impl Artifact {
             Verdict::Fail if !blocks => errors.push(ArtifactError::FailWithoutBlockingFinding),
             _ => {}
         }
+        if self.runner.is_own_session() && self.findings.iter().any(|f| f.verification.is_some()) {
+            errors.push(ArtifactError::VerificationFromSession);
+        }
         errors.extend(
             check_findings(&self.findings)
                 .into_iter()
@@ -704,9 +879,74 @@ impl Artifact {
         );
     }
 
-    /// Its `blocking` and `major` findings, in order.
+    /// Statuses belong to a review; each is numbered from 1, and one that is not fixed says why.
+    fn check_previous_findings(&self, errors: &mut Vec<ArtifactError>) {
+        if self.station.kind != StationKind::Review {
+            errors.push(ArtifactError::PreviousFindingsOutsideReview);
+        }
+        if self.previous_findings.len() > MAX_FINDINGS {
+            errors.push(ArtifactError::TooManyPreviousFindings);
+        }
+        for (i, p) in self.previous_findings.iter().enumerate() {
+            let entry = i as u32 + 1;
+            if p.finding == 0 {
+                errors.push(ArtifactError::PreviousFindingZero(entry));
+            }
+            match p.reason.as_deref() {
+                None if p.status != PreviousStatus::Fixed => {
+                    errors.push(ArtifactError::PreviousFindingNoReason(entry));
+                }
+                // A fixed one needs no reason, so a blank one stands for none.
+                Some(r) if r.trim().is_empty() && p.status != PreviousStatus::Fixed => {
+                    errors.push(ArtifactError::PreviousFindingEmptyReason(entry));
+                }
+                Some(r) if r.chars().count() > PREVIOUS_REASON_MAX_CHARS => {
+                    errors.push(ArtifactError::PreviousFindingReasonTooLong(entry));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Every way its statuses fail its job's `last_review`, in order: statuses on a
+    /// job without one; then, when the job has previous findings and this is not an `error`, a
+    /// missing `## Previous findings` section; then each number outside the list or given
+    /// twice, in the order given; then each number without a status. All are mismatches.
+    pub fn previous_findings_problems(&self, job: &Job) -> Vec<AnswerError> {
+        let mut errors = Vec::new();
+        let Some(last) = &job.last_review else {
+            if !self.previous_findings.is_empty() {
+                errors.push(AnswerError::PreviousFindingsWithoutLastReview);
+            }
+            return errors;
+        };
+        let count = last.findings.len() as u32;
+        let required = count > 0 && self.verdict != Verdict::Error;
+        if required && !body_sections(&self.body).contains(&PREVIOUS_FINDINGS_SECTION) {
+            errors.push(AnswerError::PreviousFindingsSectionMissing);
+        }
+        let mut given = BTreeSet::new();
+        for p in &self.previous_findings {
+            if p.finding == 0 || p.finding > count {
+                errors.push(AnswerError::PreviousFindingUnknown(p.finding));
+            } else if !given.insert(p.finding) {
+                errors.push(AnswerError::PreviousFindingTwice(p.finding));
+            }
+        }
+        if required {
+            errors.extend(
+                (1..=count)
+                    .filter(|n| !given.contains(n))
+                    .map(AnswerError::PreviousFindingMissing),
+            );
+        }
+        errors
+    }
+
+    /// The findings that fail it and feed the fix loop, in order: `blocking` and `major` ones,
+    /// confirmed or never verified ([`Finding::counts`]).
     pub fn blocking_findings(&self) -> impl Iterator<Item = &Finding> {
-        self.findings.iter().filter(|f| f.severity.blocks())
+        self.findings.iter().filter(|f| f.counts())
     }
 
     /// Whether this run may ask decisions: any station with verdict
@@ -721,14 +961,21 @@ impl Artifact {
                 ))
     }
 
+    /// Whether this run may say what its item's build waits for: a plan or a spec
+    /// that passes.
+    pub fn may_declare_waits(&self) -> bool {
+        self.verdict == Verdict::Pass
+            && matches!(self.station.kind, StationKind::Plan | StationKind::Spec)
+    }
+
     /// Whether its decisions block the item: they do on a `needs_human` artifact.
     pub fn decisions_block(&self) -> bool {
         self.verdict == Verdict::NeedsHuman
     }
 
     /// What this artifact holds that `artifact/v2` cannot carry, by field: a part key, `next`,
-    /// a part's `thinking`, a wait other than `merged`, `decisions`, `findings`, `duplicate_of`.
-    /// Empty for every artifact read from `v2`.
+    /// a part's `thinking`, a wait other than `merged`, `decisions`, `findings`,
+    /// `previous_findings`, `duplicate_of`, `cause`, `waits_for`. Empty for every artifact read from `v2`.
     pub fn not_in_v2(&self) -> Vec<&'static str> {
         let mut fields = Vec::new();
         if self.item.is_part() {
@@ -759,8 +1006,23 @@ impl Artifact {
         if !self.findings.is_empty() {
             fields.push("findings");
         }
+        if !self.previous_findings.is_empty() {
+            fields.push("previous_findings");
+        }
         if self.duplicate_of.is_some() {
             fields.push("duplicate_of");
+        }
+        if self.cause.is_some() {
+            fields.push("cause");
+        }
+        if !self.waits_for.is_empty() {
+            fields.push("waits_for");
+        }
+        if !self.features.is_empty() {
+            fields.push("features");
+        }
+        if !self.pull_requests.is_empty() {
+            fields.push("pull_requests");
         }
         fields
     }
@@ -867,6 +1129,7 @@ impl Artifact {
         {
             errors.push(AnswerError::DuplicateNotRelated(original.clone()));
         }
+        errors.extend(self.previous_findings_problems(job));
         if self.started_at < job.issued_at {
             errors.push(AnswerError::StartedBeforeIssue);
         }

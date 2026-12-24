@@ -9,6 +9,7 @@ import {
   FileText,
   GitCommitHorizontal,
   NotebookPen,
+  Pencil,
   Plus,
   RotateCcw,
   Save,
@@ -26,14 +27,20 @@ import { useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../../api/client';
 import {
+  budgetText,
   definitionLabel,
   lessonSource,
   lessonsLine,
+  readBudget,
   stateLabel,
   stationLabel,
   trend,
   trendLine,
+  withStationBudget,
   withStationThinking,
+  type Budget,
+  type BudgetChange,
+  type BudgetText,
   type DefinitionVersion,
   type Lesson,
   type StationDetail,
@@ -42,7 +49,7 @@ import {
 import { formatCount, formatTime, formatUsd } from '../../shared/lib/format';
 import { BackButton } from '../../shared/ui/back';
 import { StationConnections } from '../connections/connections';
-import { QueryView, Readable, Panel, Tag, TopBar,
+import { IconButton, QueryView, Readable, Panel, Tag, TopBar,
   Fold,
 } from '../../shared/ui/common';
 import { ConfirmDialog, DialogShell, Field, ThinkingDialog } from '../../shared/ui/dialogs';
@@ -206,6 +213,25 @@ function StationContent({ orgKey, station, detail: d }: { orgKey: string; statio
     if (ok) refresh();
   };
 
+  /** What one run of this station may spend, written into its step of the org's workflow. */
+  const editBudget = async (budget: Budget) => {
+    const change = await dialog<BudgetChange>((close) => (
+      <BudgetDialog station={station} budget={budget} close={close} />
+    ));
+    if (!change) return;
+    const ok = await run(() =>
+      session.request(async (api) => {
+        const org = await api.getOrg(orgKey);
+        if (!org.workflowJson) throw new ApiError(0, 'no_workflow', 'The organization has no workflow.');
+        return api.putWorkflow(orgKey, withStationBudget(org.workflowJson, station, change));
+      }),
+    );
+    if (ok) {
+      refresh();
+      void queries.invalidateQueries({ queryKey: ['org', orgKey] });
+    }
+  };
+
   const decide = async (l: Lesson, status: string, text?: string) => {
     const ok = await run(() => session.request((api) => api.decideLesson(orgKey, l.id, status, text)));
     if (ok) refresh();
@@ -250,7 +276,7 @@ function StationContent({ orgKey, station, detail: d }: { orgKey: string; statio
           </button>
         }
       >
-        <StationConfiguration v={v} />
+        <StationConfiguration v={v} onEditBudget={busy ? undefined : (b) => void editBudget(b)} />
       </Panel>
       <Panel title="Connections" testId="station.connections.panel">
         <p className="muted small">
@@ -444,8 +470,64 @@ function LessonDialog({
   );
 }
 
-/** What a station runs with: where, which model and effort, its budget, the runners that may take it, what its agent may do. */
-export function StationConfiguration({ v }: { v: StationView }) {
+/**
+ * The dollars, minutes and tokens one run of a station may spend; closes with what was
+ * changed, and with nothing when nothing was.
+ */
+export function BudgetDialog({
+  station,
+  budget,
+  close,
+}: {
+  station: string;
+  budget: Budget;
+  close: (value?: BudgetChange) => void;
+}) {
+  const [text, setText] = useState<BudgetText>(() => budgetText(budget));
+  const [errors, setErrors] = useState<Partial<Record<keyof BudgetText, string>>>({});
+  const set = (field: keyof BudgetText) => (value: string) => setText((t) => ({ ...t, [field]: value }));
+  const submit = () => {
+    const read = readBudget(budget, text);
+    setErrors(read.errors);
+    if (Object.keys(read.errors).length > 0) return;
+    close(Object.keys(read.change).length > 0 ? read.change : undefined);
+  };
+  return (
+    <DialogShell
+      title={`${stationLabel(station)}: budget for one run`}
+      onSubmit={submit}
+      actions={
+        <>
+          <button type="button" className="btn text" onClick={() => close()}>
+            Cancel
+          </button>
+          <button type="submit" className="btn filled" data-testid="budget.save">
+            Save
+          </button>
+        </>
+      }
+    >
+      <p className="muted small">A run that reaches its dollars or its minutes is stopped.</p>
+      <Field
+        label="Dollars"
+        value={text.usd}
+        onChange={set('usd')}
+        error={errors.usd}
+        helper="0 is no dollar ceiling"
+        autoFocus
+        testId="budget.usd"
+      />
+      <Field label="Minutes" value={text.minutes} onChange={set('minutes')} error={errors.minutes} testId="budget.minutes" />
+      <Field label="Tokens" value={text.tokens} onChange={set('tokens')} error={errors.tokens} testId="budget.tokens" />
+    </DialogShell>
+  );
+}
+
+/**
+ * What a station runs with: where, which model and effort, its budget, the runners that may take
+ * it, what its agent may do. With [onEditBudget], staff change the budget from its row.
+ */
+export function StationConfiguration({ v, onEditBudget }: { v: StationView; onEditBudget?: (budget: Budget) => void }) {
   const t = v.tools;
   const byDefault = "The runner's default";
   const row = (label: string, value: ReactNode) => (
@@ -475,7 +557,20 @@ export function StationConfiguration({ v }: { v: StationView }) {
           {v.budget &&
             row(
               'Budget per run',
-              `${formatCount(v.budget.tokens)} tokens · ${Math.round(v.budget.seconds / 60)} min · ${formatUsd(v.budget.usdMicros)}`,
+              <span className="row">
+                <span data-testid="station.budget">
+                  {`${formatCount(v.budget.tokens)} tokens · ${Math.round(v.budget.seconds / 60)} min · ${formatUsd(v.budget.usdMicros)}`}
+                </span>
+                {onEditBudget && (
+                  <IconButton
+                    icon={Pencil}
+                    size={16}
+                    label="Change the budget"
+                    onClick={() => onEditBudget(v.budget!)}
+                    testId="station.budget.edit"
+                  />
+                )}
+              </span>,
             )}
           {row(
             'Runners',

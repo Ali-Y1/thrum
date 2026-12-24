@@ -32,6 +32,8 @@ struct Ask {
     link: Option<(LinkKind, String, Option<String>)>,
     /// A closed pull request: merged as this commit (`Some(sha)`), or not merged (`None`).
     merge: Option<Option<String>>,
+    /// The pull request's head commit, when the event names it.
+    head: Option<String>,
 }
 
 fn s(v: &Value) -> String {
@@ -72,6 +74,7 @@ fn read(event: &str, p: &Value) -> Option<Ask> {
                     ("closed", false, _) => Some(None),
                     _ => None,
                 },
+                head: Some(s(&pr["head"]["sha"])).filter(|h| !h.is_empty()),
             })
         }
         _ => None,
@@ -201,6 +204,27 @@ async fn deliver(
 ) -> AppResult<Json<Value>> {
     let state = state.clone();
     let event = event.to_owned();
+    // A finished CI run of a pull request an item links; it may also be what the
+    // board's merge waited for.
+    if event == "workflow_run" {
+        let answer = crate::ci::workflow_run(&state, org, payload).await?;
+        crate::merge::soon_for_pull(&state, org.id, checked_pulls(payload, "workflow_run"));
+        return Ok(Json(answer));
+    }
+    // A finished check run or suite: GitHub's required checks may let the board merge now.
+    if matches!(event.as_str(), "check_run" | "check_suite") {
+        let urls = checked_pulls(payload, &event);
+        let answer = json!({ "event": event, "items": [], "pulls": urls });
+        crate::merge::soon_for_pull(&state, org.id, urls);
+        return Ok(Json(answer));
+    }
+    // A push to a default branch: its features are read again.
+    if event == "push" {
+        let read = crate::features::on_push(&state, org.id, payload).await;
+        return Ok(Json(
+            json!({ "event": event, "items": [], "features": read["features"] }),
+        ));
+    }
     let mut tx = state.db.begin().await?;
     if event == "release" {
         tx.commit().await?;
@@ -238,6 +262,27 @@ async fn deliver(
     }
     if let (Some(merge), Some((_, url, _))) = (&ask.merge, &ask.link) {
         releases::record_merge(&mut tx, org.id, url, merge.as_deref()).await?;
+        // A stack merge the board asked for has landed.
+        crate::merge::landed(&mut tx, org.id, url, merge.as_deref()).await?;
+    }
+    // What became of its review findings is judged once it ends.
+    if let Some((_, url, _)) = &ask.link {
+        match ask.event.as_str() {
+            "pull_request.closed" => {
+                let merged = ask.ask == Some(ForgeAsk::Reach(ItemState::Test));
+                crate::review_findings::pull_ended(&mut tx, org.id, url, merged).await?;
+            }
+            "pull_request.reopened" => {
+                crate::review_findings::pull_reopened(&mut tx, org.id, url).await?;
+            }
+            _ => {}
+        }
+    }
+    // The history sync keeps each pull request's head: the head this event was acted on is no
+    // longer news to it, so new commits restart a Review column once, not again at the next
+    // read.
+    if let (Some(head), Some((_, url, _))) = (&ask.head, &ask.link) {
+        store::forge::set_head_sha(&mut *tx, org.id, url, head).await?;
     }
     let mut results = Vec::new();
     for item_key in keys {
@@ -281,5 +326,31 @@ async fn deliver(
         results.push(json!({ "key": item.key, "ignored": ignored }));
     }
     tx.commit().await?;
+    // A push, a ready pull request: the board's merge looks again.
+    if let Some((LinkKind::PullRequest, url, _)) = &ask.link {
+        crate::merge::soon_for_pull(&state, org.id, vec![url.clone()]);
+    }
     Ok(Json(json!({ "event": event, "items": results })))
+}
+
+/// The pull requests a completed `check_run`, `check_suite` or `workflow_run` names, as links;
+/// none for any other action.
+fn checked_pulls(payload: &Value, key: &str) -> Vec<String> {
+    if s(&payload["action"]) != "completed" {
+        return Vec::new();
+    }
+    let base = s(&payload["repository"]["html_url"]);
+    if base.is_empty() {
+        return Vec::new();
+    }
+    payload[key]["pull_requests"]
+        .as_array()
+        .map(|pulls| {
+            pulls
+                .iter()
+                .filter_map(|p| p["number"].as_u64())
+                .map(|n| format!("{}/pull/{n}", base.trim_end_matches('/')))
+                .collect()
+        })
+        .unwrap_or_default()
 }

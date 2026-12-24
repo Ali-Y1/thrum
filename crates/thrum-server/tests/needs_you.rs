@@ -4,11 +4,13 @@
 
 mod common;
 
-use common::{Org, TestApp, accepted, artifact, file, lease, org, spawn, submit};
+use common::{
+    Org, TestApp, accepted, answer, artifact, file, lease, org, signed, spawn, spawn_with, submit,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use thrum_protocol::Verdict;
+use thrum_protocol::{Link, LinkKind, StationKind, Verdict};
 
 /// The chat's next run on `key` ends needing a person: with questions it waits for the
 /// reporter, without them a station holds it for staff.
@@ -220,4 +222,394 @@ async fn an_epic_counts_what_waits_for_its_reader_among_what_they_see(pool: PgPo
         needs(&tester),
         [("AC-2".to_owned(), false), ("AC-1".to_owned(), false)]
     );
+}
+
+const PR: &str = "https://github.com/example/app/pull/7";
+
+const REVIEW_PASS: &str = "## Findings\nOne nit.\n\n## Contracts\nKept.";
+const REVIEW_FAIL: &str = "## Findings\nA major one.\n\n## Contracts\nBroken.";
+
+/// AC-1 in Review with its check passed and its review queued: staff move it there from Build,
+/// as the forge does when its pull request is ready.
+async fn in_review(app: &TestApp, p: &Org) {
+    accepted(app, p).await;
+    for to in ["build", "review"] {
+        let (status, item) = app
+            .post("/items/AC-1/moves", &p.staff, json!({ "to": to }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+    }
+    pass_check(app, p).await;
+}
+
+/// AC-1's queued check passes, linking its pull request.
+async fn pass_check(app: &TestApp, p: &Org) {
+    let check = lease(app, &p.builder).await.expect("the check");
+    assert_eq!(check.job.station.kind, StationKind::Check);
+    let mut passed = artifact(
+        &check.job,
+        Verdict::Pass,
+        "## Gates\nAll.\n\n## Diff summary\nSmall.",
+    );
+    passed.links.push(Link {
+        kind: LinkKind::PullRequest,
+        url: PR.parse().unwrap(),
+        title: None,
+    });
+    let (status, body) = submit(app, &check, &passed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_passed_check_and_review_wait_for_staff_to_merge(pool: PgPool) {
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    in_review(&app, &p).await;
+    // The review still runs: nothing waits.
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["waiting"], Value::Null);
+    assert_eq!(item["needs_you"], false);
+
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Pass,
+        REVIEW_PASS,
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["state"], "review", "nothing moves");
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+    // Its reporter filed it, but the merge is staff's.
+    assert_eq!(
+        seen_by(&app, "AC-1", &[&p.staff, &p.reporter, &p.tester]).await,
+        [yes("staff"), no("staff"), no("staff")]
+    );
+    // The list says it too.
+    let (status, list) = app.get("/orgs/AC/items", &p.staff).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list[0]["waiting"]["kind"], "merge");
+    assert_eq!(list[0]["needs_you"], true);
+    // And the insights count it.
+    let (status, insights) = app.get("/orgs/AC/insights", &p.staff).await;
+    assert_eq!(status, StatusCode::OK, "{insights}");
+    assert_eq!(insights["waiting"]["merge"], 1);
+
+    // Sent back, the review runs again: nothing waits until it passes again.
+    let (status, item) = app
+        .post(
+            "/items/AC-1/rerun",
+            &p.staff,
+            json!({ "station": "review", "feedback": "Look at the totals again." }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["waiting"], Value::Null);
+    assert_eq!(item["needs_you"], false);
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Pass,
+        REVIEW_PASS,
+    )
+    .await;
+    assert_eq!(app.item("AC-1", &p.staff).await["waiting"]["kind"], "merge");
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_failed_review_holds_the_item_and_a_skip_leaves_it_to_merge(pool: PgPool) {
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    in_review(&app, &p).await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Fail,
+        REVIEW_FAIL,
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["state"], "review", "no fix loop in this project");
+    assert_eq!(
+        item["waiting"],
+        json!({ "kind": "held", "station": "review", "verdict": "fail", "on": "staff" })
+    );
+    // Staff skip the review with a reason: the check passed, so the merge is theirs.
+    let (status, item) = app
+        .post(
+            "/items/AC-1/skip",
+            &p.staff,
+            json!({ "station": "review", "reason": "reviewed by hand" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+    assert_eq!(item["needs_you"], true);
+
+    // Back to Build and into Review again: the earlier results do not count.
+    for to in ["build", "review"] {
+        let (status, item) = app
+            .post("/items/AC-1/moves", &p.staff, json!({ "to": to }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+    }
+    app.sql("UPDATE jobs SET status = 'cancelled' WHERE status IN ('queued', 'leased')")
+        .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["state"], "review");
+    assert_eq!(item["waiting"], Value::Null, "its check has not run again");
+    assert_eq!(item["needs_you"], false);
+}
+
+/// New commits reach AC-1's pull request, whose head is now `head`: GitHub's `synchronize`.
+async fn pushed(app: &TestApp, p: &Org, head: &str) -> Value {
+    let body = json!({
+        "action": "synchronize",
+        "pull_request": {
+            "html_url": PR, "title": "Fix the totals", "draft": false, "merged": false,
+            "head": { "ref": "fix/AC-1", "sha": head },
+        },
+    });
+    let (bytes, signature) = signed(&p.webhook_secret, &body);
+    let (status, answer) = app
+        .post_raw(
+            &format!("/forge/github/{}", p.key),
+            &[
+                ("x-github-event", "pull_request".to_owned()),
+                ("x-hub-signature-256", signature),
+            ],
+            bytes,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    answer
+}
+
+/// The data of the item's `restarted` entries, oldest first.
+fn restarts(item: &Value) -> Vec<Value> {
+    item["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "restarted")
+        .map(|e| e["data"].clone())
+        .collect()
+}
+
+fn queued(item: &Value) -> Vec<&str> {
+    item["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["station"].as_str().unwrap())
+        .collect()
+}
+
+/// AC-1 in Review, its check and review passed: it waits for the merge.
+async fn waiting_for_the_merge(app: &TestApp, p: &Org) {
+    in_review(app, p).await;
+    answer(
+        app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Pass,
+        REVIEW_PASS,
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["waiting"]["kind"], "merge");
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn new_commits_run_the_review_column_again_before_the_merge(pool: PgPool) {
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    waiting_for_the_merge(&app, &p).await;
+
+    // The review read an older head: the column starts again from the check.
+    pushed(&app, &p, "b2").await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["state"], "review");
+    assert_eq!(item["waiting"], Value::Null);
+    assert_eq!(item["needs_you"], false);
+    assert_eq!(queued(&item), ["check"]);
+    assert_eq!(
+        restarts(&item),
+        [json!({ "column": "review", "because": "new_commits", "cancelled": [] })]
+    );
+    let tail: Vec<&str> = item["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .take(3)
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(tail, ["forge", "job_queued", "restarted"]);
+
+    // The check passes on the new head; until the review does too, nothing waits for the
+    // merge. New commits while the review runs cancel it.
+    pass_check(&app, &p).await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(
+        (item["waiting"].clone(), queued(&item)),
+        (Value::Null, vec!["review"])
+    );
+    let review = lease(&app, &p.runner).await.expect("the review");
+    pushed(&app, &p, "b3").await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(queued(&item), ["check"]);
+    assert_eq!(restarts(&item)[1]["cancelled"], json!(["review"]));
+    let (status, _) = submit(
+        &app,
+        &review,
+        &artifact(&review.job, Verdict::Pass, REVIEW_PASS),
+    )
+    .await;
+    assert_ne!(
+        status,
+        StatusCode::OK,
+        "the cancelled review's answer is refused"
+    );
+    assert_eq!(app.item("AC-1", &p.staff).await["waiting"], Value::Null);
+
+    pass_check(&app, &p).await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Pass,
+        REVIEW_PASS,
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+    assert_eq!(item["needs_you"], true);
+
+    // In Build the commits are the build's own: nothing starts again.
+    let (status, item) = app
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    let answer = pushed(&app, &p, "b4").await;
+    assert_eq!(answer["items"][0]["ignored"], "no check runs in build");
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(queued(&item), ["build"]);
+    assert_eq!(restarts(&item).len(), 2);
+}
+
+/// GitHub as the history sync reads it: AC-1's pull request, open, at `head`; once.
+async fn github_reads(github: &wiremock::MockServer, head: &str) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let now = chrono::Utc::now().to_rfc3339();
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/pulls"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "number": 7, "html_url": PR, "title": "Fix the totals", "user": { "login": "sam" },
+            "state": "open", "draft": false, "created_at": now, "updated_at": now,
+            "merged_at": null, "closed_at": null, "head": { "sha": head },
+        }])))
+        .up_to_n_times(1)
+        .mount(github)
+        .await;
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn the_history_sync_runs_the_column_again_once_per_new_head(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let github = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "state": "open", "commits": 2, "additions": 3, "deletions": 1,
+        })))
+        .mount(&github)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/commits"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&github)
+        .await;
+    let uri = github.uri();
+    let app = spawn_with(pool, move |c| {
+        c.github_api = uri;
+        c.vars
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
+    })
+    .await;
+    let p = org(&app).await;
+    let (status, repo) = app
+        .post(
+            "/orgs/AC/projects/main/repositories",
+            &p.staff,
+            json!({ "name": "app", "url": "https://github.com/example/app",
+                    "github_full_name": "example/app" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{repo}");
+    waiting_for_the_merge(&app, &p).await;
+    app.sql(&format!(
+        "INSERT INTO item_links (item_id, kind, url) SELECT id, 'pull_request', '{PR}' \
+         FROM items WHERE key = 'AC-1'"
+    ))
+    .await;
+    let sync = || async {
+        let (status, synced) = app.post("/orgs/AC/history/sync", &p.staff, json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{synced}");
+        app.item("AC-1", &p.staff).await
+    };
+
+    // The first read only learns the head.
+    github_reads(&github, "a1").await;
+    let item = sync().await;
+    assert_eq!(item["waiting"]["kind"], "merge");
+    assert!(restarts(&item).is_empty());
+
+    // The next sees new commits no webhook told of: the column starts again.
+    github_reads(&github, "b1").await;
+    let item = sync().await;
+    assert_eq!(item["waiting"], Value::Null);
+    assert_eq!(queued(&item), ["check"]);
+    assert_eq!(restarts(&item).len(), 1);
+    let forge: Vec<&Value> = item["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "forge")
+        .collect();
+    assert_eq!(forge.last().unwrap()["data"]["via"], "sync");
+    assert_eq!(
+        forge.last().unwrap()["data"]["event"],
+        "pull_request.synchronize"
+    );
+    pass_check(&app, &p).await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Pass,
+        REVIEW_PASS,
+    )
+    .await;
+
+    // A webhook told of the next commits: the sync reading the same head starts nothing again.
+    pushed(&app, &p, "c1").await;
+    pass_check(&app, &p).await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Pass,
+        REVIEW_PASS,
+    )
+    .await;
+    github_reads(&github, "c1").await;
+    let item = sync().await;
+    assert_eq!(restarts(&item).len(), 2, "one for b1, one for c1");
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
 }

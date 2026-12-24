@@ -8,6 +8,17 @@
       "description": "Markdown with the sections of the station's kind and verdict\n([`required_sections`](crate::required_sections)).",
       "type": "string"
     },
+    "cause": {
+      "description": "Why an `error` run ended, when its runner can tell: its own trouble (the\nagent's sign-in, a full disk, a repository it could not reach, the model provider), for\nwhich the board queues the job again on a healthy runner, or the run's budget, for which\nit runs the station once more with a larger one. Absent for every other error.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Cause"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "column": {
       "description": "The column the station ran in, and its place there.",
       "$ref": "#/$defs/State"
@@ -33,6 +44,13 @@
         }
       ]
     },
+    "features": {
+      "description": "The features a passing spec's change touches, at most forty, each with what\nit does to it (adds, changes, removes, uses) and the sub-features it touches. The\nboard gives later jobs of the item those features in full; verify proves their\nsub-features.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FeatureChange"
+      }
+    },
     "files": {
       "type": "array",
       "items": {
@@ -40,7 +58,7 @@
       }
     },
     "findings": {
-      "description": "What a review found on the pull request, each with its severity. A\n`blocking` or `major` one fails the review; a passing review lists only `minor` and\n`nit` ones. The runner posts them on GitHub as one review.",
+      "description": "What a review found on the pull request, each with its severity. A\n`blocking` or `major` one that the runner's verifier confirmed, or never verified,\nfails the review; a passing review lists no such one. The runner posts them\non GitHub as one review.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Finding"
@@ -100,6 +118,20 @@
         "$ref": "#/$defs/PartPlan"
       }
     },
+    "previous_findings": {
+      "description": "A review of a fix round: one status for each of its job's\n`last_review.findings`, by number. Absent when the job carries no `last_review`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PreviousFinding"
+      }
+    },
+    "pull_requests": {
+      "description": "The pull requests a check or a review read, as the runner checked them out:\neach one's head commit and the branch it targeted, and for a review the contract files\nit touches. The board merges a pull request itself only when the latest\npassing check and review read its current head and base and the review found no\ncontract file, in a project with `merge_after_review`. Written by the runner, never by\nthe agent; absent from a person's session.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PullRead"
+      }
+    },
     "runner": {
       "$ref": "#/$defs/RunnerRef"
     },
@@ -124,6 +156,13 @@
     },
     "verdict": {
       "$ref": "#/$defs/Verdict"
+    },
+    "waits_for": {
+      "description": "The items of the org a passing plan or spec says this item's build waits for, at most ten:\nwork it builds on that is not merged (or verified, or released)\nyet. The board applies each as a \"blocked by\" link set by the agent, which staff see\nwith its reason and may drop; the build, and the builds of the item's parts, start once\neach is met.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WaitAsk"
+      }
     }
   },
   "additionalProperties": false,
@@ -164,11 +203,130 @@
         "part"
       ]
     },
+    "Answered": {
+      "description": "What the person answered in their session.",
+      "type": "object",
+      "properties": {
+        "answer": {
+          "description": "An option's label, as offered, or the person's own answer when `other` allows it.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What the person added to their answer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "answer"
+      ]
+    },
     "ArtifactSchema": {
       "description": "Tag of the artifact format.",
       "type": "string",
       "enum": [
         "artifact/v3"
+      ]
+    },
+    "Cause": {
+      "description": "Why a run ended in `error`, as an `artifact/v3` names it.",
+      "oneOf": [
+        {
+          "description": "The agent could not sign in: Claude Code's sign-in expired, was refused, or its account\ncannot run. Infrastructure.",
+          "type": "string",
+          "const": "agent_sign_in"
+        },
+        {
+          "description": "The runner's disk is full. Infrastructure.",
+          "type": "string",
+          "const": "disk_full"
+        },
+        {
+          "description": "The runner could not reach a repository: its credentials were refused or missing, or\nthe host did not answer. Infrastructure.",
+          "type": "string",
+          "const": "repository_access"
+        },
+        {
+          "description": "The model provider was overloaded, rate-limited or unreachable. Infrastructure.",
+          "type": "string",
+          "const": "model_provider"
+        },
+        {
+          "description": "The agent ran past the job's time budget and was stopped. The run's work.",
+          "type": "string",
+          "const": "time_budget"
+        },
+        {
+          "description": "The agent spent the job's dollar budget and was stopped. The run's work.",
+          "type": "string",
+          "const": "dollar_budget"
+        },
+        {
+          "description": "What stage runs does not contain the item's merged commits yet: verify's\ndoctor ran no agent. Neither the runner's trouble nor the work's: the board queues\nverify again later.",
+          "type": "string",
+          "const": "not_deployed"
+        }
+      ]
+    },
+    "ContractRead": {
+      "description": "What the runner found of a pull request's contract files.",
+      "oneOf": [
+        {
+          "description": "The files of the list it touches, in the diff's order; none when it touches none.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "found": {
+              "type": "string",
+              "const": "touched"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "found",
+            "files"
+          ]
+        },
+        {
+          "description": "The branch it targets has no `.thrum/contract-paths`, and it adds none.",
+          "type": "object",
+          "properties": {
+            "found": {
+              "type": "string",
+              "const": "no_list"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "found"
+          ]
+        },
+        {
+          "description": "The list or the diff could not be read: why.",
+          "type": "object",
+          "properties": {
+            "found": {
+              "type": "string",
+              "const": "unknown"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "found",
+            "reason"
+          ]
+        }
       ]
     },
     "Cost": {
@@ -202,6 +360,17 @@
       "description": "A question a station asks staff, with the choices it sees and the one it recommends.",
       "type": "object",
       "properties": {
+        "answered": {
+          "description": "The person's answer, given in the session that asked: only on an artifact\nfrom a person's session. Absent, the decision is asked of staff.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Answered"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "description": "Short kebab-case, unique in the artifact: `adr-number`.",
           "type": "string"
@@ -272,6 +441,63 @@
         "max"
       ]
     },
+    "FeatureChange": {
+      "description": "A feature a spec's change touches (`artifact/v3` `features`).",
+      "type": "object",
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/FeatureChangeKind"
+        },
+        "id": {
+          "description": "The feature's slug.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository of the project that defines it, by its name; needed only when two do.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sub_features": {
+          "description": "The sub-features it touches, by their IDs; empty: all of them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "change"
+      ]
+    },
+    "FeatureChangeKind": {
+      "description": "What a spec's change does to a feature.",
+      "oneOf": [
+        {
+          "description": "It adds the feature (build writes its file).",
+          "type": "string",
+          "const": "add"
+        },
+        {
+          "description": "It changes what the feature does (build updates its file).",
+          "type": "string",
+          "const": "change"
+        },
+        {
+          "description": "It removes the feature (build removes its file; verify does not drive it).",
+          "type": "string",
+          "const": "remove"
+        },
+        {
+          "description": "It relies on the feature as it is (verify proves it still works).",
+          "type": "string",
+          "const": "uses"
+        }
+      ]
+    },
     "FileRef": {
       "description": "An attached file: a screenshot, a log, a report. The bytes live in object storage,\naddressed by the digest.",
       "type": "object",
@@ -320,6 +546,13 @@
           "format": "uint32",
           "minimum": 0
         },
+        "locations": {
+          "description": "The other places of the same problem, in the same repository: what a search\nfor the same pattern found beyond `file` and `line`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Location"
+          }
+        },
         "problem": {
           "description": "What is wrong, with a concrete failure: the inputs and the wrong result.",
           "type": "string"
@@ -333,6 +566,17 @@
         },
         "severity": {
           "$ref": "#/$defs/Severity"
+        },
+        "verification": {
+          "description": "What the runner's verifier made of a blocking or major finding; absent on an\nadvice finding, one past the verifier's cap and every finding of a person's session.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Verification"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -401,6 +645,29 @@
         "release",
         "item",
         "other"
+      ]
+    },
+    "Location": {
+      "description": "Another place of a finding's problem.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The file, relative to the repository's root.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line, from 1; absent for the whole file.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file"
       ]
     },
     "ModelRef": {
@@ -476,6 +743,94 @@
         }
       ]
     },
+    "PreviousFinding": {
+      "description": "A review's status for one of its job's `last_review.findings`.",
+      "type": "object",
+      "properties": {
+        "finding": {
+          "description": "Its number in `last_review.findings`, from 1.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "reason": {
+          "description": "Why, in one or two sentences; required unless it is fixed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/PreviousStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "finding",
+        "status"
+      ]
+    },
+    "PreviousStatus": {
+      "description": "What became of one of the last review's findings.",
+      "oneOf": [
+        {
+          "description": "The code no longer has the problem.",
+          "type": "string",
+          "const": "fixed"
+        },
+        {
+          "description": "The problem is still there; a blocking or major one is listed again in `findings`.",
+          "type": "string",
+          "const": "not_fixed"
+        },
+        {
+          "description": "The finding no longer applies: the code it points at is gone, or it was wrong.",
+          "type": "string",
+          "const": "not_applicable"
+        }
+      ]
+    },
+    "PullRead": {
+      "description": "One pull request a check or a review read, as the runner checked it out.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "The branch the pull request targeted then.",
+          "type": "string"
+        },
+        "contract_files": {
+          "description": "For a review: the contract files it touches. Absent on a check.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContractRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_sha": {
+          "description": "The commit the run read: the pull request's head when it was checked out, 40 (or 64)\nlowercase hexadecimal characters.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository's name in the org.",
+          "type": "string"
+        },
+        "url": {
+          "description": "The pull request, as the item links it.",
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "repository",
+        "head_sha",
+        "base"
+      ]
+    },
     "RunnerKind": {
       "oneOf": [
         {
@@ -503,6 +858,10 @@
     "RunnerRef": {
       "type": "object",
       "properties": {
+        "fresh": {
+          "description": "A `session`'s only: the station ran in a Claude Code session of its own that the runner's\ncode started on the person's machine, not in the session that claimed it.",
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
@@ -694,6 +1053,26 @@
       },
       "additionalProperties": false
     },
+    "Until": {
+      "description": "What a \"blocked by\" link waits for: how far its blocker must get.",
+      "oneOf": [
+        {
+          "description": "Merged: in Test, Ship, or done.",
+          "type": "string",
+          "const": "merged"
+        },
+        {
+          "description": "A tester passed it: in Ship, or done.",
+          "type": "string",
+          "const": "verified"
+        },
+        {
+          "description": "The release holding it is tagged: done.",
+          "type": "string",
+          "const": "released"
+        }
+      ]
+    },
     "Verdict": {
       "description": "A station run's verdict, carried by its artifact.",
       "oneOf": [
@@ -714,6 +1093,68 @@
           "type": "string",
           "const": "error"
         }
+      ]
+    },
+    "Verification": {
+      "description": "A verifier's answer on one finding, with its evidence.",
+      "type": "object",
+      "properties": {
+        "reason": {
+          "description": "One to three sentences of evidence; starts with `Not verified:` when the verifier could\nnot answer.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/VerifyResult"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "reason"
+      ]
+    },
+    "VerifyResult": {
+      "description": "What a verifier that saw only the code and the finding answered.",
+      "oneOf": [
+        {
+          "description": "The code shows the failure the finding states.",
+          "type": "string",
+          "const": "confirmed"
+        },
+        {
+          "description": "The code alone settles neither way, or the verifier could not run.",
+          "type": "string",
+          "const": "plausible"
+        },
+        {
+          "description": "The code shows the failure cannot happen, or the rule cited does not apply.",
+          "type": "string",
+          "const": "rejected"
+        }
+      ]
+    },
+    "WaitAsk": {
+      "description": "An item this one's build waits for, as a plan or spec declares it.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "The item, or one of its parts, in the same org; never the artifact's own item or one\nof its parts.",
+          "$ref": "#/$defs/ItemKey"
+        },
+        "reason": {
+          "description": "What of it this item builds on, in one line: what staff read before they keep or drop\nthe wait.",
+          "type": "string"
+        },
+        "until": {
+          "description": "How far it must get before this item's build starts.",
+          "$ref": "#/$defs/Until"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "until",
+        "reason"
       ]
     }
   }

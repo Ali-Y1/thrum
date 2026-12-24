@@ -45,6 +45,7 @@ pub async fn talk(
     let mut seen = transcript.iter().map(|m| m.id).max().unwrap_or(0);
     let mut spent = AgentResult {
         output: Err(String::new()),
+        cause: None,
         model: cfg.agent.model.clone(),
         tokens_in: 0,
         tokens_out: 0,
@@ -77,6 +78,11 @@ pub async fn talk(
                     },
                     thinking(cfg, job),
                 );
+                // What is left of the conversation's dollars.
+                args.extend(crate::run::dollar_budget(crate::run::dollars_left(
+                    job,
+                    spent.usd_micros,
+                )));
                 if let Some(config) = mcp {
                     args.extend(agent::mcp_args(
                         job.station.kind,
@@ -109,15 +115,17 @@ pub async fn talk(
             spent.model = r.model;
         }
         match r.output {
-            Err(reason) if reason.starts_with("the agent ran past its budget") => {
+            Err(_) if r.cause == Some(thrum_protocol::Cause::TimeBudget) => {
                 spent.output = Err(format!(
                     "the agent ran past the conversation's budget of {} s and was stopped",
                     job.budget.seconds
                 ));
+                spent.cause = r.cause;
                 return (spent, false);
             }
             Err(reason) => {
                 spent.output = Err(reason);
+                spent.cause = r.cause;
                 return (spent, false);
             }
             Ok(Answer::Final(out)) => {
@@ -240,7 +248,12 @@ fn gone_quiet(question: &str, idle_seconds: u64) -> StationOutput {
         next: None,
         decisions: Vec::new(),
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+        feature_map: None,
+        feature_results: None,
     }
 }
 
@@ -256,6 +269,11 @@ fn handover(reason: &str) -> StationOutput {
         next: None,
         decisions: Vec::new(),
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+        feature_map: None,
+        feature_results: None,
     }
 }

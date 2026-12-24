@@ -6,6 +6,7 @@ import {
   isMerged,
   isRunning,
   outcomeLabel,
+  waitingLabel,
   partEdges,
   partHolding,
   partTag,
@@ -15,8 +16,11 @@ import {
   type PartLine,
 } from '../../api/models';
 import { pullRequestLabel } from '../../shared/lib/format';
-import { OutcomeTag, StateTag, Tag, stateTone, toneColor } from '../../shared/ui/common';
+import { OutcomeTag, StateTag, Tag, WaitingTag, stateTone, toneColor } from '../../shared/ui/common';
 import { workingShort, workingText } from '../../shared/ui/working';
+
+/** [text] with its first letter small, the rest as it is: `CI` stays in capitals. */
+const lowerFirst = (text: string) => (text ? text[0].toLowerCase() + text.slice(1) : text);
 
 /** What holds a part's build, as a sentence: `Waits for AC-1.1 to be merged`. */
 export function partWaitsText(part: PartLine): string {
@@ -110,6 +114,15 @@ export function PartRow({
                 behind
               </span>
             ),
+            !working && part.waiting && waitingLabel(part.waiting, part.needsYou) && (
+              <span
+                key="waiting"
+                style={{ color: part.needsYou ? 'var(--primary)' : undefined }}
+                data-testid={`${prefix}.waiting.${k}`}
+              >
+                {lowerFirst(waitingLabel(part.waiting, part.needsYou) ?? '')}
+              </span>
+            ),
             working && (
               <span key="working" style={{ color: 'var(--primary)' }} data-testid={`${prefix}.working.${k}`}>
                 {job == null ? 'a station works on it' : workingShort(job)}
@@ -125,6 +138,11 @@ export function PartRow({
       <Tag key="waits" tone="tertiary" icon={Hourglass} testId={`${prefix}.waits.${k}`}>
         {partWaitsText(part)}
       </Tag>
+    ),
+    !working && part.waiting && (
+      <span key="waiting" data-testid={`${prefix}.waiting.${k}`}>
+        <WaitingTag waiting={part.waiting} needsYou={part.needsYou} />
+      </span>
     ),
     part.behind && (
       <Tag key="behind" tone="error" icon={History} testId={`${prefix}.behind.${k}`}>

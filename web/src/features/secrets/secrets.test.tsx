@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FakeBoard, Reply } from '../../test/fake-board';
 import { projectJson } from '../../test/fixtures';
 import { renderApp } from '../../test/harness';
+import { decodeOrgEvent } from '../../api/models';
+import { eventLine } from './secrets';
 
 afterEach(() => cleanup());
 
@@ -128,5 +130,26 @@ describe('secrets', () => {
     await renderApp(board, '/secrets', 'reporter');
     expect(await screen.findByText('My issues')).toBeInTheDocument();
     expect(board.sent('GET /orgs/AC/secrets')).toHaveLength(0);
+  });
+});
+
+describe('the audit log', () => {
+  const line = (kind: string, data: Record<string, unknown>) =>
+    eventLine(decodeOrgEvent({ id: 1, kind, actor_kind: 'system', actor: null, data, created_at: '2026-10-23T09:00:00Z' }));
+
+  it('says a runner that cannot work, one that can again, and a CI rerun GitHub refused', () => {
+    expect(line('runner_unhealthy', { runner: 'ec2', runner_id: 'r-2', cause: 'disk_full', detail: 'No space left on device' })).toBe(
+      "Runner ec2 cannot work: the runner's disk is full (No space left on device)",
+    );
+    expect(line('runner_unhealthy', { runner: 'ec2', runner_id: 'r-2', cause: 'agent_sign_in', detail: null })).toBe(
+      'Runner ec2 cannot work: Claude Code could not sign in',
+    );
+    expect(line('runner_recovered', { runner: 'ec2', runner_id: 'r-2', cause: 'agent_sign_in' })).toBe(
+      'Runner ec2 works again (it had: Claude Code could not sign in)',
+    );
+    expect(line('ci_rerun_unavailable', { repository: 'o/api', reason: 'the app may not rerun workflows (403)' })).toBe(
+      'GitHub refused to rerun failed CI jobs in o/api (the app may not rerun workflows (403)): ' +
+        'the board reruns none until its app has Actions: Read and write',
+    );
   });
 });
