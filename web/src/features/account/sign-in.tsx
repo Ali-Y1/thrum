@@ -1,34 +1,33 @@
-import { AtSign, KeyRound, Lock, Mountain, Server, ShieldCheck } from 'lucide-react';
+import { AtSign, KeyRound, Lock, Mountain, ShieldCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { passkeysSupported, signWithPasskey } from '../../shared/lib/passkeys';
 import type { PendingSignIn } from '../../shared/session';
 import { Spinner } from '../../shared/ui/common';
 import { ErrorBody, useSession } from '../../shared/providers';
 
+/** Email and password, for the board that served this page: there is no server to choose. */
 export function SignInScreen() {
   const session = useSession();
-  const [server, setServer] = useState(session.serverUrl);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [missing, setMissing] = useState<{ server?: string; email?: string; password?: string }>({});
+  const [missing, setMissing] = useState<{ email?: string; password?: string }>({});
   const [pending, setPending] = useState<PendingSignIn | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     const found = {
-      server: server.trim() ? undefined : 'The server address is required.',
       email: email.trim() ? undefined : 'Your email is required.',
       password: password ? undefined : 'Your password is required.',
     };
     setMissing(found);
-    if (found.server || found.email || found.password) return;
+    if (found.email || found.password) return;
     setBusy(true);
     setError(null);
     try {
-      const next = await session.signIn(server, email.trim(), password);
+      const next = await session.signIn(email.trim(), password);
       if (next) {
         setPassword('');
         setPending(next);
@@ -49,15 +48,6 @@ export function SignInScreen() {
         <Mountain className="brand-icon" size={40} aria-hidden />
         <h1>thrum</h1>
         <p className="muted">Sign in to follow and move your items.</p>
-        <IconField icon={<Server size={18} />} label="Server" error={missing.server}>
-          <input
-            type="url"
-            value={server}
-            onChange={(e) => setServer(e.target.value)}
-            data-testid="signin.server"
-            aria-label="Server"
-          />
-        </IconField>
         <IconField icon={<AtSign size={18} />} label="Email" error={missing.email}>
           <input
             type="email"

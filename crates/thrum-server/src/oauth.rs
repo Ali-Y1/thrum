@@ -217,12 +217,13 @@ pub async fn session_kind(
 ) -> sqlx::Result<Option<String>> {
     let sql = format!(
         "SELECT s.kind FROM sessions s WHERE s.token_hash = $1 AND {}",
-        crate::identity::auth::alive(2, 3)
+        crate::identity::auth::alive(2, 3, 4)
     );
     sqlx::query_scalar(&sql)
         .bind(hash)
         .bind(config.session_idle_minutes)
         .bind(config.device_idle_days)
+        .bind(config.phone_idle_days)
         .fetch_optional(conn)
         .await
 }

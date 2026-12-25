@@ -18,6 +18,7 @@ mod mcp;
 mod mfa;
 mod oauth;
 pub(crate) mod orgs;
+mod pairing;
 mod projects;
 mod related;
 mod review_findings;
@@ -119,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/device/{code}", get(device::show))
         .route("/auth/device/{code}/approve", post(device::approve))
         .route("/auth/device/{code}/deny", post(device::deny))
+        .route("/auth/refresh", post(pairing::refresh))
         .route("/auth/oauth/register", post(oauth::register))
         .route("/auth/oauth/authorize", get(oauth::authorize))
         .route("/auth/oauth/token", post(oauth::token))
@@ -133,6 +135,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/me/sessions/{id}", delete(auth::end_session))
         .route("/me/auth-events", get(auth::auth_events))
+        .route("/me/pairings", post(pairing::create))
+        .route("/me/pairings/{id}", get(pairing::show))
         .route("/me/mfa", get(mfa::status))
         .route("/me/mfa/totp", post(mfa::begin_totp))
         .route("/me/mfa/totp/confirm", post(mfa::confirm_totp))

@@ -40,8 +40,12 @@ describe('sign in', () => {
       .on('POST /auth/login', { user: userJson() })
       .on('GET /orgs', [orgJson()]);
     const { user, session } = await renderApp(board, '/', null);
+    // The board that served the page is the one it signs in to: nothing to choose.
+    expect(screen.queryByTestId('signin.server')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Server')).not.toBeInTheDocument();
     await user.click(screen.getByTestId('signin.submit'));
     expect(screen.getByText('Your email is required.')).toBeInTheDocument();
+    expect(screen.queryByText('The server address is required.')).not.toBeInTheDocument();
     expect(screen.getByText('Your password is required.')).toBeInTheDocument();
     await user.type(screen.getByTestId('signin.email'), 'kim@example.com');
     await user.type(screen.getByTestId('signin.password'), 'pw');
@@ -51,6 +55,8 @@ describe('sign in', () => {
     expect(login.body).toEqual({ email: 'kim@example.com', password: 'pw', cookie: true });
     expect(login.headers['X-Thrum-CSRF']).toBe('1');
     expect(session.api.token).toBeNull();
+    expect(session.serverUrl).toBe(window.location.origin);
+    expect(localStorage.getItem('thrum.server')).toBeNull();
   });
 
   it('names its fields for password managers, and allows pasting into them', async () => {

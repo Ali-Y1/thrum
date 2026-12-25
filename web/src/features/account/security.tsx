@@ -4,7 +4,7 @@
 // enrol here until they have a factor; then they go back where they were heading.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Copy, KeyRound, Laptop, Plus, ShieldCheck, Terminal, Trash2 } from 'lucide-react';
+import { Bot, Copy, KeyRound, Laptop, Plus, ShieldCheck, Smartphone, Terminal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../../api/client';
@@ -49,6 +49,7 @@ const eventLabels: Record<string, string> = {
   membership_ended: 'Removed from an organization',
   device_approved: 'A terminal was approved',
   device_denied: 'A terminal was denied',
+  refresh_reused: 'A phone sign-in was used from two places and ended',
 };
 
 export const eventLabel = (kind: string): string => eventLabels[kind] ?? humanize(kind);
@@ -448,14 +449,14 @@ function lastFactor(mfa: MfaStatus, gone: 'totp' | Passkey): boolean {
  * A QR code from the board's rows, drawn here: the seed in it goes to no other service.
  * Always dark on white with its quiet zone, or scanners fail on a dark theme.
  */
-export function QrCode({ rows, label }: { rows: string[]; label: string }) {
+export function QrCode({ rows, label, testId = 'totp.qr' }: { rows: string[]; label: string; testId?: string }) {
   const quiet = 4;
   const size = rows.length + quiet * 2;
   const cells = rows.flatMap((row, y) =>
     [...row].flatMap((cell, x) => (cell === '1' ? [`M${x + quiet} ${y + quiet}h1v1h-1z`] : [])),
   );
   return (
-    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges" data-testid="totp.qr">
+    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges" data-testid={testId}>
       <rect width={size} height={size} fill="#ffffff" />
       <path d={cells.join('')} fill="#000000" />
     </svg>
@@ -784,6 +785,8 @@ function SessionsSection() {
               <div key={s.id} className="card list-row" data-testid={`session.${s.id}`}>
                 {s.kind === 'device' ? (
                   <Terminal size={22} aria-hidden />
+                ) : s.kind === 'phone' ? (
+                  <Smartphone size={22} aria-hidden />
                 ) : s.kind === 'mcp' ? (
                   <Bot size={22} aria-hidden />
                 ) : (
@@ -793,9 +796,11 @@ function SessionsSection() {
                   <span className="ellipsis" title={s.userAgent ?? undefined}>
                     {s.kind === 'device'
                       ? (s.name ?? 'A terminal')
-                      : s.kind === 'mcp'
-                        ? (s.name ?? 'An MCP client')
-                        : (s.userAgent ?? 'Unknown device')}
+                      : s.kind === 'phone'
+                        ? (s.name ?? 'A phone')
+                        : s.kind === 'mcp'
+                          ? (s.name ?? 'An MCP client')
+                          : (s.userAgent ?? 'Unknown device')}
                   </span>
                   <span className="small muted">
                     {[s.ip, `last seen ${formatAge(s.lastSeenAt)}`, `until ${formatTime(s.expiresAt)}`]
@@ -805,6 +810,7 @@ function SessionsSection() {
                 </span>
                 {s.kind === 'device' && <Tag testId={`session.${s.id}.terminal`}>Terminal</Tag>}
                 {s.kind === 'mcp' && <Tag testId={`session.${s.id}.mcp`}>MCP client</Tag>}
+                {s.kind === 'phone' && <Tag testId={`session.${s.id}.phone`}>Phone</Tag>}
                 {s.current ? (
                   <Tag tone="primary" testId={`session.${s.id}.current`}>
                     This session

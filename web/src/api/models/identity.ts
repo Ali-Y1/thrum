@@ -1,4 +1,4 @@
-import { type Json, bool, int, list, obj, objOrNull, str, strOrNull, strings, time, timeOrNull } from './decode';
+import { type Json, FormatError, bool, int, list, obj, objOrNull, str, strOrNull, strings, time, timeOrNull } from './decode';
 
 // ---- Identity ---------------------------------------------------------------
 
@@ -130,9 +130,12 @@ export interface AccountSession {
   userAgent: string | null;
   /** The session this request came from. */
   current: boolean;
-  /** `device` for a terminal signed in through the app, `mcp` for an MCP client, else `sign_in`. */
+  /**
+   * `device` for a terminal signed in through the app, `mcp` for an MCP client,
+   * `phone` for the native app's refreshing session, else `sign_in`.
+   */
   kind: string;
-  /** What a device session's terminal or an MCP client called itself. */
+  /** What a device session's terminal, an MCP client or a phone called itself. */
   name: string | null;
 }
 
@@ -167,6 +170,48 @@ export const decodeDeviceRequest = (j: Json): DeviceRequest => ({
   createdAt: time(j, 'created_at', 'DeviceRequest'),
   expiresAt: time(j, 'expires_at', 'DeviceRequest'),
 });
+
+/** A code for a phone to scan: `qr` draws `payload`, one string of `0` and `1` per row. */
+export interface NewPairing {
+  id: string;
+  /** What the QR code says: the board's address and the pairing's secret, as JSON. */
+  payload: string;
+  qr: string[];
+  expiresAt: Date;
+}
+
+export const decodeNewPairing = (j: Json): NewPairing => ({
+  id: str(j, 'id', 'NewPairing'),
+  payload: str(j, 'payload', 'NewPairing'),
+  qr: strings(j, 'qr'),
+  expiresAt: time(j, 'expires_at', 'NewPairing'),
+});
+
+export type PairingStatus = 'waiting' | 'asked' | 'approved' | 'denied';
+
+/** Whether a phone asked with a pairing, and what it is while it waits for a decision. */
+export interface Pairing {
+  id: string;
+  status: PairingStatus;
+  expiresAt: Date;
+  request: DeviceRequest | null;
+}
+
+const pairingStatuses: readonly PairingStatus[] = ['waiting', 'asked', 'approved', 'denied'];
+
+export const decodePairing = (j: Json): Pairing => {
+  const status = str(j, 'status', 'Pairing');
+  if (!(pairingStatuses as readonly string[]).includes(status)) {
+    throw new FormatError(`Pairing: unknown status "${status}"`);
+  }
+  const request = objOrNull(j, 'request');
+  return {
+    id: str(j, 'id', 'Pairing'),
+    status: status as PairingStatus,
+    expiresAt: time(j, 'expires_at', 'Pairing'),
+    request: request ? decodeDeviceRequest(request) : null,
+  };
+};
 
 /** An MCP client asking to connect as the person (OAuth), for them to recognise and approve. */
 export interface ConnectRequest {

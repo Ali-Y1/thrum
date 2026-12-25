@@ -1,6 +1,6 @@
 // The signed-in user's menu, and creating an org (admins).
 
-import { Building, CircleUser, Contrast, Copy, ShieldCheck } from 'lucide-react';
+import { Building, CircleUser, Contrast, Copy, ShieldCheck, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { displayName, type OrgCreated } from '../../api/models';
@@ -14,7 +14,7 @@ export const themeLabel = (mode: ThemeMode): string =>
 
 /**
  * Who they are, a reporter's or tester's space (staff choose one on the board), the theme, their
- * account's security, switch org, new org and sign out.
+ * account's security, signing in a phone, switch org, new org and sign out.
  */
 export function AccountMenu() {
   const session = useSession();
@@ -41,6 +41,12 @@ export function AccountMenu() {
     label: 'Account security',
     onSelect: () => navigate('/security'),
     testId: 'account.security',
+  });
+  entries.push({
+    icon: Smartphone,
+    label: 'Sign in a phone',
+    onSelect: () => navigate('/phone'),
+    testId: 'account.phone',
   });
   entries.push({ divider: true });
   if (org && session.orgs.length > 1) {

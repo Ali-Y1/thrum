@@ -1,12 +1,13 @@
 import { waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError, ThrumApi } from '../api/client';
-import { kOrg, kServer, kTheme, orgOf, parseServer, Session } from './session';
+import { kOrg, kTheme, orgOf, parseServer, Session } from './session';
 import { FakeBoard, Reply, type Recorded } from '../test/fake-board';
 import { meJson, orgJson, runnerJson, userJson } from '../test/fixtures';
 
-function sessionOf(board: FakeBoard) {
-  return new Session(localStorage, (baseUrl, token) => new ThrumApi({ baseUrl, token, fetch: board.fetch }));
+/** A session on [board], served from this page's origin unless [server] names another. */
+function sessionOf(board: FakeBoard, server?: string) {
+  return new Session(localStorage, (baseUrl, token) => new ThrumApi({ baseUrl, token, fetch: board.fetch }), server);
 }
 
 const unauthenticated = new Reply(401, { error: 'unauthenticated', message: 'sign in first' });
@@ -39,14 +40,15 @@ describe('Session', () => {
       .on('POST /auth/login', { token: 't-1', user: userJson() })
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
-    const session = sessionOf(board);
-    expect(await session.signIn('board.test/', 'kim@example.com', 'pw')).toBeNull();
+    const session = sessionOf(board, 'board.test/');
+    expect(await session.signIn('kim@example.com', 'pw')).toBeNull();
     expect(session.isSignedIn).toBe(true);
     expect(session.org?.key).toBe('AC');
     expect(session.isStaff).toBe(true);
     expect(board.sent('GET /orgs')[0].headers['Authorization']).toBe('Bearer t-1');
     expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'kim@example.com', password: 'pw' });
-    expect(localStorage.getItem('thrum.server')).toBe('https://board.test');
+    expect(session.serverUrl).toBe('https://board.test');
+    expect(localStorage.getItem('thrum.server')).toBeNull();
     expect(JSON.stringify({ ...localStorage })).not.toContain('t-1');
   });
 
@@ -57,7 +59,7 @@ describe('Session', () => {
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
     const session = sessionOf(board);
-    await session.signIn(here(), 'kim@example.com', 'pw');
+    await session.signIn('kim@example.com', 'pw');
     expect(session.isSignedIn).toBe(true);
     expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'kim@example.com', password: 'pw', cookie: true });
     expect(session.api.token).toBeNull();
@@ -66,12 +68,12 @@ describe('Session', () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain('stray');
   });
 
-  it('keeps the choices that are not secrets', () => {
-    localStorage.setItem(kServer, 'http://board.test');
+  it('keeps the choices that are not secrets, and ignores a server an older build saved', () => {
+    localStorage.setItem('thrum.server', 'http://elsewhere.test');
     localStorage.setItem(kOrg, 'DM');
     localStorage.setItem(kTheme, 'dark');
     const session = new Session(localStorage);
-    expect(localStorage.getItem(kServer)).toBe('http://board.test');
+    expect(session.serverUrl).not.toBe('http://elsewhere.test');
     expect(localStorage.getItem(kOrg)).toBe('DM');
     expect(session.themeMode).toBe('dark');
   });
@@ -111,13 +113,27 @@ describe('Session', () => {
   });
 
   it('against another origin nothing survives a reload, so start-up asks nobody', async () => {
-    localStorage.setItem(kServer, 'http://board.test');
     const board = new FakeBoard();
-    const session = sessionOf(board);
+    const session = sessionOf(board, 'http://board.test');
     await session.restore();
     expect(session.isSignedIn).toBe(false);
     expect(session.checked).toBe(true);
     expect(board.requests).toEqual([]);
+  });
+
+  it('ignores a server an older build saved, and never saves one', async () => {
+    localStorage.setItem('thrum.server', 'http://elsewhere.test');
+    const board = new FakeBoard()
+      .on('POST /auth/login', { user: userJson() })
+      .on('GET /me', unauthenticated);
+    const session = sessionOf(board);
+    expect(session.serverUrl).toBe(here());
+    await session.restore();
+    // The cookie of this page's origin was asked for: the saved board was not.
+    expect(board.sent('GET /me')[0].credentials).toBe('same-origin');
+    await session.signIn('kim@example.com', 'pw').catch(() => {});
+    expect(board.sent('POST /auth/login')[0].body).toEqual({ email: 'kim@example.com', password: 'pw', cookie: true });
+    expect(localStorage.getItem('thrum.server')).toBe('http://elsewhere.test');
   });
 
   it('hands a second factor back to the caller and signs in with neither ticket nor code kept', async () => {
@@ -127,7 +143,7 @@ describe('Session', () => {
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
     const session = sessionOf(board);
-    const pending = await session.signIn(here(), 'kim@example.com', 'pw');
+    const pending = await session.signIn('kim@example.com', 'pw');
     expect(pending).toEqual({ server: here(), ticket: 'tick', methods: ['totp', 'recovery_code'] });
     expect(session.isSignedIn).toBe(false);
     await session.finishSignIn(pending!, { code: '123456' });
@@ -142,7 +158,7 @@ describe('Session', () => {
       .on('POST /auth/login', { mfa_required: true, ticket: 'tick', methods: ['totp'] })
       .on('POST /auth/mfa', new Reply(401, { error: 'unauthenticated', message: 'that code is not right' }));
     const session = sessionOf(board);
-    const pending = await session.signIn(here(), 'a', 'b');
+    const pending = await session.signIn('a', 'b');
     await expect(session.finishSignIn(pending!, { code: '000000' })).rejects.toThrow('that code is not right');
     expect(session.notice).toBeNull();
   });
@@ -153,7 +169,7 @@ describe('Session', () => {
       .on('GET /me', meJson(true))
       .on('GET /orgs', [orgJson()]);
     const first = sessionOf(held);
-    await first.signIn(here(), 'a', 'b');
+    await first.signIn('a', 'b');
     expect(first.mustEnrol).toBe(true);
 
     const board = new FakeBoard()
@@ -162,7 +178,7 @@ describe('Session', () => {
       .on('GET /orgs', [orgJson()])
       .on('GET /orgs/AC/runners', new Reply(403, { error: 'enrol_required', message: 'set up a second factor' }));
     const session = sessionOf(board);
-    await session.signIn(here(), 'a', 'b');
+    await session.signIn('a', 'b');
     expect(session.mustEnrol).toBe(false);
     const error = await session.request((api) => api.listRunners('AC')).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
@@ -205,8 +221,8 @@ describe('Session', () => {
 
     it.each(changes)('in memory, %s moves to the new token, so the next request still works', async (_, change) => {
       const board = rotating();
-      const session = sessionOf(board);
-      await session.signIn('http://board.test', 'a', 'b');
+      const session = sessionOf(board, 'http://board.test');
+      await session.signIn('a', 'b');
       await session.request(change);
       expect(session.api.token).toBe('t-2');
       await expect(session.request((api) => api.listSessions())).resolves.toEqual([]);
@@ -215,8 +231,8 @@ describe('Session', () => {
     });
 
     it('follows one rotation after another', async () => {
-      const session = sessionOf(rotating());
-      await session.signIn('http://board.test', 'a', 'b');
+      const session = sessionOf(rotating(), 'http://board.test');
+      await session.signIn('a', 'b');
       await session.request((api) => api.changePassword('old', 'new'));
       await session.request((api) => api.renewRecoveryCodes({ password: 'pw' }));
       expect(session.api.token).toBe('t-3');
@@ -227,8 +243,8 @@ describe('Session', () => {
       let answerLate: (r: Reply) => void = () => {};
       const late = new Promise<Reply>((resolve) => (answerLate = resolve));
       const board = rotating().on('GET /orgs/AC/runners', () => late);
-      const session = sessionOf(board);
-      await session.signIn('http://board.test', 'a', 'b');
+      const session = sessionOf(board, 'http://board.test');
+      await session.signIn('a', 'b');
       const stale = session.request((api) => api.listRunners('AC'));
       await waitFor(() => expect(board.sent('GET /orgs/AC/runners')).toHaveLength(1));
       await session.request((api) => api.changePassword('old', 'new'));
@@ -245,7 +261,7 @@ describe('Session', () => {
         .on('GET /orgs', [orgJson()])
         .on('POST /me/password', { token: 'stray' });
       const session = sessionOf(board);
-      await session.signIn(here(), 'a', 'b');
+      await session.signIn('a', 'b');
       const before = session.api;
       await session.request((api) => api.changePassword('old', 'new'));
       expect(session.api).toBe(before);
@@ -254,8 +270,8 @@ describe('Session', () => {
 
     it("never takes another token in an answer for the session's own: a runner's is not", async () => {
       const board = rotating().on('POST /orgs/AC/runners', { runner: runnerJson(), token: 'runner-token' });
-      const session = sessionOf(board);
-      await session.signIn('http://board.test', 'a', 'b');
+      const session = sessionOf(board, 'http://board.test');
+      await session.signIn('a', 'b');
       await session.request((api) => api.createRunner('AC', 'r', 'device', []));
       expect(session.api.token).toBe('t-1');
     });
@@ -264,7 +280,7 @@ describe('Session', () => {
   it('says why when the browser drops the cookie the board just set', async () => {
     const board = new FakeBoard().on('POST /auth/login', { user: userJson() }).on('GET /me', unauthenticated);
     const session = sessionOf(board);
-    await expect(session.signIn(here(), 'a', 'b')).rejects.toThrow('did not keep its session cookie');
+    await expect(session.signIn('a', 'b')).rejects.toThrow('did not keep its session cookie');
     expect(session.isSignedIn).toBe(false);
   });
 
@@ -275,7 +291,7 @@ describe('Session', () => {
       .on('GET /orgs', [orgJson()])
       .on('POST /auth/logout', new Reply(503, { error: 'unavailable', message: 'down' }));
     const session = sessionOf(board);
-    await session.signIn(here(), 'a', 'b');
+    await session.signIn('a', 'b');
     await session.signOut();
     expect(session.isSignedIn).toBe(false);
     expect(session.notice).toBe('The board could not be reached, so this session may still be open.');
@@ -287,10 +303,10 @@ describe('Session', () => {
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()])
       .on('GET /orgs/AC/runners', new Reply(401, { error: 'unauthenticated', message: 'gone' }));
-    const session = sessionOf(board);
+    const session = sessionOf(board, 'http://board.test');
     let cleared = false;
     session.onSignedOut = () => (cleared = true);
-    await session.signIn('http://board.test', 'a', 'b');
+    await session.signIn('a', 'b');
     await expect(session.request((api) => api.listRunners('AC'))).rejects.toThrow('gone');
     expect(session.isSignedIn).toBe(false);
     expect(cleared).toBe(true);
@@ -328,8 +344,8 @@ describe('Session', () => {
       .on('POST /auth/login', { token: 't-1', user: userJson() })
       .on('GET /me', meJson())
       .on('GET /orgs', [orgJson()]);
-    const session = sessionOf(board);
-    await session.signIn('http://board.test', 'a', 'b');
+    const session = sessionOf(board, 'http://board.test');
+    await session.signIn('a', 'b');
     session.selectSpace({ id: 'space-1', name: 'Acme Travel', externalId: null });
     session.selectProjectFilter('main');
     expect(session.space?.name).toBe('Acme Travel');

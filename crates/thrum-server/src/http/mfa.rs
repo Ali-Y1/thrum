@@ -145,7 +145,8 @@ pub async fn answer(
     if !mfa::spend_ticket(&mut tx, &body.ticket).await? {
         return Err(wrong_code());
     }
-    open_session(tx, &state, &user, &client, ticket.cookie, true).await
+    let handover = super::auth::Handover::from_ticket(&ticket);
+    open_session(tx, &state, &user, &client, &handover, true).await
 }
 
 /// Checks a passkey's answer against the challenge held on its ticket, and keeps the counter

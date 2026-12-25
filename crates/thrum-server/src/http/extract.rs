@@ -178,9 +178,13 @@ impl FromRequestParts<AppState> for Session {
             if found.kind == "mcp" && parts.extensions.get::<ViaMcp>().is_none() {
                 return Err(AppError::unauthenticated());
             }
-            let on_device = found.kind != "sign_in";
+            // A phone session is the person's own app, as wide as a browser's.
+            let on_device = !matches!(found.kind.as_str(), "sign_in" | "phone");
             if on_device && !device_may(&parts.method, parts.uri.path()) {
                 return Err(AppError::device_cannot());
+            }
+            if found.kind == "phone" && !found.access_used {
+                auth::mark_access_used(&mut conn, &hash).await?;
             }
             if is_use(parts) && auth::touch_due(found.last_seen_at) {
                 auth::touch_session(&mut conn, &hash).await?;
@@ -228,8 +232,11 @@ pub fn device_may(method: &Method, path: &str) -> bool {
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     let own_security = matches!(
         segments.as_slice(),
-        ["me", "password" | "sessions" | "auth-events" | "mfa", ..]
-            | ["auth", "device", _, ..]
+        [
+            "me",
+            "password" | "sessions" | "auth-events" | "mfa" | "pairings",
+            ..
+        ] | ["auth", "device", _, ..]
             | ["auth", "oauth", "requests", ..]
     );
     let grants_access = *method == Method::POST
@@ -464,6 +471,8 @@ mod tests {
             (Method::GET, "/api/v1/me/auth-events"),
             (Method::GET, "/api/v1/me/mfa"),
             (Method::POST, "/api/v1/me/mfa/totp/remove"),
+            (Method::POST, "/api/v1/me/pairings"),
+            (Method::GET, "/api/v1/me/pairings/1"),
             (Method::GET, "/api/v1/auth/device/BCDFGHJK"),
             (Method::POST, "/api/v1/auth/device/BCDFGHJK/approve"),
             (Method::POST, "/api/v1/orgs/AC/members"),

@@ -100,6 +100,26 @@ export const deviceRequestJson = (over: Json = {}): Json => ({
   ...over,
 });
 
+export const newPairingJson = (over: Json = {}): Json => ({
+  id: 'pair-1',
+  payload: '{"board":"https://board.example","pairing":"secret","thrum":"pair"}',
+  qr: ['1110111', '1010101', '1110111', '0000000', '1011101', '0101010', '1110111'],
+  expires_at: '2026-12-25T08:10:00Z',
+  expires_in: 600,
+  ...over,
+});
+
+export const pairingJson = (status: string, over: Json = {}): Json => ({
+  id: 'pair-1',
+  status,
+  expires_at: '2026-12-25T08:10:00Z',
+  request:
+    status === 'asked'
+      ? deviceRequestJson({ name: 'Pixel 9', user_agent: 'thrum-app', ip: '198.51.100.4' })
+      : null,
+  ...over,
+});
+
 export const connectRequestJson = (over: Json = {}): Json => ({
   id: '5f0c3a52-8e1b-4a7d-9c1e-2b3a4c5d6e7f',
   client_name: 'Claude Code',

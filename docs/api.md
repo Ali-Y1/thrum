@@ -31,15 +31,16 @@ every `/runner/jobs/{id}/…` call.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/auth/login` | `{ "email", "password", "cookie"? }` | `{ "token", "user": User }`, or `{ "user" }` with `"cookie": true`, or `MfaNeeded` on an account with a second factor. 401 is the same for a wrong password and an unknown address; 429 `too_many_attempts` with `Retry-After` while the address waits, known or not |
+| POST | `/auth/login` | `{ "email", "password", "cookie"?, "phone"? }` | `{ "token", "user": User }`, or `{ "user" }` with `"cookie": true`, or `PhoneSignedIn` with `"phone": "<name>"` (the native app; at most 60 characters, never with `cookie`: 400), or `MfaNeeded` on an account with a second factor. 401 is the same for a wrong password and an unknown address; 429 `too_many_attempts` with `Retry-After` while the address waits, known or not |
 | POST | `/auth/mfa` | `{ "ticket", "code" }` (TOTP or recovery code) or `{ "ticket", "passkey": PublicKeyCredential }` | as `/auth/login` |
 | POST | `/auth/mfa/passkey` | `{ "ticket" }` | `{ "options": RequestChallengeResponse }`, for `navigator.credentials.get`; 409 when the account has no passkey or the board has no `THRUM_PUBLIC_URL` |
 | POST | `/auth/exchange` | `{ "code", "cookie"? }` — the one-time code a product handoff returned | as `/auth/login`, never `MfaNeeded`: only accounts with nothing else can have a code |
 | POST | `/auth/logout` | — | 204; the session ends and its cookie is cleared |
-| POST | `/auth/device` | `{ "name"? }` (at most 60 characters; `thrumctl` when empty) | `DeviceGrant`. 429 while the address holds five open grants |
-| POST | `/auth/device/token` | `{ "device_code" }` | `{ "token", "user": User }` once approved, once; 400 `authorization_pending` until then, 400 `slow_down` when asked within the interval, 403 `access_denied` once denied, 401 for a grant that expired, was collected, or ended with its person's sessions |
-| GET | `/auth/device/{code}` | — | `DeviceRequest`; the code as typed, any case, with or without the dash. 404 for one that expired or was decided |
-| POST | `/auth/device/{code}/approve` | `Confirm` | 204: the terminal gets a device session on its next ask. Takes the password, and `code` as `Confirm` does |
+| POST | `/auth/device` | `{ "name"?, "pairing"? }` (at most 60 characters; `thrumctl` when empty, `phone` with a pairing) | `DeviceGrant`. With `pairing`, the secret a phone read from its person's QR code: 404 for one unknown, expired or used, and wrong ones from one address wait after ten (429). 429 while the address holds five open grants |
+| POST | `/auth/device/token` | `{ "device_code" }` | `{ "token", "user": User }` once approved, once, or `PhoneSignedIn` for a grant that came with a pairing; 400 `authorization_pending` until then, 400 `slow_down` when asked within the interval, 403 `access_denied` once denied, 401 for a grant that expired, was collected, or ended with its person's sessions |
+| POST | `/auth/refresh` | `{ "refresh_token" }` | `{ "token", "refresh_token", "expires_in" }`: a phone session's next pair; the pair in hand stops. 401 for a token no live session knows; a refresh token already turned in ends its session (401, and `refresh_reused` on the account's record), except the one the latest refresh replaced, sent again within 30 seconds before the new pair was used |
+| GET | `/auth/device/{code}` | — | `DeviceRequest`; the code as typed, any case, with or without the dash. 404 for one that expired or was decided, and for a phone's request made with someone else's pairing |
+| POST | `/auth/device/{code}/approve` | `Confirm` | 204: the terminal gets a device session on its next ask, a phone a phone session. Takes the password, and `code` as `Confirm` does. A phone's request made with a pairing is its person's alone to approve or deny: 404 for anyone else |
 | POST | `/auth/device/{code}/deny` | — | 204: the terminal is told so |
 | POST | `/auth/oauth/register` | `{ "redirect_uris": [string], "client_name"?, "token_endpoint_auth_method"?, "grant_types"?, "response_types"? }` (RFC 7591; other metadata is ignored) | 201 `{ "client_id", "client_id_issued_at", "client_name", "redirect_uris", "token_endpoint_auth_method": "none", "grant_types": ["authorization_code"], "response_types": ["code"] }`. One to five redirect URIs, each `https` or `http` to `localhost`, `127.0.0.1` or `[::1]`, without a fragment, else 400 `invalid_redirect_uri`; a client with a secret, or without `authorization_code` or `code`, is 400 `invalid_client_metadata`; `client_name` at most 60 characters, `MCP client` when empty. 429 after twenty from one address in an hour |
 | GET | `/auth/oauth/authorize` | query `response_type=code`, `client_id`, `redirect_uri` (optional with one registered), `state`?, `code_challenge`, `code_challenge_method=S256` | 303 to the app's `/#/connect?request=<id>`, where the person decides within ten minutes. An unknown client or redirect URI is 400 and sends the browser nowhere; anything else wrong sends it back to the redirect URI with `error` (`unsupported_response_type`, `invalid_request` without PKCE S256, `temporarily_unavailable` while the address holds ten open requests) and `state` |
@@ -48,11 +49,13 @@ every `/runner/jobs/{id}/…` call.
 | POST | `/auth/oauth/requests/{id}/approve` | `Confirm` | `{ "redirect_uri" }`: where to send the browser, with `code` and `state`. Takes the password, and `code` as `Confirm` does |
 | POST | `/auth/oauth/requests/{id}/deny` | — | `{ "redirect_uri" }`: where to send the browser, with `error=access_denied` and `state` |
 | GET | `/me` | — | `{ "user": User, "memberships": [Membership] }` |
-| POST | `/me/password` | `{ "current_password", "new_password", "code"? }` | `{ "token"? }`: every other session ends, and this one gets a new token, in the answer for a bearer caller or in the cookie. Replace what you hold. The new password is judged first, so a refused one spends no code. 403 `forbidden` on a wrong password, 403 `factor_required` when a code is needed, 409 for an account with no password, 422 lists each problem with the new one |
+| POST | `/me/password` | `{ "current_password", "new_password", "code"? }` | `{ "token"?, "refresh_token"?, "expires_in"? }`: every other session ends, and this one gets a new token, in the answer for a bearer caller or in the cookie, and on a phone session a new refresh token too (the old one is dead). Replace what you hold. The new password is judged first, so a refused one spends no code. 403 `forbidden` on a wrong password, 403 `factor_required` when a code is needed, 409 for an account with no password, 422 lists each problem with the new one |
 | GET | `/me/sessions` | — | `[Session]`, newest first |
 | DELETE | `/me/sessions` | — | 204: every session but this one ends |
 | DELETE | `/me/sessions/{id}` | — | 204; 404 for one that is not the caller's |
 | GET | `/me/auth-events` | — | `[AuthEvent]`, the latest 50 |
+| POST | `/me/pairings` | — | `NewPairing`: a code for a phone to scan, for ten minutes. 429 while the caller holds five open ones |
+| GET | `/me/pairings/{id}` | — | `Pairing`: whether a phone asked with it, and what it is. 404 for another person's, or one that expired |
 | GET | `/me/mfa` | — | `MfaStatus` |
 | POST | `/me/mfa/totp` | `Confirm` | `{ "secret", "uri", "qr": [string] }`: a seed to add to an authenticator, base32; `uri` is `otpauth://`; `qr` is the QR code of `uri`, one string of `0` and `1` per row, to draw locally. 409 when the account has TOTP, or the board has no `THRUM_SECRETS_KEY` |
 | POST | `/me/mfa/totp/confirm` | `{ "code" }` | `{ "recovery_codes": [string] \| null, "token"? }`: TOTP is on, every other session ends and this one gets a new token. Codes come with the first factor, shown once. 422 on a wrong code; a seed waits 15 minutes |
@@ -71,8 +74,17 @@ MfaNeeded   { "mfa_required": true, "ticket": string,
 Confirm     { "password": string, "code"?: string }
 Session     { "id": uuid, "created_at", "last_seen_at", "expires_at", "ip": string | null,
               "user_agent": string | null, "current": bool,
-              "kind": "sign_in" | "device" | "mcp",
-              "name": string | null }   // name: a device's, or an MCP client's
+              "kind": "sign_in" | "device" | "mcp" | "phone",
+              "name": string | null }   // name: a device's, an MCP client's or a phone's
+PhoneSignedIn { "token": string,          // the access token, for `expires_in` seconds (900)
+                "refresh_token": string,  // trades for the next pair at /auth/refresh
+                "expires_in": int, "user": User }
+NewPairing  { "id": uuid,
+              "payload": string,   // the QR code's text: {"thrum":"pair","board":url,"pairing":secret}
+              "qr": [string],      // the QR code of `payload`, one string of 0 and 1 per row
+              "expires_at", "expires_in": 600 }
+Pairing     { "id": uuid, "status": "waiting" | "asked" | "approved" | "denied", "expires_at",
+              "request": DeviceRequest | null }   // the phone's, while `asked`
 DeviceGrant { "device_code": string,   // only the terminal holds it
               "user_code": string,     // "BCDF-GHJK", for the person to compare
               "verification_uri": string | null,            // the app's /#/device, with THRUM_PUBLIC_URL
@@ -88,7 +100,8 @@ AuthEvent   { "kind": "signed_in" | "sign_in_failed" | "signed_out" | "password_
                       | "totp_removed" | "passkey_added" | "passkey_removed"
                       | "recovery_code_used" | "recovery_codes_renewed" | "membership_ended"
                       | "password_reset" | "factors_reset" | "account_disabled" | "admin_revoked"
-                      | "device_approved" | "device_denied" | "mcp_approved" | "mcp_denied",
+                      | "device_approved" | "device_denied" | "mcp_approved" | "mcp_denied"
+                      | "refresh_reused",
               "ip": string | null, "user_agent": string | null, "at" }
 MfaStatus   { "has_password": bool,   // false: arrived by handoff; nothing here can be changed
               "totp": bool, "passkeys": [{ "id", "name", "created_at", "last_used_at" }],
@@ -125,12 +138,25 @@ shows the person `user_code` and the app's `/#/device` page, and asks `/auth/dev
 `interval` seconds. The person, signed in to the app, approves it there with `Confirm`. The token it
 gets is a **device session**: it ends 14 days unused and 90 days after approval
 (`THRUM_DEVICE_IDLE_DAYS`, `THRUM_DEVICE_MAX_DAYS`), and it answers 403 `device_cannot` to
-`/me/password`, `/me/sessions…`, `/me/auth-events`, `/me/mfa…`, `/auth/device/{code}…`,
+`/me/password`, `/me/sessions…`, `/me/auth-events`, `/me/mfa…`, `/me/pairings…`, `/auth/device/{code}…`,
 `/auth/oauth/requests/…`, and to
 `POST` on `/orgs/{key}/members`, `/orgs/{key}/runners`, `/orgs/{key}/runners/{id}/token`,
 `/orgs/{key}/webhook-secret/…`, `/orgs/{key}/handoff-secret/…` and `/orgs/{key}/github/connect`.
 Everything else it does as its person. What ends a person's sessions ends it too, and an approved
 grant not yet collected with it.
+
+**A phone** signs in by scanning a pairing: the person, signed in to the web app, makes
+one (`POST /me/pairings`) and shows `qr`; the phone reads `board` and `pairing` from it, asks
+`/auth/device` with `{ "name", "pairing" }`, shows `user_code`, and polls as a terminal does. The page
+watches `GET /me/pairings/{id}` and approves the request in it with `Confirm` at
+`/auth/device/{code}/approve`, or denies it. The QR code holds no credential: the secret only lets a
+phone ask, once, within ten minutes, and only the pairing's person can see or decide what asked. The
+phone gets a **phone session**: an access token taken for 15 minutes and a refresh token that buys the
+next pair at `/auth/refresh`, both turned over every time. A refresh token turned in and presented
+again ends the session. The session ends 90 days after its last use or refresh and a year after it
+began (`THRUM_PHONE_IDLE_DAYS`, `THRUM_PHONE_MAX_DAYS`); it is as wide as a browser's, is listed with
+the phone's name, and ends as any session does. `/auth/logout` with an access token that ran out still
+ends it. The native app signing in by hand sends `"phone": "<name>"` to `/auth/login` for the same.
 
 **An MCP client** (Claude Code, claude.ai) signs in by OAuth 2.1 and uses the board through
 [`/mcp`](#mcp): it finds the board's metadata, registers itself, sends its person's browser to

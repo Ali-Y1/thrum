@@ -18,6 +18,8 @@ import {
   decodeConnectRedirect,
   decodeConnectRequest,
   decodeDeviceRequest,
+  decodeNewPairing,
+  decodePairing,
   decodeFileRef,
   decodeInsights,
   decodeItem,
@@ -90,6 +92,8 @@ import {
   type Confirm,
   type ConnectRequest,
   type DeviceRequest,
+  type NewPairing,
+  type Pairing,
   type ChatList,
   type ChatMessage,
   type ChatPage,
@@ -349,6 +353,16 @@ export class ThrumApi {
 
   async denyDevice(code: string): Promise<void> {
     await this.send('POST', `/auth/device/${seg(code)}/deny`, { body: {} });
+  }
+
+  /** A code for a phone to scan, for ten minutes; 429 while five are open. */
+  async createPairing(): Promise<NewPairing> {
+    return decodeNewPairing(await this.object('POST', '/me/pairings', { body: {} }));
+  }
+
+  /** Whether a phone asked with pairing [id]; 404 once it expired. Its request is approved as a terminal's. */
+  async pairing(id: string): Promise<Pairing> {
+    return decodePairing(await this.object('GET', `/me/pairings/${seg(id)}`));
   }
 
   /** An MCP client's request to connect, by its id; 404 once decided or expired. */

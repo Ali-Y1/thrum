@@ -16,7 +16,12 @@ import { meJson, orgJson, userJson } from './fixtures';
 export async function renderApp(board: FakeBoard, path = '/', role: 'staff' | 'reporter' | 'tester' | null = 'staff') {
   localStorage.clear();
   window.location.hash = `#${path}`;
-  const session = new Session(localStorage, (baseUrl, token) => new ThrumApi({ baseUrl, token, fetch: board.fetch }));
+  // Signed in, against another origin, with a token in memory; else on the page's own origin.
+  const session = new Session(
+    localStorage,
+    (baseUrl, token) => new ThrumApi({ baseUrl, token, fetch: board.fetch }),
+    role ? 'http://board.test' : undefined,
+  );
   if (!board.has('GET /me')) {
     const signedIn = () =>
       ['POST /auth/login', 'POST /auth/mfa', 'POST /auth/exchange'].some((r) => board.sent(r).length > 0);
@@ -25,7 +30,7 @@ export async function renderApp(board: FakeBoard, path = '/', role: 'staff' | 'r
   if (role) {
     board.on('POST /auth/login', { token: 't-1', user: userJson() });
     if (!board.has('GET /orgs')) board.on('GET /orgs', [orgJson('AC', 'acme', role)]);
-    await session.signIn('http://board.test', 'kim@example.com', 'pw');
+    await session.signIn('kim@example.com', 'pw');
   }
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   session.onSignedOut = () => queries.clear();
