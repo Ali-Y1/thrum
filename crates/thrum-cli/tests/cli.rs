@@ -49,6 +49,31 @@ async fn board_with(pool: PgPool, tune: impl FnOnce(&mut BoardConfig)) -> (Strin
     (url, dir)
 }
 
+/// The real `thrumctl`, signed in as `config` through the environment: whether it succeeded,
+/// what it printed, what it said went wrong.
+async fn thrumctl(
+    config: &Config,
+    home: &std::path::Path,
+    args: &[&str],
+) -> (bool, String, String) {
+    std::fs::create_dir_all(home).unwrap();
+    // Not a blocking wait: the board answers on this test's runtime.
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrumctl"))
+        .args(args)
+        .env("HOME", home)
+        .env("THRUM_CONFIG", home.join("none.json"))
+        .env("THRUM_URL", &config.server)
+        .env("THRUM_TOKEN", &config.token)
+        .output()
+        .await
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     let (url, dir) = board(pool).await;
@@ -93,7 +118,10 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
         next: None,
         decisions: Vec::new(),
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
     };
 
     // The plan, in this session.
@@ -189,7 +217,60 @@ async fn a_session_plans_specifies_and_builds_without_a_runner(pool: PgPool) {
     );
     let text = thrum_cli::show(&api, "AC-1").await.unwrap();
     assert!(text.contains("- State: Build"), "{text}");
-    assert!(text.contains("attached totals.png (image/png)"), "{text}");
+    assert!(
+        text.contains("attached totals.png (image/png): thrumctl download AC-1 "),
+        "{text}"
+    );
+    assert!(
+        text.contains("(in full: thrumctl artifact AC-1 plan)"),
+        "{text}"
+    );
+
+    // The plan in full, by the item and its station, and the screenshot saved back.
+    let plan = thrum_cli::artifact(&api, "ac-1", Some("Plan"))
+        .await
+        .unwrap();
+    let full = thrum_cli::artifact_text(&plan);
+    assert!(full.starts_with("AC-1 plan · pass · "), "{full}");
+    assert!(full.contains("Done in a session."), "{full}");
+    assert!(full.contains("## Approach"), "{full}");
+    let missing = thrum_cli::artifact(&api, "AC-1", Some("review"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.starts_with("AC-1 has no review artifact; stations that ran: "),
+        "{missing}"
+    );
+    let said = api.get("/items/AC-1/messages").await.unwrap();
+    let message = said["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["files"][0]["name"] == "totals.png")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let back = dir.join("back");
+    std::fs::create_dir_all(&back).unwrap();
+    let saved = thrum_cli::download(
+        &api,
+        &thrum_cli::Download::Message {
+            key: "AC-1".to_owned(),
+            message,
+            n: 0,
+        },
+        Some(&back),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved, back.join("totals.png"));
+    assert_eq!(std::fs::read(&saved).unwrap(), b"\x89PNG");
+    let found = thrum_cli::search(&api, "ac", "AC-1", None).await.unwrap();
+    assert!(
+        thrum_cli::search_text(&found).starts_with("- AC-1 Totals overflow [build]"),
+        "{found}"
+    );
     let build = item["stations"]
         .as_array()
         .unwrap()
@@ -246,7 +327,10 @@ async fn a_session_spec_splits_the_item_and_the_parts_wait_their_turn(pool: PgPo
         next: None,
         decisions: Vec::new(),
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
     };
     let plan_dir = dir.join("plan");
     thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
@@ -391,7 +475,7 @@ async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
     assert!(err.to_string().contains("no lesson of AC"), "{err}");
 
     let shown = thrum_cli::station(&api, "AC", "plan").await.unwrap();
-    assert!(shown.starts_with("# plan (version 1, built in)"), "{shown}");
+    assert!(shown.starts_with("# plan (version 5, built in)"), "{shown}");
     let set = thrum_cli::set_station(&api, "AC", "plan", Some("You plan carefully."))
         .await
         .unwrap();
@@ -409,7 +493,7 @@ async fn lessons_and_station_definitions_from_the_terminal(pool: PgPool) {
         thrum_cli::station(&api, "AC", "plan")
             .await
             .unwrap()
-            .contains("(version 1, built in)")
+            .contains("(version 5, built in)")
     );
 }
 
@@ -447,7 +531,10 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
         next,
         decisions: Vec::new(),
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
     };
     let plan_dir = dir.join("plan");
     thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
@@ -649,6 +736,105 @@ async fn a_session_stacks_parts_sets_their_thinking_and_staff_override_it(pool: 
     assert!(brief.contains("Never rebase"), "{brief}");
 }
 
+/// A plan answered from a session says what its item's build waits for, from a
+/// file; `show` prints the link with who set it and why, and staff drop it as any other.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_session_says_what_its_item_waits_for_and_show_names_who_set_it(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    for title in ["The hotel list", "Filters on the hotel list"] {
+        api.post(
+            "/orgs/AC/items",
+            json!({ "title": title, "body": "For the agents.", "kind": "feature" }),
+        )
+        .await
+        .unwrap();
+    }
+    let plan_dir = dir.join("plan");
+    let prompt = thrum_cli::claim(&config, "AC-2", "plan", &plan_dir)
+        .await
+        .unwrap();
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(
+        brief.contains("add `--waits-file <file>` on a pass"),
+        "{brief}"
+    );
+    let file = dir.join("waits.json");
+    std::fs::write(
+        &file,
+        json!([{ "key": "AC-1", "reason": "It extends the list endpoint AC-1 adds." }]).to_string(),
+    )
+    .unwrap();
+    let waits = thrum_cli::read_waits(&file).unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].until, thrum_protocol::Until::Merged, "the default");
+    for bad in [
+        r#"[{ "key": "AC-1" }]"#,
+        r#"[{ "key": "AC-1", "until": "stack", "reason": "x" }]"#,
+    ] {
+        std::fs::write(dir.join("bad.json"), bad).unwrap();
+        assert!(
+            thrum_cli::read_waits(&dir.join("bad.json")).is_err(),
+            "{bad}"
+        );
+    }
+    let answer = |waits_for| Answer {
+        verdict: Verdict::Pass,
+        summary: "Extend the list endpoint.".to_owned(),
+        body: "## Approach\nExtend it.\n\n## Files\napi\n\n## Risks\nNone.\n\n## Size\nS"
+            .to_owned(),
+        links: Vec::new(),
+        parts: Vec::new(),
+        model: None,
+        next: None,
+        decisions: Vec::new(),
+        findings: Vec::new(),
+        previous_findings: Vec::new(),
+        duplicate_of: None,
+        waits_for,
+        features: Vec::new(),
+    };
+    // A wait on the item itself is refused before it leaves.
+    let itself = vec![thrum_protocol::WaitAsk {
+        key: "AC-2".parse().unwrap(),
+        until: thrum_protocol::Until::Merged,
+        reason: "Itself.".to_owned(),
+    }];
+    let err = thrum_cli::submit(&plan_dir, &config, answer(itself))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("wait 1: AC-2 is the item itself"),
+        "{err}"
+    );
+    thrum_cli::submit(&plan_dir, &config, answer(waits))
+        .await
+        .unwrap();
+    let shown = thrum_cli::show(&api, "AC-2").await.unwrap();
+    assert!(
+        shown.contains(
+            "- Waits for AC-1 to be merged: it is Plan · set by the plan station: It extends \
+             the list endpoint AC-1 adds."
+        ),
+        "{shown}"
+    );
+    // Staff drop it as any link.
+    api.post(
+        "/items/AC-2/unblock",
+        json!({ "blocker": "AC-1", "reason": "It is on main already." }),
+    )
+    .await
+    .unwrap();
+    let shown = thrum_cli::show(&api, "AC-2").await.unwrap();
+    assert!(!shown.contains("- Waits for AC-1"), "{shown}");
+}
+
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool).await;
@@ -705,7 +891,10 @@ async fn a_session_asks_decisions_and_staff_decide_from_the_terminal(pool: PgPoo
         next: None,
         decisions,
         findings: Vec::new(),
+        previous_findings: Vec::new(),
         duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
     };
     // Decisions only stand with needs_human or a passing plan or spec: refused before it leaves.
     let err = thrum_cli::submit(
@@ -981,7 +1170,7 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
             .unwrap(),
         "# AC Sample (staff)\n\nNothing waits for you.\n\n"
     );
-    // The chat asks about AC-3, which Kim filed: Kim is its reporter, so it waits for Kim.
+    // The chat asks about AC-3, which Kim filed: they are its reporter, so it waits for them.
     let triage = dir.join("triage");
     thrum_cli::claim(&config, "AC-3", "triage", &triage)
         .await
@@ -999,7 +1188,10 @@ async fn epics_from_the_terminal_and_their_cards_on_the_board(pool: PgPool) {
             next: None,
             decisions: Vec::new(),
             findings: Vec::new(),
+            previous_findings: Vec::new(),
             duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
         },
     )
     .await
@@ -1202,7 +1394,10 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
             next: None,
             decisions: Vec::new(),
             findings: Vec::new(),
+            previous_findings: Vec::new(),
             duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
         },
     )
     .await
@@ -1244,6 +1439,90 @@ async fn a_claim_keeps_its_session_secrets_in_a_private_file_and_never_reports_t
 
 /// `thrumctl followup` files a bug that follows up a released item, with a screenshot, and
 /// `show` names both ends.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn duplicates_context_proposals_and_dispatch_from_the_terminal(pool: PgPool) {
+    let (url, _dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    for title in ["Totals overflow", "Totals spill over the box"] {
+        api.post(
+            "/orgs/AC/items",
+            json!({ "title": title, "body": "On the statement.", "kind": "bug" }),
+        )
+        .await
+        .unwrap();
+    }
+
+    let item = thrum_cli::duplicate(&api, "AC-2", "AC-1").await.unwrap();
+    assert_eq!(item["state"], "close");
+    assert_eq!(item["duplicate_of"]["key"], "AC-1");
+
+    assert_eq!(
+        thrum_cli::context_proposals(&api, "ac").await.unwrap(),
+        "No proposals.\n"
+    );
+    let none =
+        thrum_cli::decide_context(&api, "AC", "abc", thrum_cli::ProposalDecision::Reject, None)
+            .await
+            .unwrap_err()
+            .to_string();
+    assert_eq!(
+        none,
+        "AC has no context proposal \"abc\" (thrumctl context AC --proposals)"
+    );
+
+    assert_eq!(
+        thrum_cli::dispatch(&api, "ac", None).await.unwrap(),
+        "AC starts no workflow: jobs labelled github wait for a runner that has the label.\n"
+    );
+    let set = thrum_cli::dispatch(
+        &api,
+        "AC",
+        Some(Some(thrum_cli::DispatchSet {
+            repo: "example/app".to_owned(),
+            workflow: "thrum-station.yml".to_owned(),
+            git_ref: "main".to_owned(),
+            token_env: "THRUM_GITHUB_TOKEN".to_owned(),
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        set,
+        "AC's jobs labelled github start thrum-station.yml on example/app at main, with the \
+         token THRUM_GITHUB_TOKEN.\n"
+    );
+    assert_eq!(thrum_cli::dispatch(&api, "AC", None).await.unwrap(), set);
+    let refused = thrum_cli::dispatch(
+        &api,
+        "AC",
+        Some(Some(thrum_cli::DispatchSet {
+            repo: "app".to_owned(),
+            workflow: "thrum-station.yml".to_owned(),
+            git_ref: "main".to_owned(),
+            token_env: "THRUM_GITHUB_TOKEN".to_owned(),
+        })),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused.ends_with("the dispatch is refused\n- repo \"app\" is not owner/name"),
+        "{refused}"
+    );
+    assert!(
+        thrum_cli::dispatch(&api, "AC", Some(None))
+            .await
+            .unwrap()
+            .starts_with("AC starts no workflow")
+    );
+}
+
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn a_follow_up_from_the_terminal(pool: PgPool) {
     let (url, dir) = board(pool.clone()).await;
@@ -1908,4 +2187,2222 @@ async fn routines_are_set_run_paused_and_listed(pool: PgPool) {
     thrum_cli::routine_delete(&api, "AC", "prod-errors")
         .await
         .unwrap();
+}
+
+/// `thrumctl project show|set`: a project's settings, changed one at a time.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_projects_settings_are_shown_and_set_from_the_terminal(pool: PgPool) {
+    let (url, _dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+
+    let shown = thrum_cli::project_show(&api, "AC", "main").await.unwrap();
+    assert_eq!(
+        thrum_cli::project_text("AC", &shown),
+        "AC/main: Sample\n\
+         - approve plans: on (staff approve each plan; off, a plan that passes with no open \
+         decision moves on to Spec by itself)\n\
+         - ready after build: off (the board marks a passing build's draft pull requests ready \
+         for review)\n\
+         - auto fix: off (a failing review sends the item back to Build, at most 3 rounds)\n\
+         - ship on verify: off (a passing verification moves the item to Ship)\n\
+         - agent resolves conflicts: off (the build's agent resolves a merge conflict that \
+         touches no contract file; off, a person resolves every one)\n\
+         - merge after review: off (the board merges a pull request whose check and review \
+         passed on its head and that touches no contract file; off, a person merges every one)\n\
+         - repositories: none\n"
+    );
+    let err = thrum_cli::project_show(&api, "AC", "nope")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("thrumctl projects AC"), "{err}");
+
+    let err = thrum_cli::project_set(&api, "AC", "main", &Default::default())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().starts_with("nothing to change"), "{err}");
+    let set = thrum_cli::ProjectSettings {
+        approve_plans: Some(false),
+        ready_after_build: Some(true),
+        ..Default::default()
+    };
+    let project = thrum_cli::project_set(&api, "AC", "main", &set)
+        .await
+        .unwrap();
+    assert_eq!(project["approve_plans"], false);
+    assert_eq!(project["ready_after_build"], true);
+    // What is not given keeps its value.
+    let set = thrum_cli::ProjectSettings {
+        auto_fix: Some(true),
+        ship_on_verify: Some(true),
+        ..Default::default()
+    };
+    let project = thrum_cli::project_set(&api, "AC", "main", &set)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            &project["approve_plans"],
+            &project["ready_after_build"],
+            &project["auto_fix"],
+            &project["ship_on_verify"]
+        ),
+        (&json!(false), &json!(true), &json!(true), &json!(true))
+    );
+    let text = thrum_cli::project_text("AC", &project);
+    assert!(text.contains("- approve plans: off ("), "{text}");
+    assert!(text.contains("- ready after build: on ("), "{text}");
+    let set = thrum_cli::ProjectSettings {
+        agent_resolves_conflicts: Some(true),
+        ..Default::default()
+    };
+    let project = thrum_cli::project_set(&api, "AC", "main", &set)
+        .await
+        .unwrap();
+    assert_eq!(
+        (&project["agent_resolves_conflicts"], &project["auto_fix"]),
+        (&json!(true), &json!(true))
+    );
+    let text = thrum_cli::project_text("AC", &project);
+    assert!(text.contains("- agent resolves conflicts: on ("), "{text}");
+    assert!(text.contains("- merge after review: off ("), "{text}");
+    let set = thrum_cli::ProjectSettings {
+        merge_after_review: Some(true),
+        ..Default::default()
+    };
+    let project = thrum_cli::project_set(&api, "AC", "main", &set)
+        .await
+        .unwrap();
+    assert_eq!(project["merge_after_review"], true);
+    let text = thrum_cli::project_text("AC", &project);
+    assert!(text.contains("- merge after review: on ("), "{text}");
+}
+
+/// `thrumctl workflow add-standard-moves`: an org's stored workflow gets the moves of
+/// the standard one it lacks, and keeps everything of its own; a second run changes nothing.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn add_standard_moves_adds_only_what_the_workflow_lacks(pool: PgPool) {
+    let (url, _dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+
+    // A new org starts from the standard workflow: nothing is missing, nothing is sent.
+    let added = thrum_cli::workflow_add_standard_moves(&api, "AC")
+        .await
+        .unwrap();
+    assert_eq!(
+        thrum_cli::added_moves_text("AC", &added),
+        "AC's workflow has every move of the standard workflow; nothing changed.\n"
+    );
+
+    // A workflow stored by an older board, with a model, a budget and a move of its
+    // own.
+    let mut stored = thrum_cli::workflow_show(&api, "AC").await.unwrap();
+    let moves = stored["moves"].as_array_mut().unwrap();
+    moves.retain(|m| {
+        let elsewhere = (m["to"] == "ship" && m["from"] != "test")
+            || (m["to"] == "review" && m["from"] != "build");
+        !elsewhere
+    });
+    moves.push(json!({ "from": "review", "to": "spec", "moved_by": ["staff"], "reason": true }));
+    stored["stations"]["build"][0]["model"] = json!("opus");
+    stored["stations"]["build"][0]["budget"]["seconds"] = json!(7200);
+    api.put("/orgs/AC/workflow", stored.clone()).await.unwrap();
+    let before = stored["moves"].as_array().unwrap().len();
+
+    let added = thrum_cli::workflow_add_standard_moves(&api, "AC")
+        .await
+        .unwrap();
+    assert_eq!(
+        thrum_cli::added_moves_text("AC", &added),
+        "Added 6 moves to AC's workflow:\n\
+         - plan → review: staff, with a reason\n\
+         - spec → review: staff, with a reason\n\
+         - plan → ship: staff, with a reason\n\
+         - spec → ship: staff, with a reason\n\
+         - build → ship: staff, with a reason\n\
+         - review → ship: staff, with a reason\n"
+    );
+    let now = thrum_cli::workflow_show(&api, "AC").await.unwrap();
+    assert_eq!(now["stations"], stored["stations"], "its stations are kept");
+    let moves = now["moves"].as_array().unwrap();
+    assert_eq!(moves.len(), before + 6);
+    assert_eq!(&moves[..before], &stored["moves"].as_array().unwrap()[..]);
+    assert!(
+        moves
+            .iter()
+            .any(|m| m["from"] == "review" && m["to"] == "spec")
+    );
+
+    // Again: nothing is missing.
+    let again = thrum_cli::workflow_add_standard_moves(&api, "AC")
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    assert_eq!(thrum_cli::workflow_show(&api, "AC").await.unwrap(), now);
+
+    let text = thrum_cli::workflow_text("AC", &now);
+    assert!(
+        text.starts_with("AC's workflow (workflow/v2)\nFiled by: "),
+        "{text}"
+    );
+    assert!(text.contains("- plan: triage, plan\n"), "{text}");
+    assert!(text.contains("- build: build (opus)\n"), "{text}");
+    assert!(
+        text.contains("- plan → spec: staff, once the plan passed\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- plan → review: staff, with a reason\n"),
+        "{text}"
+    );
+}
+
+/// `thrumctl workflow budget`: a station's budget for one run is read and changed without
+/// SQL, through the workflow's own endpoint; only what was named changes, on that step alone.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_stations_budget_is_shown_and_set_from_the_terminal(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let home = dir.join("home");
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+
+    // With no option: every step, in life-cycle order.
+    let standard = thrum_cli::workflow_show(&api, "AC").await.unwrap();
+    let (ok, listed, err) = thrumctl(&config, &home, &["workflow", "budget", "ac"]).await;
+    assert!(ok, "{err}");
+    assert_eq!(
+        listed,
+        "AC's budgets, for one run of each station:\n\
+         - triage (in plan): $4.00 · 60 min · 4 000 000 tokens\n\
+         - plan (in plan): $3.00 · 20 min · 4 000 000 tokens\n\
+         - spec (in spec): $4.00 · 20 min · 5 000 000 tokens\n\
+         - build (in build): $20.00 · 60 min · 30 000 000 tokens\n\
+         - check (in review): $4.00 · 30 min · 5 000 000 tokens\n\
+         - review (in review): $4.00 · 20 min · 5 000 000 tokens\n\
+         - verify (in test): $3.00 · 30 min · 4 000 000 tokens\n\
+         - release (in ship): $0.50 · 5 min · 1 000 000 tokens\n\
+         - close (in close): $0.50 · 5 min · 1 000 000 tokens\n"
+    );
+
+    // The dollars alone: the minutes and the tokens keep their value.
+    let dollars = thrum_cli::BudgetChange {
+        usd_micros: Some(10_000_000),
+        ..Default::default()
+    };
+    let (ok, said, err) = thrumctl(
+        &config,
+        &home,
+        &["workflow", "budget", "AC", "Verify", "--usd", "10"],
+    )
+    .await;
+    assert!(ok, "{err}");
+    assert_eq!(
+        said,
+        "AC's verify (in test), for one run:\n\
+         - before: $3.00 · 30 min · 4 000 000 tokens\n\
+         - after: $10.00 · 30 min · 4 000 000 tokens\n"
+    );
+    // Nothing else of the workflow moved: its other steps, its moves, who files.
+    let now = thrum_cli::workflow_show(&api, "AC").await.unwrap();
+    let mut expected = standard.clone();
+    expected["stations"]["test"][0]["budget"]["usd_micros"] = json!(10_000_000);
+    assert_eq!(now, expected);
+
+    // The same again changes nothing; the minutes and the tokens together do.
+    let again = thrum_cli::workflow_budget(&api, "AC", "verify", &dollars)
+        .await
+        .unwrap();
+    assert_eq!(again.before, again.after);
+    assert!(
+        thrum_cli::budget_changed_text("AC", "verify", &again)
+            .starts_with("AC's verify (in test) already has that budget; nothing changed.\n"),
+    );
+    let rest = thrum_cli::BudgetChange {
+        usd_micros: None,
+        seconds: Some(45 * 60),
+        tokens: Some(6_000_000),
+    };
+    let changed = thrum_cli::workflow_budget(&api, "AC", "verify", &rest)
+        .await
+        .unwrap();
+    assert_eq!(
+        changed.after,
+        json!({ "tokens": 6_000_000, "seconds": 2_700, "usd_micros": 10_000_000 })
+    );
+    let now = thrum_cli::workflow_show(&api, "AC").await.unwrap();
+    // A station named with nothing to change: still every step.
+    let (ok, listed, err) = thrumctl(&config, &home, &["workflow", "budget", "AC", "verify"]).await;
+    assert!(ok, "{err}");
+    assert_eq!(listed, thrum_cli::budgets_text("AC", &now));
+    assert!(
+        listed.contains("- verify (in test): $10.00 · 45 min · 6 000 000 tokens\n"),
+        "{listed}"
+    );
+    assert_eq!(listed.lines().count(), 10, "{listed}");
+    // The board's own view of the station says the same: a job is cut from this step.
+    let verify = api.get("/orgs/AC/stations/verify").await.unwrap();
+    assert_eq!(verify["budget"], changed.after);
+
+    // A station no column runs is refused with the ones that do; nothing is read as a change.
+    for unknown in ["sort", "verfy"] {
+        let err = thrum_cli::workflow_budget(&api, "AC", unknown, &dollars)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "no column of AC's workflow runs a {unknown:?} station: its stations are triage, \
+                 plan, spec, build, check, review, verify, release, close"
+            )
+        );
+    }
+    let (ok, said, err) = thrumctl(
+        &config,
+        &home,
+        &["workflow", "budget", "AC", "verfy", "--minutes", "5"],
+    )
+    .await;
+    assert!(!ok && said.is_empty(), "{said}");
+    assert!(
+        err.contains("its stations are triage, plan, spec, build, check, review, verify"),
+        "{err}"
+    );
+    let (ok, _, err) = thrumctl(&config, &home, &["workflow", "budget", "AC", "verfy"]).await;
+    assert!(!ok && err.contains("its stations are triage"), "{err}");
+    // What the board refuses is said as it says it, and nothing is kept.
+    let none = thrum_cli::BudgetChange {
+        tokens: Some(0),
+        ..Default::default()
+    };
+    let err = thrum_cli::workflow_budget(&api, "AC", "verify", &none)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("422"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("the budget must allow some tokens and some seconds"),
+        "{err}"
+    );
+    assert_eq!(thrum_cli::workflow_show(&api, "AC").await.unwrap(), now);
+}
+
+/// `thrumctl decide KEY --recommended`: every open decision of the item that has a recommended
+/// option is answered with it, each an ordinary answer by the person signed in; one without a
+/// recommended option stays for them. A dry run answers nothing.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn staff_take_the_recommended_option_of_every_open_decision_at_once(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    // Two items whose plans stop for staff: the first asks one thing nobody recommends.
+    let asks = |open_ended: bool| {
+        let mut list = vec![
+            json!({ "id": "header-scope", "question": "Fix the PDF header too?",
+                    "options": [{ "label": "Screen only" },
+                                { "label": "Screen and PDF", "recommended": true,
+                                  "effect": "One pull request changes both." }] }),
+            json!({ "id": "kind", "question": "A bug or a change?",
+                    "options": [{ "label": "A bug", "recommended": true },
+                                { "label": "A change" }] }),
+        ];
+        if open_ended {
+            list.push(json!({ "id": "width", "question": "Which width rule?",
+                              "options": [{ "label": "Widest total" },
+                                          { "label": "Fixed 12 ch" }] }));
+        }
+        json!(list)
+    };
+    for (n, open_ended) in [(1, true), (2, false)] {
+        let key = format!("AC-{n}");
+        api.post(
+            "/orgs/AC/items",
+            json!({ "title": "Totals overflow", "body": "On the statement.", "kind": "bug" }),
+        )
+        .await
+        .unwrap();
+        let plan_dir = dir.join(format!("plan-{n}"));
+        thrum_cli::claim(&config, &key, "plan", &plan_dir)
+            .await
+            .unwrap();
+        let file = dir.join(format!("decisions-{n}.json"));
+        std::fs::write(&file, asks(open_ended).to_string()).unwrap();
+        thrum_cli::submit(
+            &plan_dir,
+            &config,
+            Answer {
+                verdict: Verdict::NeedsHuman,
+                summary: "Choices for staff.".to_owned(),
+                body: "## Handover\nChoices.".to_owned(),
+                links: Vec::new(),
+                parts: Vec::new(),
+                model: None,
+                next: None,
+                decisions: thrum_cli::read_decisions(&file).unwrap(),
+                findings: Vec::new(),
+                previous_findings: Vec::new(),
+                duplicate_of: None,
+                waits_for: Vec::new(),
+                features: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let answered = |item: &Value| -> Vec<(String, String, String)> {
+        item["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "decision_answered")
+            .map(|e| {
+                let text = |v: &Value| v.as_str().unwrap_or("?").to_owned();
+                (
+                    text(&e["data"]["question"]),
+                    text(&e["data"]["answer"]),
+                    text(&e["data"]["by"]["name"]),
+                )
+            })
+            .collect()
+    };
+
+    // A dry run says what it would take and leaves all three open.
+    let home = dir.join("home");
+    let (ok, text, err) = thrumctl(
+        &config,
+        &home,
+        &["decide", "ac-1", "--recommended", "--dry-run"],
+    )
+    .await;
+    assert!(ok, "{err}");
+    assert!(
+        text.starts_with(
+            "AC-1: would take the recommended option of 2 decisions (a dry run: nothing \
+             answered):\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "- Fix the PDF header too? → Screen and PDF\n  One pull request changes both.\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("- A bug or a change? → A bug\n"), "{text}");
+    assert!(
+        text.contains("Left open, no option is recommended:\n- plan [width · "),
+        "{text}"
+    );
+    let item = api.get("/items/AC-1").await.unwrap();
+    assert_eq!(item["decisions_open"], 3);
+    assert!(answered(&item).is_empty());
+
+    // For real: two ordinary answers by Kim; the third holds the plan, so nothing runs yet.
+    let done = thrum_cli::decide_recommended(&api, "AC-1", false)
+        .await
+        .unwrap();
+    assert_eq!(done.taken.len(), 2);
+    assert_eq!(done.left.len(), 1);
+    assert!(done.gone.is_empty());
+    let text = thrum_cli::recommended_text("AC-1", &done, false);
+    assert!(
+        text.starts_with("AC-1: took the recommended option of 2 decisions:\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nAC-1 has 1 open decision(s) left.\n"),
+        "{text}"
+    );
+    let item = api.get("/items/AC-1").await.unwrap();
+    assert_eq!(item["decisions_open"], 1);
+    let mut by_ali = answered(&item);
+    by_ali.sort();
+    assert_eq!(
+        by_ali,
+        [
+            ("A bug or a change?", "A bug", "Kim"),
+            ("Fix the PDF header too?", "Screen and PDF", "Kim"),
+        ]
+        .map(|(q, a, by)| (q.to_owned(), a.to_owned(), by.to_owned()))
+    );
+    for d in item["decisions"].as_array().unwrap() {
+        match d["key"].as_str().unwrap() {
+            "width" => assert_eq!(d["status"], "open"),
+            _ => {
+                assert_eq!(d["status"], "answered");
+                assert_eq!(d["answer"]["by"]["name"], "Kim");
+                assert_eq!(d["answer"]["settled"], false);
+                assert!(d["answer"]["note"].is_null());
+            }
+        }
+    }
+    assert!(
+        !item["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|j| j["station"] == "plan"),
+        "{item}"
+    );
+    // Again: only the one nobody recommends is left, and it is not answered.
+    let again = thrum_cli::decide_recommended(&api, "AC-1", false)
+        .await
+        .unwrap();
+    assert!(again.taken.is_empty());
+    assert!(
+        thrum_cli::recommended_text("AC-1", &again, false).starts_with(
+            "AC-1 has no open decision with a recommended option; nothing answered.\n\
+             Left open, no option is recommended:\n- plan [width · "
+        ),
+    );
+    assert_eq!(api.get("/items/AC-1").await.unwrap()["decisions_open"], 1);
+
+    // An item whose every decision has a recommended option: the last answer runs its plan
+    // again, as answering them one by one does.
+    let (ok, text, err) = thrumctl(&config, &home, &["decide", "AC-2", "--recommended"]).await;
+    assert!(ok, "{err}");
+    assert!(
+        text.starts_with("AC-2: took the recommended option of 2 decisions:\n"),
+        "{text}"
+    );
+    assert!(!text.contains("Left open"), "{text}");
+    let queued = text.lines().last().unwrap();
+    assert!(
+        queued.starts_with("Queued: ") && queued.contains("plan"),
+        "{text}"
+    );
+    let item = api.get("/items/AC-2").await.unwrap();
+    assert_eq!(item["decisions_open"], 0);
+    assert_eq!(item["jobs"][0]["station"], "plan");
+    assert_eq!(answered(&item).len(), 2);
+    assert_eq!(
+        thrum_cli::decisions(&api, Some("AC"), "open")
+            .await
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "only AC-1's width is still open"
+    );
+}
+
+/// Work built in a session reaches Review by one move, and its verification is answered from a
+/// session too: the brief says the item has no Verification rather than
+/// inventing steps, and staff pass the test.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn work_built_in_a_session_is_reviewed_then_verified_locally(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    api.post(
+        "/orgs/AC/projects/main/repositories",
+        json!({ "name": "api", "url": "https://github.com/example/api" }),
+    )
+    .await
+    .unwrap();
+    let item = thrum_cli::new_item(
+        &api,
+        &thrum_cli::NewItem {
+            kind: "task".to_owned(),
+            title: "Export the statement".to_owned(),
+            body: "Built in a session.".to_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(item["key"], "AC-1");
+
+    let moved = thrum_cli::move_to(&api, "AC-1", "review", Some("api#12"))
+        .await
+        .unwrap();
+    assert_eq!(moved["state"], "review");
+    assert_eq!(
+        moved["links"][0]["url"],
+        "https://github.com/example/api/pull/12"
+    );
+    // Merged (by hand here: the board's forge would do it), so in Test.
+    thrum_cli::move_to(&api, "AC-1", "test", None)
+        .await
+        .unwrap();
+
+    let verify_dir = dir.join("verify");
+    let prompt = thrum_cli::claim(&config, "AC-1", "verify", &verify_dir)
+        .await
+        .unwrap();
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(brief.contains("## No Verification"), "{brief}");
+    assert!(
+        brief.contains(
+            "`thrumctl edit AC-1 --directive-file D --context-file C --verification-file F`"
+        ),
+        "{brief}"
+    );
+    thrum_cli::submit(
+        &verify_dir,
+        &config,
+        Answer {
+            verdict: Verdict::NeedsHuman,
+            summary: "AC-1 has no Verification.".to_owned(),
+            body: "## Steps\nNone to run.\n## Evidence\nNothing.\n## Handover\nWrite one."
+                .to_owned(),
+            links: Vec::new(),
+            parts: Vec::new(),
+            model: None,
+            next: None,
+            decisions: Vec::new(),
+            findings: Vec::new(),
+            previous_findings: Vec::new(),
+            duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Staff write the Verification; the next brief carries it instead.
+    let file = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        std::fs::read_to_string(&path).unwrap()
+    };
+    let edit = thrum_cli::ItemEdit {
+        directive: Some(file("d.md", "The statement exports.")),
+        context: Some(file("c.md", "Statements page.")),
+        verification: Some(file("v.md", "1. Export a statement on stage.")),
+        ..Default::default()
+    };
+    thrum_cli::edit_item(&api, "AC-1", &edit).await.unwrap();
+    let again = dir.join("verify-again");
+    let prompt = thrum_cli::claim(&config, "AC-1", "verify", &again)
+        .await
+        .unwrap();
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(!brief.contains("## No Verification"), "{brief}");
+    assert!(brief.contains("1. Export a statement on stage."), "{brief}");
+
+    // Tested by hand: staff pass it.
+    let shipped = thrum_cli::move_to(&api, "AC-1", "ship", None)
+        .await
+        .unwrap();
+    assert_eq!(shipped["state"], "ship");
+}
+
+/// Staff keep a project's feature map from the terminal, and a verify answered in a
+/// session reads it and attaches what it saw.
+/// A job claimed into a session has an `out/` directory as a runner's job has, and
+/// its answer carries the files saved there.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_session_answer_attaches_the_files_of_its_out_directory(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    api.post(
+        "/orgs/AC/projects/main/repositories",
+        json!({ "name": "api", "url": "https://github.com/example/api" }),
+    )
+    .await
+    .unwrap();
+    for (key, title) in [
+        ("AC-1", "Export the invoices"),
+        ("AC-2", "Print the invoices"),
+    ] {
+        thrum_cli::new_item(
+            &api,
+            &thrum_cli::NewItem {
+                kind: "task".to_owned(),
+                title: title.to_owned(),
+                body: "From the invoices list.".to_owned(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        thrum_cli::move_to(&api, key, "review", Some("api#12"))
+            .await
+            .unwrap();
+        thrum_cli::move_to(&api, key, "test", None).await.unwrap();
+    }
+    let answer = || Answer {
+        verdict: Verdict::Pass,
+        summary: "The invoices export.".to_owned(),
+        body: "## Steps\n1. Exported the invoices.\n## Evidence\n1. `01-list.png`.".to_owned(),
+        links: Vec::new(),
+        parts: Vec::new(),
+        model: None,
+        next: None,
+        decisions: Vec::new(),
+        findings: Vec::new(),
+        previous_findings: Vec::new(),
+        duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+    };
+    let claim_dir = dir.join("verify");
+    let out = claim_dir.join(thrum_cli::OUT_DIR);
+
+    // A claim nobody answered leaves its files behind: the next job's claim of the folder
+    // starts empty.
+    thrum_cli::claim(&config, "AC-2", "verify", &claim_dir)
+        .await
+        .unwrap();
+    std::fs::write(out.join("09-another-item.png"), b"\x89PNG another").unwrap();
+    let prompt = thrum_cli::claim(&config, "AC-1", "verify", &claim_dir)
+        .await
+        .unwrap();
+    assert!(out.is_dir());
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(brief.contains("# Files to attach"), "{brief}");
+    assert!(
+        brief.contains(&format!("THRUM_OUT_DIR is {}", out.display())),
+        "{brief}"
+    );
+    std::fs::write(out.join("02-exported.png"), b"\x89PNG exported").unwrap();
+    std::fs::write(out.join("01-list.png"), b"\x89PNG list").unwrap();
+    std::fs::write(out.join("requests.log"), "GET /invoices 200\n").unwrap();
+
+    // What the board checks before it merges it goes through its own flag, never `out/`.
+    std::fs::write(out.join("feature-map.json"), "[]").unwrap();
+    let refused = thrum_cli::submit(&claim_dir, &config, answer())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("--feature-map-file"), "{refused}");
+    std::fs::remove_file(out.join("feature-map.json")).unwrap();
+
+    thrum_cli::submit(&claim_dir, &config, answer())
+        .await
+        .unwrap();
+    let item = api.get("/items/AC-1").await.unwrap();
+    let run = item["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["station"] == "verify")
+        .unwrap_or_else(|| panic!("no verify run: {item}"));
+    let artifact = api
+        .get(&format!(
+            "/artifacts/{}",
+            run["artifact_id"].as_str().unwrap()
+        ))
+        .await
+        .unwrap();
+    let files: Vec<(&str, &str)> = artifact["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                f["media_type"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("01-list.png", "image/png"),
+            ("02-exported.png", "image/png"),
+            ("requests.log", "text/plain"),
+        ]
+    );
+    // Its files are the artifact's now.
+    assert!(!out.exists());
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn the_feature_map_is_kept_from_the_terminal_and_a_session_verify_feeds_it(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    let empty = thrum_cli::map_show(&api, "ac", "main", None).await.unwrap();
+    assert!(empty.contains("main's feature map, version 0"), "{empty}");
+    assert!(empty.contains("Nothing is mapped yet"), "{empty}");
+    assert!(
+        empty.contains("No connection is granted to verify"),
+        "{empty}"
+    );
+
+    let saved = thrum_cli::map_edit(
+        &api,
+        "AC",
+        "main",
+        "invoices",
+        json!({ "title": "Invoices", "url": "/accounting/invoices", "menu": ["Accounting", "Invoices"] }),
+    )
+    .await
+    .unwrap();
+    let text = thrum_cli::entry_text(&saved);
+    assert!(
+        text.starts_with("invoices — Invoices (staff's) [seen]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Menu (staff's): Accounting › Invoices"),
+        "{text}"
+    );
+    let shown = thrum_cli::map_show(&api, "AC", "main", None).await.unwrap();
+    assert!(
+        shown.contains("invoices                     seen  Invoices — /accounting/invoices · Accounting › Invoices  (never seen by a run)"),
+        "{shown}"
+    );
+    assert!(
+        thrum_cli::map_show(&api, "AC", "main", Some("nothing"))
+            .await
+            .is_err()
+    );
+    // A schedule more often than daily is refused; a weekly one keeps the other settings.
+    let hourly = thrum_cli::ScheduleChange {
+        cron: Some(Some("0 * * * *".to_owned())),
+        ..Default::default()
+    };
+    assert!(
+        thrum_cli::map_schedule(&api, "AC", "main", &hourly)
+            .await
+            .is_err()
+    );
+    // Labels never set stay unset through a change that does not name them: a survey takes
+    // verify's.
+    let zone = thrum_cli::ScheduleChange {
+        timezone: Some("Europe/Berlin".to_owned()),
+        ..Default::default()
+    };
+    let survey = thrum_cli::map_schedule(&api, "AC", "main", &zone)
+        .await
+        .unwrap();
+    assert!(survey["settings"]["runner_labels"].is_null(), "{survey}");
+    let weekly = thrum_cli::ScheduleChange {
+        cron: Some(Some("0 6 * * 1".to_owned())),
+        timezone: Some("Europe/Berlin".to_owned()),
+        max_usd_micros: Some(2_500_000),
+        max_turns: Some(200),
+        runner_labels: Some(vec!["stage-access".to_owned()]),
+    };
+    let survey = thrum_cli::map_schedule(&api, "AC", "main", &weekly)
+        .await
+        .unwrap();
+    assert_eq!(survey["settings"]["max_usd_micros"], 2_500_000);
+    assert_eq!(survey["settings"]["max_turns"], 200);
+    assert_eq!(survey["settings"]["runner_labels"], json!(["stage-access"]));
+    assert!(survey["next_at"].is_string());
+    // No browser granted to verify: no survey.
+    assert!(thrum_cli::map_survey(&api, "AC", "main").await.is_err());
+    let none = thrum_cli::map_surveys(&api, "AC", "main").await.unwrap();
+    assert!(none.starts_with("No survey of main yet"), "{none}");
+
+    // A verify in a session reads the map and attaches what it saw.
+    thrum_cli::new_item(
+        &api,
+        &thrum_cli::NewItem {
+            kind: "task".to_owned(),
+            title: "Export the invoices".to_owned(),
+            body: "From the invoices list.".to_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    api.post(
+        "/orgs/AC/projects/main/repositories",
+        json!({ "name": "api", "url": "https://github.com/example/api" }),
+    )
+    .await
+    .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "review", Some("api#12"))
+        .await
+        .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "test", None)
+        .await
+        .unwrap();
+    let verify_dir = dir.join("verify");
+    let prompt = thrum_cli::claim(&config, "AC-1", "verify", &verify_dir)
+        .await
+        .unwrap();
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(brief.contains("# The app's feature map"), "{brief}");
+    assert!(brief.contains("## Invoices (`invoices`)"), "{brief}");
+    assert!(
+        thrum_cli::feature_map_file(r#"[{"slug": "Bad", "reached": true}]"#)
+            .unwrap_err()
+            .to_string()
+            .contains("slug \"Bad\""),
+    );
+    let map = thrum_cli::feature_map_file(
+        r#"[{"slug": "invoices", "reached": true, "actions": ["Export"]},
+            {"slug": "invoices-export", "reached": true, "title": "Export invoices", "url": "/accounting/invoices/export"}]"#,
+    )
+    .unwrap();
+    thrum_cli::submit_with_map(
+        &verify_dir,
+        &config,
+        Answer {
+            verdict: Verdict::Pass,
+            summary: "The invoices export.".to_owned(),
+            body: "## Steps\n1. Exported the invoices.\n## Evidence\n1. A file came.".to_owned(),
+            links: Vec::new(),
+            parts: Vec::new(),
+            model: None,
+            next: None,
+            decisions: Vec::new(),
+            findings: Vec::new(),
+            previous_findings: Vec::new(),
+            duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
+        },
+        Some(map),
+    )
+    .await
+    .unwrap();
+    let shown = thrum_cli::map_show(&api, "AC", "main", Some("invoices"))
+        .await
+        .unwrap();
+    assert!(shown.contains("\n  - Export  (seen "), "{shown}");
+    assert!(shown.contains("by AC-1's verify"), "{shown}");
+    let history = thrum_cli::map_history(&api, "AC", "main", None)
+        .await
+        .unwrap();
+    let lines: Vec<&str> = history.lines().collect();
+    assert_eq!(lines.len(), 3, "{history}");
+    assert!(
+        lines[0].contains("invoices-export          created   by AC-1's verify"),
+        "{history}"
+    );
+    assert!(
+        lines[2].contains("invoices                 created   by Kim: menu, title, url"),
+        "{history}"
+    );
+
+    // A screen inside another stands under it; its actions say where they lead; a
+    // flow is written from its steps, shown with them, and has its own history.
+    let action =
+        thrum_cli::parse_action_line("Export [link] ! -> invoices-export: exported").unwrap();
+    let saved = thrum_cli::map_edit(
+        &api,
+        "AC",
+        "main",
+        "invoices-export",
+        json!({ "kind": "dialog", "parent": "invoices", "step": "click Export",
+                "actions": [{ "label": "Close", "to": "invoices" }] }),
+    )
+    .await
+    .unwrap();
+    let text = thrum_cli::entry_text(&saved);
+    assert!(
+        text.contains("Kind (staff's): dialog\nInside (staff's): invoices\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  - Close → invoices  (no run has seen it yet)"),
+        "{text}"
+    );
+    thrum_cli::map_edit(
+        &api,
+        "AC",
+        "main",
+        "invoices",
+        json!({ "actions": [action] }),
+    )
+    .await
+    .unwrap();
+    let shown = thrum_cli::map_show(&api, "AC", "main", None).await.unwrap();
+    assert!(
+        shown.contains(
+            "\n  invoices-export            seen  dialog: Export invoices — click Export"
+        ),
+        "{shown}"
+    );
+    let invoices = thrum_cli::map_show(&api, "AC", "main", Some("invoices"))
+        .await
+        .unwrap();
+    assert!(
+        invoices.contains("  - Export [link] ! → invoices-export: exported  ("),
+        "{invoices}"
+    );
+    assert!(
+        thrum_cli::map_flows(&api, "AC", "main")
+            .await
+            .unwrap()
+            .starts_with("No flow in main's feature map yet")
+    );
+    let steps: Vec<Value> = ["invoices: Export", "invoices-export: | Pick a period"]
+        .iter()
+        .map(|l| thrum_cli::parse_step_line(l).unwrap())
+        .collect();
+    let flow = thrum_cli::map_flow_edit(
+        &api,
+        "AC",
+        "main",
+        "export-invoices",
+        json!({ "title": "Export invoices", "steps": steps }),
+    )
+    .await
+    .unwrap();
+    let text = thrum_cli::flow_text(&flow);
+    assert!(
+        text.starts_with("export-invoices — Export invoices (staff's) [seen]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  1. invoices: Export ! changes data → invoices-export: exported\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  2. invoices-export: | Pick a period\n"),
+        "{text}"
+    );
+    let flows = thrum_cli::map_flows(&api, "AC", "main").await.unwrap();
+    assert!(
+        flows.contains(
+            "export-invoices              seen  Export invoices — 2 steps  (never walked by a run)"
+        ),
+        "{flows}"
+    );
+    assert!(
+        thrum_cli::map_flow_show(&api, "AC", "main", "nothing")
+            .await
+            .is_err()
+    );
+    let history = thrum_cli::map_flow_history(&api, "AC", "main", "export-invoices")
+        .await
+        .unwrap();
+    assert!(
+        history.contains("flow export-invoices     created   by Kim: steps, title"),
+        "{history}"
+    );
+    thrum_cli::map_flow_delete(&api, "AC", "main", "export-invoices")
+        .await
+        .unwrap();
+    assert!(
+        thrum_cli::map_flow_delete(&api, "AC", "main", "export-invoices")
+            .await
+            .is_err()
+    );
+}
+
+/// An action and a step are written on one line, the same as in both apps.
+#[test]
+fn an_action_and_a_step_read_back_from_their_line() {
+    for line in [
+        "Export",
+        "+ Travel Invoice → invoices-new",
+        "Ticket [tile] → invoices-new-ticket | Customer is disabled until a Branch is chosen",
+        "Save as Draft ! → invoice: saved as a draft",
+        "Filter [link] → : the filter panel is open",
+    ] {
+        let action = thrum_cli::parse_action_line(line).unwrap();
+        assert_eq!(thrum_cli::action_line(&action), line);
+    }
+    assert_eq!(
+        thrum_cli::parse_action_line("Save as Draft ! -> invoice").unwrap(),
+        json!({ "label": "Save as Draft", "kind": "button", "to": "invoice", "state": null,
+                "changes_data": true, "condition": null })
+    );
+    assert_eq!(
+        thrum_cli::parse_action_line("Save!").unwrap()["label"],
+        "Save!"
+    );
+    assert!(thrum_cli::parse_action_line("  ").is_none());
+    for line in [
+        "invoices: + Travel Invoice",
+        "invoices-new: | Choose a Branch",
+        "invoice: Refund | only once posted",
+    ] {
+        let step = thrum_cli::parse_step_line(line).unwrap();
+        assert_eq!(thrum_cli::step_line(&step), line);
+    }
+    assert!(thrum_cli::parse_step_line("no screen").is_none());
+    assert!(thrum_cli::parse_step_line("invoices:").is_none());
+    // A verify's answer as it gives it: screens and flows, made a feature-map/v2 file.
+    let file = thrum_cli::feature_map_file(
+        r#"{"screens": [{"slug": "invoices", "reached": true}],
+            "flows": [{"slug": "open", "title": "Open", "steps": [{"entry": "invoices", "note": "look"}]}]}"#,
+    )
+    .unwrap();
+    let read: Value = serde_json::from_slice(&file).unwrap();
+    assert_eq!(read["schema"], "feature-map/v2");
+    assert_eq!(read["flows"][0]["slug"], "open");
+}
+
+/// What needs staff outside the items comes first on `thrumctl board`: a runner that
+/// cannot work, with what fixes it, and the jobs no runner may take.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn the_board_shows_a_runner_that_cannot_work_first(pool: PgPool) {
+    let (url, _dir) = board(pool).await;
+    let config: Config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    let shown = thrum_cli::board(&api, Some("AC"), false, &Default::default())
+        .await
+        .unwrap();
+    assert!(!shown.contains("cannot work"), "{shown}");
+    let runner = api
+        .post(
+            "/orgs/AC/runners",
+            json!({ "name": "ec2", "kind": "device", "labels": [] }),
+        )
+        .await
+        .unwrap();
+    let as_runner = Api::new(&url, runner["token"].as_str().unwrap());
+    as_runner
+        .put(
+            "/runner/health",
+            json!({ "cause": "agent_sign_in", "detail": "OAuth session expired" }),
+        )
+        .await
+        .unwrap();
+    api.post(
+        "/orgs/AC/items",
+        json!({ "title": "Totals overflow", "body": "On the statement.", "kind": "bug" }),
+    )
+    .await
+    .unwrap();
+    let shown = thrum_cli::board(&api, Some("AC"), false, &Default::default())
+        .await
+        .unwrap();
+    assert!(
+        shown.contains("▶ runner ec2 cannot work since")
+            && shown.contains(
+                ": Claude Code could not sign in. Sign Claude Code in again on runner ec2"
+            ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "▶ 1 job waits with no runner that may take it (their runners cannot work): AC-1 triage"
+        ),
+        "{shown}"
+    );
+}
+
+/// A feature file the stand-in GitHub serves.
+const CLI_FEATURE: &str = "---
+id: export-invoices
+title: Export the invoices
+area: Sales
+---
+
+# Export the invoices
+
+A user exports the invoices of a period.
+
+## Sub-features
+
+- `export-csv` exports them as a CSV file.
+
+## How to get to it (user POV)
+
+- Invoices › `Export`.
+
+## Driving it
+
+Preconditions:
+
+- Signed in with invoices this month.
+
+- **Export.** Choose Invoices › `Export`. Handle: button `Export`. Expect: a CSV file.
+
+## Proof
+
+- End state: the file holds the month's invoices.
+- Side effects: None.
+
+## Gotchas
+
+- None known.
+";
+
+/// A stand-in for GitHub's API serving `example/api` with one feature file.
+async fn github_with_a_feature() -> String {
+    use axum::routing::get;
+    let content = data_encoding::BASE64.encode(CLI_FEATURE.as_bytes());
+    let app = axum::Router::new()
+        .route(
+            "/repos/example/api",
+            get(|| async { axum::Json(json!({ "default_branch": "main" })) }),
+        )
+        .route(
+            "/repos/example/api/commits/main",
+            get(|| async { axum::Json(json!({ "sha": "f00dfeed1234" })) }),
+        )
+        .route(
+            "/repos/example/api/contents/.thrum/features",
+            get(|| async {
+                axum::Json(
+                    json!([{ "name": "export-invoices.md", "type": "file", "size": 600,
+                                    "path": ".thrum/features/export-invoices.md" }]),
+                )
+            }),
+        )
+        .route(
+            "/repos/example/api/contents/.thrum/features/export-invoices.md",
+            get(move || {
+                let content = content.clone();
+                async move { axum::Json(json!({ "encoding": "base64", "content": content })) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+/// Staff read the features and set a doctor from the terminal; a session's
+/// spec names the features it touches and a session's verify reports what it proved of them.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn features_from_the_terminal_and_a_session_verify_proves_them(pool: PgPool) {
+    let github = github_with_a_feature().await;
+    let (url, dir) = board_with(pool, move |c| {
+        c.github_api = github;
+        c.vars
+            .insert("THRUM_GITHUB_TOKEN".to_owned(), "gh-token".to_owned());
+    })
+    .await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    api.post(
+        "/orgs/AC/projects/main/repositories",
+        json!({ "name": "api", "url": "https://github.com/example/api" }),
+    )
+    .await
+    .unwrap();
+
+    // The doctor: set, shown, removed.
+    assert!(thrum_cli::parse_doctor("api").is_err());
+    assert!(thrum_cli::parse_doctor("api=ftp://x").is_err());
+    let set = thrum_cli::ProjectSettings {
+        doctor: vec![
+            thrum_cli::parse_doctor("api=https://api.stage.example.com/version#/git_sha").unwrap(),
+        ],
+        ..Default::default()
+    };
+    let project = thrum_cli::project_set(&api, "AC", "main", &set)
+        .await
+        .unwrap();
+    let text = thrum_cli::project_text("AC", &project);
+    assert!(
+        text.contains(
+            "- doctor of api: https://api.stage.example.com/version#/git_sha (stage runs it"
+        ),
+        "{text}"
+    );
+    let set = thrum_cli::ProjectSettings {
+        doctor: vec![thrum_cli::parse_doctor("api=").unwrap()],
+        ..Default::default()
+    };
+    let project = thrum_cli::project_set(&api, "AC", "main", &set)
+        .await
+        .unwrap();
+    assert!(!thrum_cli::project_text("AC", &project).contains("doctor of"));
+
+    // The features, read now.
+    let refreshed = thrum_cli::features_refresh(&api, "AC", "main")
+        .await
+        .unwrap();
+    assert_eq!(
+        thrum_cli::refreshed_text(&refreshed),
+        "- api: read at f00dfee\n"
+    );
+    let listed =
+        thrum_cli::features_text(&thrum_cli::features_list(&api, "ac", "main").await.unwrap());
+    assert!(listed.contains("- api: main at f00dfee\n"), "{listed}");
+    assert!(
+        listed.contains("\nSales\n  export-invoices Export the invoices (api) [·]\n"),
+        "{listed}"
+    );
+
+    // A session's spec names the feature; its verify proves the sub-feature.
+    thrum_cli::new_item(
+        &api,
+        &thrum_cli::NewItem {
+            kind: "task".to_owned(),
+            title: "Export the invoices as CSV".to_owned(),
+            body: "From the invoices list.".to_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let plan_dir = dir.join("plan");
+    thrum_cli::claim(&config, "AC-1", "plan", &plan_dir)
+        .await
+        .unwrap();
+    thrum_cli::submit(
+        &plan_dir,
+        &config,
+        Answer {
+            verdict: Verdict::Pass,
+            summary: "A CSV export.".to_owned(),
+            body: "## Approach\nA button.\n\n## Files\napi\n\n## Risks\nNone.\n\n## Size\nS"
+                .to_owned(),
+            links: Vec::new(),
+            parts: Vec::new(),
+            model: None,
+            next: None,
+            decisions: Vec::new(),
+            findings: Vec::new(),
+            previous_findings: Vec::new(),
+            duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "spec", None)
+        .await
+        .unwrap();
+    let spec_dir = dir.join("spec");
+    let prompt = thrum_cli::claim(&config, "AC-1", "spec", &spec_dir)
+        .await
+        .unwrap();
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(brief.contains("# The product's features"), "{brief}");
+    assert!(brief.contains("--features-file <file>"), "{brief}");
+    let features_file = dir.join("features.json");
+    std::fs::write(
+        &features_file,
+        r#"[{"id": "export-invoices", "change": "change", "sub_features": ["export-csv"]}]"#,
+    )
+    .unwrap();
+    let features = thrum_cli::read_feature_changes(&features_file).unwrap();
+    thrum_cli::submit(
+        &spec_dir,
+        &config,
+        Answer {
+            verdict: Verdict::Pass,
+            summary: "Export as CSV.".to_owned(),
+            body: "## Why\nA CSV.\n\n## Requirements\nIt exports.\n\n## Design\nA button.\n\n\
+                   ## Tasks\n- [ ] export\n\n## Verification\n1. Export it."
+                .to_owned(),
+            links: Vec::new(),
+            parts: Vec::new(),
+            model: None,
+            next: None,
+            decisions: Vec::new(),
+            findings: Vec::new(),
+            previous_findings: Vec::new(),
+            duplicate_of: None,
+            waits_for: Vec::new(),
+            features,
+        },
+    )
+    .await
+    .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "build", None)
+        .await
+        .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "review", Some("api#12"))
+        .await
+        .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "test", None)
+        .await
+        .unwrap();
+    let verify_dir = dir.join("verify");
+    let prompt = thrum_cli::claim(&config, "AC-1", "verify", &verify_dir)
+        .await
+        .unwrap();
+    let brief = std::fs::read_to_string(&prompt).unwrap();
+    assert!(brief.contains("- Prove: `export-csv`"), "{brief}");
+    assert!(brief.contains("--feature-results-file <file>"), "{brief}");
+    assert!(
+        thrum_cli::feature_results_file(r#"[{"id": "export-invoices", "sub_features": [{"id": "export-csv", "status": "proved"}]}]"#)
+            .unwrap_err()
+            .to_string()
+            .contains("proved without evidence"),
+    );
+    let results = thrum_cli::feature_results_file(
+        r#"{"features": [{"id": "export-invoices", "repository": "api", "sub_features": [
+            {"id": "export-csv", "status": "proved", "requests": ["req-1"],
+             "entry_points": ["Invoices › `Export`."]}]}]}"#,
+    )
+    .unwrap();
+    thrum_cli::submit_with_files(
+        &verify_dir,
+        &config,
+        Answer {
+            verdict: Verdict::Pass,
+            summary: "It exports.".to_owned(),
+            body: "## Steps\n1. Exported.\n\n## Evidence\n1. req-1.".to_owned(),
+            links: Vec::new(),
+            parts: Vec::new(),
+            model: None,
+            next: None,
+            decisions: Vec::new(),
+            findings: Vec::new(),
+            previous_findings: Vec::new(),
+            duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
+        },
+        None,
+        Some(results),
+    )
+    .await
+    .unwrap();
+    let listed =
+        thrum_cli::features_text(&thrum_cli::features_list(&api, "AC", "main").await.unwrap());
+    assert!(
+        listed.contains("(api) [✓]\n    last proved: export-csv "),
+        "{listed}"
+    );
+    assert!(listed.contains(" by AC-1\n"), "{listed}");
+    let shown = thrum_cli::feature_text(
+        &thrum_cli::feature_show(&api, "AC", "main", "export-invoices", None)
+            .await
+            .unwrap(),
+    );
+    assert!(
+        shown.contains("\n✓ export-csv: exports them as a CSV file.\n"),
+        "{shown}"
+    );
+    assert!(shown.contains(" proved by AC-1"), "{shown}");
+    assert!(thrum_cli::upkeeps_text(&json!([])).starts_with("No upkeep yet."));
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_session_drives_an_item_and_posts_its_stations_without_racing_a_runner(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    // Signed in as in a person's terminal: the answer names them (`runner.id`).
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let signed_in = home.join("config.json");
+    std::fs::write(&signed_in, serde_json::to_string(&config).unwrap()).unwrap();
+    let thrumctl = async |_: &Config, home: &std::path::Path, args: &[&str]| {
+        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrumctl"))
+            .args(args)
+            .env("HOME", home)
+            .env("THRUM_CONFIG", &signed_in)
+            .env_remove("THRUM_URL")
+            .env_remove("THRUM_TOKEN")
+            .output()
+            .await
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    let body = write("body.md", "Totals overflow on the statement.");
+
+    // Filed driven: its triage waits for this session, never for a runner.
+    let (ok, out, err) = thrumctl(
+        &config,
+        &home,
+        &[
+            "new",
+            "bug",
+            "Totals overflow",
+            "--body-file",
+            &body,
+            "--drive",
+        ],
+    )
+    .await;
+    assert!(ok, "{out}{err}");
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
+    assert!(
+        shown.contains("- Driven from Kim's session until"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("triage waiting for Kim's session"),
+        "{shown}"
+    );
+
+    let triage = write(
+        "triage.md",
+        "## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow.\n",
+    );
+    let (ok, out, err) = thrumctl(
+        &config,
+        &home,
+        &[
+            "post",
+            "ac1",
+            "triage",
+            "--verdict",
+            "pass",
+            "--summary",
+            "Clear.",
+            "--body-file",
+            &triage,
+        ],
+    )
+    .await;
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("AC-1: the triage answer is accepted."),
+        "{out}"
+    );
+
+    // The session takes the plan as it starts planning: the board shows it at work.
+    let (ok, out, err) = thrumctl(&config, &home, &["claim", "AC-1", "plan"]).await;
+    assert!(ok, "{out}{err}");
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
+    assert!(
+        shown.contains("plan running in Kim's Claude Code"),
+        "{shown}"
+    );
+
+    // The plan carries the question asked and answered here, and is approved in the same call:
+    // `post` answers the job the session claimed, no second claim.
+    let plan = write(
+        "plan.md",
+        "## Approach\nGrow the box.\n\n## Files\nstatement.dart\n\n## Risks\nNone.\n\n## Size\nS\n",
+    );
+    let decisions = write(
+        "decisions.json",
+        r#"[{"id": "gates", "question": "What does accepting the plan approve?",
+             "options": [{"label": "Plan and spec", "recommended": true}, {"label": "The plan alone"}],
+             "other": false, "answered": {"answer": "Plan and spec"}}]"#,
+    );
+    let (ok, out, err) = thrumctl(
+        &config,
+        &home,
+        &[
+            "post",
+            "AC-1",
+            "plan",
+            "--verdict",
+            "pass",
+            "--summary",
+            "Grow it.",
+            "--body-file",
+            &plan,
+            "--decisions-file",
+            &decisions,
+            "--approve",
+        ],
+    )
+    .await;
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("AC-1: answering the plan job this session claimed."),
+        "{out}"
+    );
+    assert!(out.contains("Approved: AC-1 is in spec."), "{out}");
+    let item = api.get("/items/AC-1").await.unwrap();
+    assert_eq!(item["decisions_open"], 0, "{item}");
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
+    assert!(shown.contains("spec waiting for Kim's session"), "{shown}");
+
+    // --approve approves a passing plan or spec only.
+    let (ok, _, err) = thrumctl(
+        &config,
+        &home,
+        &[
+            "post",
+            "AC-1",
+            "spec",
+            "--verdict",
+            "fail",
+            "--summary",
+            "No.",
+            "--body-file",
+            &write("fail.md", "## Reason\nNot yet.\n"),
+            "--approve",
+        ],
+    )
+    .await;
+    assert!(!ok);
+    assert!(
+        err.contains("--approve approves a passing plan or spec"),
+        "{err}"
+    );
+
+    // Released: the runners' again.
+    let (ok, out, err) = thrumctl(&config, &home, &["drive", "AC-1", "--release"]).await;
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("AC-1 is the runners' again."), "{out}");
+    let shown = thrum_cli::show(&api, "AC-1").await.unwrap();
+    assert!(!shown.contains("Driven from"), "{shown}");
+    let (ok, out, err) = thrumctl(&config, &home, &["drive", "AC-1"]).await;
+    assert!(ok, "{out}{err}");
+    assert!(
+        out.contains("Driving AC-1 from this session until"),
+        "{out}"
+    );
+
+    // A claim the board took back (here by a release) answers nothing: `post` claims the job
+    // that waits now.
+    let (ok, out, err) = thrumctl(
+        &config,
+        &home,
+        &["new", "bug", "Dates drift", "--body-file", &body, "--drive"],
+    )
+    .await;
+    assert!(ok, "{out}{err}");
+    let (ok, out, err) = thrumctl(&config, &home, &["claim", "AC-2", "triage"]).await;
+    assert!(ok, "{out}{err}");
+    let (ok, out, err) = thrumctl(&config, &home, &["drive", "AC-2", "--release"]).await;
+    assert!(ok, "{out}{err}");
+    let shown = thrum_cli::show(&api, "AC-2").await.unwrap();
+    assert!(
+        shown.contains("triage waiting for a runner"),
+        "given back: {shown}"
+    );
+    let (ok, out, err) = thrumctl(&config, &home, &["drive", "AC-2"]).await;
+    assert!(ok, "{out}{err}");
+    let (ok, out, err) = thrumctl(
+        &config,
+        &home,
+        &[
+            "post",
+            "AC-2",
+            "triage",
+            "--verdict",
+            "pass",
+            "--summary",
+            "Clear.",
+            "--body-file",
+            &triage,
+        ],
+    )
+    .await;
+    assert!(ok, "{out}{err}");
+    assert!(!out.contains("this session claimed"), "{out}");
+    assert!(
+        out.contains("AC-2: the triage answer is accepted."),
+        "{out}"
+    );
+}
+
+/// Staff read an item's review findings and mark one wrong, then restore it, from the
+/// terminal.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn review_findings_are_listed_marked_wrong_and_restored_from_the_terminal(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    api.post(
+        "/orgs/AC/projects/main/repositories",
+        json!({ "name": "api", "url": "https://github.com/example/api" }),
+    )
+    .await
+    .unwrap();
+    thrum_cli::new_item(
+        &api,
+        &thrum_cli::NewItem {
+            kind: "task".to_owned(),
+            title: "Export the statement".to_owned(),
+            body: "Built in a session.".to_owned(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "review", Some("api#12"))
+        .await
+        .unwrap();
+    assert_eq!(
+        thrum_cli::review_findings(&api, "AC-1").await.unwrap(),
+        "AC-1 has no review findings.\n"
+    );
+    let answer = |verdict, body: &str, findings| Answer {
+        verdict,
+        summary: "Answered in a session.".to_owned(),
+        body: body.to_owned(),
+        links: Vec::new(),
+        parts: Vec::new(),
+        model: None,
+        next: None,
+        decisions: Vec::new(),
+        findings,
+        previous_findings: Vec::new(),
+        duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+    };
+    let check = dir.join("check");
+    thrum_cli::claim(&config, "AC-1", "check", &check)
+        .await
+        .unwrap();
+    let mut checked = answer(
+        Verdict::Pass,
+        "## Gates\ncargo test: ok\n\n## Diff summary\nOne file.",
+        Vec::new(),
+    );
+    checked.links.push(thrum_protocol::Link {
+        kind: LinkKind::PullRequest,
+        url: "https://github.com/example/api/pull/12".parse().unwrap(),
+        title: None,
+    });
+    thrum_cli::submit(&check, &config, checked).await.unwrap();
+    let review = dir.join("review");
+    thrum_cli::claim(&config, "AC-1", "review", &review)
+        .await
+        .unwrap();
+    let finding = |severity, line| thrum_protocol::Finding {
+        severity,
+        repository: None,
+        file: "src/export.rs".to_owned(),
+        line,
+        locations: Vec::new(),
+        problem: "It drops the last row.".to_owned(),
+        fix: "Take every row.".to_owned(),
+        verification: None,
+    };
+    thrum_cli::submit(
+        &review,
+        &config,
+        answer(
+            Verdict::Fail,
+            "## Findings\nListed.\n\n## Contracts\nUnchanged.",
+            vec![
+                finding(thrum_protocol::Severity::Major, Some(12)),
+                finding(thrum_protocol::Severity::Nit, None),
+            ],
+        ),
+    )
+    .await
+    .unwrap();
+
+    let list = api.get("/items/AC-1/review-findings").await.unwrap();
+    let id = list[0]["id"].as_str().unwrap().to_owned();
+    let other = list[1]["id"].as_str().unwrap().to_owned();
+    let shown = thrum_cli::review_findings(&api, "AC-1").await.unwrap();
+    assert_eq!(
+        shown,
+        format!(
+            "{id}  round 1  major     src/export.rs:12  open\n\
+             {other}  round 1  nit       src/export.rs  open\n"
+        )
+    );
+
+    let home = dir.join("home");
+    let (ok, out, err) = thrumctl(
+        &config,
+        &home,
+        &["finding", "wrong", &id, "--reason", "The export pads it."],
+    )
+    .await;
+    assert!(ok, "{err}");
+    assert!(out.starts_with(&format!("{id}  round 1  major")), "{out}");
+    assert!(out.contains("  wrong  by Kim at "), "{out}");
+    assert!(out.ends_with(": The export pads it.\n"), "{out}");
+    let (ok, _, err) = thrumctl(&config, &home, &["finding", "wrong", &id]).await;
+    assert!(!ok);
+    assert!(err.contains("marked wrong already"), "{err}");
+
+    let (ok, out, err) = thrumctl(&config, &home, &["findings", "ac-1"]).await;
+    assert!(ok, "{err}");
+    assert!(
+        out.contains(&format!(
+            "{id}  round 1  major     src/export.rs:12  wrong  by Kim"
+        )),
+        "{out}"
+    );
+    let (ok, out, err) = thrumctl(&config, &home, &["finding", "restore", &id]).await;
+    assert!(ok, "{err}");
+    assert_eq!(
+        out,
+        format!("{id}  round 1  major     src/export.rs:12  open\n")
+    );
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `run KEY check --here` runs the claimed check with the runner's code and forgets
+/// the claim; the stations worked with the person, and `post` of a check or a review, are
+/// refused with what to run instead.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_check_runs_here_in_a_session_of_its_own(pool: PgPool) {
+    let (url, dir) = board(pool).await;
+    let config = thrum_cli::login(&url, "kim@example.com", "admin-password")
+        .await
+        .unwrap();
+    let api = Api::from(&config);
+    api.post("/orgs", json!({ "key": "AC", "name": "Sample" }))
+        .await
+        .unwrap();
+    let (bare, seed) = (dir.join("api.git"), dir.join("seed"));
+    git(
+        &dir,
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
+    git(&dir, &["init", "-q", "-b", "main", seed.to_str().unwrap()]);
+    std::fs::write(seed.join("README.md"), "the api\n").unwrap();
+    git(&seed, &["add", "README.md"]);
+    git(&seed, &["commit", "-q", "-m", "one"]);
+    git(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
+    std::fs::write(seed.join("README.md"), "the api\nexports\n").unwrap();
+    git(&seed, &["commit", "-q", "-am", "two"]);
+    git(
+        &seed,
+        &[
+            "push",
+            "-q",
+            bare.to_str().unwrap(),
+            "HEAD:refs/pull/12/head",
+        ],
+    );
+    api.post(
+        "/orgs/AC/projects/main/repositories",
+        json!({ "name": "api", "url": format!("file://{}", bare.display()),
+                "github_full_name": "example/api" }),
+    )
+    .await
+    .unwrap();
+    thrum_cli::new_item(
+        &api,
+        &thrum_cli::NewItem {
+            kind: "task".to_owned(),
+            title: "Export the statement".to_owned(),
+            body: "Built in a session.".to_owned(),
+            drive: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    thrum_cli::move_to(&api, "AC-1", "review", Some("api#12"))
+        .await
+        .unwrap();
+
+    let script = dir.join("agent.sh");
+    std::fs::write(
+        &script,
+        r###"cat > /dev/null
+grep -qx exports README.md
+printf '%s' '{"verdict":"pass","summary":"Gates pass.","body":"## Gates\nnone: 0 run\n\n## Diff summary\nREADME.md","links":[{"kind":"pull_request","url":"https://github.com/example/api/pull/12"}]}'
+"###,
+    )
+    .unwrap();
+    let here = || thrum_cli::Here {
+        agent: thrum_runner::agent::AgentSpec {
+            argv: vec![
+                "sh".to_owned(),
+                "-e".to_owned(),
+                script.display().to_string(),
+            ],
+            format: thrum_runner::agent::Format::Plain,
+            model: None,
+        },
+        github_api: "http://127.0.0.1:9".to_owned(),
+        ..Default::default()
+    };
+    let claim = dir.join("claims/AC-1-check");
+    let done = thrum_cli::run_here(&config, "AC-1", "check", &claim, here())
+        .await
+        .unwrap();
+    let a = thrum_cli::artifact(&api, "AC-1", Some("check"))
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            done,
+            thrum_runner::Outcome::Done {
+                verdict: Verdict::Pass,
+                ..
+            }
+        ),
+        "{done:?}: {a}"
+    );
+    assert_eq!(
+        a["runner"],
+        json!({ "kind": "session", "id": "kim@example.com", "fresh": true })
+    );
+    assert_eq!(a["pull_requests"][0]["base"], "main", "{a}");
+    assert!(!claim.join("claim.json").exists());
+    assert!(!claim.join(thrum_cli::CONNECTIONS_FILE).exists());
+
+    // The review, through thrumctl itself inside a Claude Code session, after a run that was
+    // stopped: what that run left is neither in the way nor attached.
+    let home = dir.join("home");
+    let claim = home.join(".cache/thrum/claims/AC-1-review");
+    thrum_cli::claim(&config, "AC-1", "review", &claim)
+        .await
+        .unwrap();
+    let job = thrum_cli::read_claim(&claim).unwrap().job.id;
+    let left = claim.join(format!("run/job-{job}/out"));
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("old.log"), "the stopped run").unwrap();
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        r###"#!/bin/sh
+cat > /dev/null
+env | cut -d= -f1 > "$HOME/agent-env"
+printf '%s\n' "$@" > "$HOME/agent-args"
+printf '%s' '{"type":"result","is_error":false,"result":"{\"verdict\":\"pass\",\"summary\":\"Fine.\",\"body\":\"## Findings\\nNone.\\n\\n## Contracts\\nNone.\\n\\n## Gates\\nnone\\n\\n## Diff summary\\nNone.\"}","total_cost_usd":0,"usage":{"input_tokens":1,"output_tokens":1}}'
+"###,
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let run = async |station: &str| {
+        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_thrumctl"))
+            .args(["run", "AC-1", station, "--here"])
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("HOME", &home)
+            .env("THRUM_CONFIG", home.join("none.json"))
+            .env("THRUM_URL", &config.server)
+            .env("THRUM_TOKEN", &config.token)
+            .env("THRUM_GITHUB_API", "http://127.0.0.1:9")
+            .env("CLAUDECODE", "1")
+            .env("CLAUDE_CODE_SESSION_ID", "the-parent")
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "a-sign-in")
+            .output()
+            .await
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let saved = claim.join("out/mine.png");
+    std::fs::write(&saved, b"\x89PNG").unwrap();
+    let (ok, _, err) = run("review").await;
+    assert!(!ok);
+    assert!(err.contains("holds files this session saved"), "{err}");
+    std::fs::remove_file(&saved).unwrap();
+
+    let lock = std::fs::File::create(claim.join("run.lock")).unwrap();
+    lock.lock().unwrap();
+    let (ok, _, err) = run("review").await;
+    assert!(!ok);
+    assert!(err.contains("already running here"), "{err}");
+    drop(lock);
+
+    let (ok, out, err) = run("review").await;
+    assert!(ok, "{out}{err}");
+    assert!(out.contains("AC-1 review · pass"), "{out}{err}");
+    let a = thrum_cli::artifact(&api, "AC-1", Some("review"))
+        .await
+        .unwrap();
+    assert_eq!(a["runner"]["fresh"], true);
+    assert!(!a.to_string().contains("old.log"), "{a}");
+    let env = std::fs::read_to_string(home.join("agent-env")).unwrap();
+    let has = |name: &str| env.lines().any(|l| l == name);
+    assert!(has("CLAUDE_CODE_OAUTH_TOKEN"), "its own sign-in stays");
+    for name in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "THRUM_TOKEN"] {
+        assert!(!has(name), "{name} reached the agent");
+    }
+
+    assert!(!claim.join("run").exists());
+
+    // Its agent may run what the person's own rules say, else a runner's defaults.
+    let args = || std::fs::read_to_string(home.join("agent-args")).unwrap();
+    let claim_check = async || {
+        let dir = home.join(".cache/thrum/claims/AC-1-check");
+        thrum_cli::claim(&config, "AC-1", "check", &dir)
+            .await
+            .unwrap();
+    };
+    claim_check().await;
+    let (ok, out, err) = run("check").await;
+    assert!(ok, "{out}{err}");
+    assert!(args().contains("Bash(cargo test:*)"), "{}", args());
+    let file = home.join("allow");
+    assert!(
+        err.contains(&format!(
+            "a runner's defaults, as there is no {}",
+            file.display()
+        )),
+        "{err}"
+    );
+    std::fs::write(home.join("allow"), "# mine\n\nBash(gh pr view:*)\n").unwrap();
+    claim_check().await;
+    let (ok, out, err) = run("check").await;
+    assert!(ok, "{out}{err}");
+    assert!(args().contains("Bash(gh pr view:*)"), "{}", args());
+    assert!(!args().contains("Bash(cargo test:*)"), "{}", args());
+    assert!(!args().contains("# mine"), "{}", args());
+    assert!(
+        err.contains(&format!(
+            "Allow rules for its commands: 1, from {}.",
+            file.display()
+        )),
+        "{err}"
+    );
+    let empty = home.join("empty-allow");
+    std::fs::write(&empty, "# none yet\n").unwrap();
+    let none = thrum_cli::allowed_here(Vec::new(), &empty).unwrap();
+    assert!(none.rules.contains(&"Bash(cargo test:*)".to_owned()));
+    assert!(none.from.ends_with("empty-allow names none"), "{none:?}");
+    let given = thrum_cli::allowed_here(vec!["Bash(ls)".to_owned()], &file).unwrap();
+    assert_eq!(given.rules, ["Bash(ls)"]);
+    assert_eq!(given.from, "given with --allow");
+
+    // Answered by hand after a stopped run: a connection's secret leaves neither in the answer
+    // nor on the disk.
+    thrum_cli::claim(&config, "AC-1", "review", &claim)
+        .await
+        .unwrap();
+    std::fs::write(
+        claim.join(thrum_cli::CONNECTIONS_FILE),
+        json!({ "env": { "GRAFANA_TOKEN": "glsa_secret_value" } }).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(claim.join("run/job-stopped/private")).unwrap();
+    let by_hand = Answer {
+        verdict: Verdict::Pass,
+        summary: "Read by hand.".to_owned(),
+        body: "## Findings\nNone; glsa_secret_value.\n\n## Contracts\nNone.".to_owned(),
+        links: Vec::new(),
+        parts: Vec::new(),
+        model: None,
+        next: None,
+        decisions: Vec::new(),
+        findings: Vec::new(),
+        previous_findings: Vec::new(),
+        duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+    };
+    thrum_cli::submit(&claim, &config, by_hand).await.unwrap();
+    let a = thrum_cli::artifact(&api, "AC-1", Some("review"))
+        .await
+        .unwrap();
+    assert!(
+        a["body"]
+            .as_str()
+            .unwrap()
+            .contains("[secret GRAFANA_TOKEN]"),
+        "{a}"
+    );
+    assert!(!claim.join("run").exists());
+    assert!(!claim.join(thrum_cli::CONNECTIONS_FILE).exists());
+
+    let (ok, _, err) = thrumctl(&config, &home, &["run", "AC-1", "plan", "--here"]).await;
+    assert!(!ok);
+    assert!(err.contains("thrumctl claim AC-1 plan"), "{err}");
+    let body = dir.join("review.md");
+    std::fs::write(&body, "## Findings\nNone.\n\n## Contracts\nNone.\n").unwrap();
+    let (ok, _, err) = thrumctl(
+        &config,
+        &home,
+        &[
+            "post",
+            "AC-1",
+            "review",
+            "--verdict",
+            "pass",
+            "--summary",
+            "Fine.",
+            "--body-file",
+            body.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!ok);
+    assert!(err.contains("thrumctl run AC-1 review --here"), "{err}");
+}
+
+/// A session's review is not verified: a findings file with `verification` is
+/// refused, one without reads as before.
+#[test]
+fn a_sessions_findings_file_may_not_carry_a_verification() {
+    let dir = std::env::temp_dir().join(format!("thrum-cli-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("findings.json");
+    let finding = json!({ "severity": "major", "file": "src/a.rs", "line": 3,
+                          "problem": "It panics on an empty list.", "fix": "Return None." });
+    std::fs::write(&file, json!([finding.clone()]).to_string()).unwrap();
+    let read = thrum_cli::read_findings(&file).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(read[0].counts());
+    let mut verified = finding;
+    verified["verification"] = json!({ "result": "rejected", "reason": "It cannot." });
+    std::fs::write(&file, json!([verified]).to_string()).unwrap();
+    let refused = thrum_cli::read_findings(&file).unwrap_err().to_string();
+    assert_eq!(
+        refused,
+        format!(
+            "{}: finding 1: only the runner's verifier sets `verification`; leave it \
+             out",
+            file.display()
+        )
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A fix round's review from a session: the statuses file is read, statuses that miss
+/// a previous finding are refused before anything is sent, and the artifact's reading shows a
+/// finding's other places and the statuses.
+#[tokio::test]
+async fn a_sessions_fix_round_gives_each_previous_finding_a_status() {
+    let dir = std::env::temp_dir().join(format!("thrum-cli-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("previous.json");
+    std::fs::write(
+        &file,
+        json!([{ "finding": 1, "status": "fixed" }]).to_string(),
+    )
+    .unwrap();
+    let statuses = thrum_cli::read_previous_findings(&file).unwrap();
+    assert_eq!(statuses[0].status, thrum_protocol::PreviousStatus::Fixed);
+    std::fs::write(
+        &file,
+        json!([{ "finding": 1, "status": "done" }]).to_string(),
+    )
+    .unwrap();
+    let unread = format!(
+        "{:#}",
+        thrum_cli::read_previous_findings(&file).unwrap_err()
+    );
+    assert!(
+        unread.starts_with(&format!(
+            "{} is not a JSON array of statuses {{finding, status: \
+             fixed|not_fixed|not_applicable, reason?}}",
+            file.display()
+        )),
+        "{unread}"
+    );
+
+    // A claim of the round-2 example job; the board is never reached.
+    let job: thrum_protocol::Job = serde_json::from_str(include_str!(
+        "../../../schemas/examples/job.v3.review-round.json"
+    ))
+    .unwrap();
+    let claim = dir.join("claim");
+    std::fs::create_dir_all(&claim).unwrap();
+    let claimed = thrum_cli::Claimed {
+        job,
+        job_token: "job-token".to_owned(),
+        lease_seconds: 600,
+        server: "http://board.invalid".to_owned(),
+        email: "kim@example.com".to_owned(),
+    };
+    std::fs::write(
+        claim.join("claim.json"),
+        serde_json::to_string(&claimed).unwrap(),
+    )
+    .unwrap();
+    let config = Config {
+        server: "http://board.invalid".to_owned(),
+        token: "staff".to_owned(),
+        email: "kim@example.com".to_owned(),
+        in_keyring: false,
+        from_env: false,
+    };
+    let answer = Answer {
+        verdict: Verdict::Pass,
+        summary: "Fixed.".to_owned(),
+        body: "## Findings\nNone.\n\n## Contracts\nUnchanged.".to_owned(),
+        links: Vec::new(),
+        parts: Vec::new(),
+        model: None,
+        next: None,
+        decisions: Vec::new(),
+        findings: Vec::new(),
+        previous_findings: statuses,
+        duplicate_of: None,
+        waits_for: Vec::new(),
+        features: Vec::new(),
+    };
+    let refused = thrum_cli::submit(&claim, &config, answer)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        "the artifact is malformed:\n- a review of a fix round has a `## Previous findings` \
+         section\n- previous finding 2 has no status"
+    );
+
+    let mut round: Value = serde_json::from_str(include_str!(
+        "../../../schemas/examples/artifact.v3.review-round.json"
+    ))
+    .unwrap();
+    // A fixed status may carry a blank reason; it reads as none.
+    round["previous_findings"][0]["reason"] = json!(" ");
+    let text = thrum_cli::artifact_text(&round);
+    assert!(
+        text.contains(
+            "  Fix: Format with `NumberFormat.decimalPattern(locale)`.\n  Also at: \
+             lib/statement/footer.dart:20, lib/statement/summary.dart\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "## Previous finding statuses\n\n- 1. fixed\n- 2. not_applicable: The width cache \
+             was removed; widths are measured on each build.\n"
+        ),
+        "{text}"
+    );
+    std::fs::remove_dir_all(dir).ok();
 }

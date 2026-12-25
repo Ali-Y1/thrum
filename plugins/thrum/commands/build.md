@@ -17,6 +17,11 @@ watching. Use the `thrum` skill for thrumctl and for how a station is answered.
      `thrumctl unblock $ARGUMENTS AC-2 --reason "<the PR> is merged"`, then claim again.
      When it is not merged, stop: say what it waits for. A part that stacks on another
      waits only for that part's build to pass.
+   - **The brief says "No approved spec"** (the item was built outside the board and sent
+     back to be fixed): there is no `spec.md` and there are no Tasks. Fix what
+     "Feedback from review" names on the item's branch as it stands, with new commits on top
+     of its pull request's; write no `specs/<KEY>/spec.md`, and in step 5 push to the branch,
+     whose pull request is open already. Do not redo or widen the work.
 2. Find the repositories the spec touches among the person's own checkouts (ask if you
    cannot tell where one is). Start from this session's folder: the person pasted
    `/thrum:build` (the board's "Copy for Claude") into the session they chose for it, so

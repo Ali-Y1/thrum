@@ -3,7 +3,7 @@
 import { Building, CircleUser, Contrast, Copy, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { displayName, type Space, type OrgCreated } from '../../api/models';
+import { displayName, type OrgCreated } from '../../api/models';
 import type { Session, ThemeMode } from '../../shared/session';
 import { DialogShell, Field, PickDialog } from '../../shared/ui/dialogs';
 import { Menu, type MenuEntry } from '../../shared/ui/menu';
@@ -13,13 +13,12 @@ export const themeLabel = (mode: ThemeMode): string =>
   mode === 'light' ? 'Light' : mode === 'dark' ? 'Dark' : 'System';
 
 /**
- * Who they are, the space they look at (staff switch it here; a reporter sees
- * theirs), the theme, their account's security, switch org, new org and sign out.
+ * Who they are, a reporter's or tester's space (staff choose one on the board), the theme, their
+ * account's security, switch org, new org and sign out.
  */
 export function AccountMenu() {
   const session = useSession();
   const navigate = useNavigate();
-  const pickSpace = usePickSpace();
   const pickTheme = usePickTheme();
   const createOrg = useCreateOrg();
   const user = session.user;
@@ -27,15 +26,6 @@ export function AccountMenu() {
   const space = session.space;
   const entries: MenuEntry[] = [];
   if (user) entries.push({ label: displayName(user), detail: user.email });
-  if (org && session.isStaff) {
-    entries.push({
-      icon: Building,
-      label: 'Space',
-      detail: space?.name ?? 'Every space',
-      onSelect: () => void pickSpace(),
-      testId: 'account.space',
-    });
-  }
   if (org && !session.isStaff && space) {
     entries.push({ icon: Building, label: 'Space', detail: space.name, testId: 'account.space.own' });
   }
@@ -74,38 +64,6 @@ export function AccountMenu() {
     testId: 'account.signout',
   });
   return <Menu icon={CircleUser} label="Account" entries={entries} testId="account.menu" />;
-}
-
-/** Staff choose the space they look at in the org: the board, the list and the insights follow it. */
-export function usePickSpace() {
-  const session = useSession();
-  const dialog = useDialog();
-  const showError = useShowError();
-  return async () => {
-    const org = session.org;
-    if (!org) return;
-    let spaces: Space[];
-    try {
-      spaces = await session.request((api) => api.listSpaces(org.key));
-    } catch (e) {
-      await showError(e);
-      return;
-    }
-    const current = session.space?.id ?? null;
-    const picked = await dialog<{ value: Space | null }>((close) => (
-      <PickDialog
-        title="Space"
-        close={close}
-        options={[null, ...spaces].map((c) => ({
-          value: c,
-          label: c?.name ?? 'Every space',
-          checked: (c?.id ?? null) === current,
-          testId: `space.${c?.id ?? 'all'}`,
-        }))}
-      />
-    ));
-    if (picked) session.selectSpace(picked.value);
-  };
 }
 
 /** System, light or dark; remembered on this device. */

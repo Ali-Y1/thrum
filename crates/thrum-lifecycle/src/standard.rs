@@ -13,9 +13,13 @@ impl Workflow {
     /// - Plan: the chat validates the report, then the plan is written; staff approve it.
     /// - Spec: the spec; staff approve it.
     /// - Build: the build's branch and draft pull request.
-    /// - Review: the pull request is ready; the check, then the review.
+    /// - Review: the pull request is ready; the check, then the review. Staff send work built
+    ///   outside the board (in a session of their own) here from Plan or Spec, saying which pull
+    ///   requests carry it.
     /// - Test: merged, so on stage; the verification, then a tester passes or fails it.
-    /// - Ship: the release notes; the release carries it to Close as done.
+    /// - Ship: the release notes; the release carries it to Close as done. Staff send work that
+    ///   shipped outside the board (built and merged in a session of their own) here from any
+    ///   open column, saying which pull requests carried it.
     /// - Close: the end; the close station writes why for an item that will not be done.
     pub fn standard() -> Workflow {
         use StationKind as K;
@@ -47,6 +51,20 @@ impl Workflow {
             moves.push(Move {
                 reason: true,
                 ..mv(from, Close, &[Staff])
+            });
+        }
+        // Built elsewhere: Build → Review by staff is above.
+        for from in [Plan, Spec] {
+            moves.push(Move {
+                reason: true,
+                ..mv(from, Review, &[Staff])
+            });
+        }
+        // Shipped elsewhere: Test → Ship is the tester's pass above.
+        for from in [Plan, Spec, Build, Review] {
+            moves.push(Move {
+                reason: true,
+                ..mv(from, Ship, &[Staff])
             });
         }
         Workflow {
@@ -164,5 +182,38 @@ mod tests {
                 .unwrap_or_else(|| panic!("{state}"));
             assert!(m.moved_by.contains(&Staff) && m.reason, "{state}");
         }
+    }
+
+    #[test]
+    fn staff_ship_work_done_elsewhere_from_every_open_column() {
+        let w = Workflow::standard();
+        for state in [Plan, Spec, Build, Review] {
+            let m = w
+                .move_between(state, Ship)
+                .unwrap_or_else(|| panic!("{state}"));
+            assert_eq!(m.moved_by, actors(&[Staff]), "{state}");
+            assert!(m.reason && m.requires.is_empty(), "{state}");
+        }
+        let pass = w.move_between(Test, Ship).unwrap();
+        assert_eq!(pass.moved_by, actors(&[Tester, Staff]));
+        assert!(!pass.reason, "a tester's pass needs no reason");
+        assert_eq!(w.validate(), Ok(()));
+    }
+
+    #[test]
+    fn staff_send_work_built_elsewhere_to_review_from_plan_and_spec() {
+        let w = Workflow::standard();
+        for state in [Plan, Spec] {
+            let m = w
+                .move_between(state, Review)
+                .unwrap_or_else(|| panic!("{state}"));
+            assert_eq!(m.moved_by, actors(&[Staff]), "{state}");
+            assert!(m.reason && m.requires.is_empty(), "{state}");
+        }
+        // Staff's own Build → Review stays as it was: the forge's, or staff's by hand.
+        let ready = w.move_between(Build, Review).unwrap();
+        assert_eq!(ready.moved_by, actors(&[Forge, Staff]));
+        assert!(!ready.reason);
+        assert_eq!(w.validate(), Ok(()));
     }
 }

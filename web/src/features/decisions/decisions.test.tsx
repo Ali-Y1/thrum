@@ -10,6 +10,8 @@ import {
   summaryJson,
 } from '../../test/fixtures';
 import { renderApp } from '../../test/harness';
+import type { Json } from '../../api/models';
+import { formatTime } from '../../shared/lib/format';
 
 afterEach(() => cleanup());
 
@@ -39,15 +41,19 @@ describe('the Decisions page', () => {
       );
     const { user } = await renderApp(board, '/decisions');
     const list = await screen.findByTestId('decisions.list');
-    const first = within(list).getByTestId('decision.d-1');
-    expect(first).toHaveTextContent('AC-1');
-    expect(first).toHaveTextContent('Statement totals overflow');
+    // Each stands under its item.
+    const group = within(list).getByTestId('decisions.group.AC-1');
+    expect(within(group).getByTestId('decisions.group.AC-1.item')).toHaveTextContent('AC-1');
+    expect(within(group).getByTestId('decisions.group.AC-1.item')).toHaveTextContent('Statement totals overflow');
+    const first = within(group).getByTestId('decision.d-1');
     expect(first).toHaveTextContent('Plan');
     expect(first).toHaveTextContent('Blocking');
     expect(first).toHaveTextContent('ADR-0037 is taken: which number?');
     expect(first).toHaveTextContent('The spec names the ADR it adds.');
     expect(first).toHaveTextContent(/asked .*ago|asked just now/);
-    expect(within(list).getByTestId('decision.d-2')).toHaveTextContent('Answer before approving');
+    expect(within(within(list).getByTestId('decisions.group.AC-4')).getByTestId('decision.d-2')).toHaveTextContent(
+      'Answer before approving',
+    );
     expect(screen.getByTestId('nav.decisions')).toBeInTheDocument();
     expect(await screen.findByTestId('nav.decisions.badge')).toHaveTextContent('2');
     // The recommended option is marked and chosen to start with; its effect shows.
@@ -74,7 +80,7 @@ describe('the Decisions page', () => {
     const { user } = await renderApp(board, '/decisions?status=dropped');
     expect(await screen.findByTestId('decisions.empty')).toHaveTextContent('No dropped decisions');
     await user.click(screen.getByTestId('decisions.status.open'));
-    await user.click(await screen.findByTestId('decision.d-1.item'));
+    await user.click(await screen.findByTestId('decisions.group.AC-1.item'));
     expect(await screen.findByText('Statement totals overflow', { selector: 'h2' })).toBeInTheDocument();
   });
 
@@ -205,6 +211,241 @@ describe('decisions on an item', () => {
     expect(asked).toHaveTextContent('ADR-0037 is taken');
     expect(asked).toHaveTextContent('Recommended');
     expect(asked).toHaveTextContent('Other: an answer of your own');
+  });
+});
+
+describe('taking the recommended options of an item', () => {
+  const module = {
+    question: 'Which module?',
+    options: [
+      { label: 'Invoices', effect: null, recommended: false },
+      { label: 'Reports', effect: 'It goes to the reports queue.', recommended: true },
+    ],
+  };
+  const space = {
+    question: 'Which space?',
+    options: [
+      { label: 'Skyla', effect: null, recommended: false },
+      { label: 'Internal', effect: null, recommended: false },
+    ],
+  };
+  type Status = Record<string, string>;
+  /** AC-1's three triage decisions, each with the status the board holds for it; d-3 recommends nothing. */
+  const asked = (status: Status = {}) => [
+    decisionJson({ id: 'd-1', station: 'triage', blocking: true, status: status['d-1'] ?? 'open' }),
+    decisionJson({ id: 'd-2', station: 'triage', blocking: true, status: status['d-2'] ?? 'open', ...module }),
+    decisionJson({ id: 'd-3', station: 'triage', blocking: true, status: status['d-3'] ?? 'open', ...space }),
+  ];
+  /**
+   * A board that keeps what was answered: every answer comes back as the item with its
+   * decisions as they then stand. [after] changes them further (a rerun that drops the rest).
+   */
+  function boardOf(after: (status: Status, answered: string) => void = () => {}, jobs: Json[] = []) {
+    const status: Status = {};
+    const item = () => itemJson({ decisions: asked(status), jobs });
+    const board = new FakeBoard()
+      .on('GET /items/AC-1', item)
+      .on('GET /orgs/AC/decisions', () => [
+        ...asked(status)
+          .filter((d) => d['status'] === 'open')
+          .map((d) => ({ ...d, item: { key: 'AC-1', title: 'Statement totals overflow', state: 'plan' } })),
+        orgDecisionJson({ id: 'd-9', item: 'AC-4' }),
+      ]);
+    for (const id of ['d-1', 'd-2', 'd-3']) {
+      board.on(`POST /items/AC-1/decisions/${id}/answer`, () => {
+        status[id] = 'answered';
+        after(status, id);
+        return item();
+      });
+    }
+    return board;
+  }
+  const answers = (board: FakeBoard) =>
+    board.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/answer')).map((r) => [r.path, r.body]);
+
+  it('on the Decisions page, shows what it would answer and answers nothing until confirmed', async () => {
+    const board = boardOf();
+    const { user } = await renderApp(board, '/decisions');
+    const group = await screen.findByTestId('decisions.group.AC-1');
+    expect(within(group).getAllByTestId(/^decision\.d-\d$/)).toHaveLength(3);
+    const button = within(group).getByTestId('decisions.group.AC-1.takeRecommended');
+    expect(button).toHaveTextContent('Take the recommended (2)');
+    expect(screen.getByTestId('decisions.group.AC-4.takeRecommended')).toHaveTextContent('Take the recommended (1)');
+
+    await user.click(button);
+    expect(screen.getByText('Take the recommended option of 2 decisions?')).toBeInTheDocument();
+    const first = screen.getByTestId('takeRecommended.d-1');
+    expect(first).toHaveTextContent('ADR-0037 is taken: which number?');
+    expect(first).toHaveTextContent('Take ADR-0040');
+    expect(first).toHaveTextContent('The next free number');
+    const second = screen.getByTestId('takeRecommended.d-2');
+    expect(second).toHaveTextContent('Which module?');
+    expect(second).toHaveTextContent('Reports');
+    expect(second).toHaveTextContent('It goes to the reports queue.');
+    expect(screen.queryByTestId('takeRecommended.d-3')).toBeNull();
+    expect(screen.getByTestId('takeRecommended.left')).toHaveTextContent(
+      '1 decision with no recommended option stays open for you to choose.',
+    );
+    // Looking is not answering, and neither is going back.
+    expect(answers(board)).toEqual([]);
+    await user.click(screen.getByText('Back'));
+    expect(screen.queryByTestId('takeRecommended.confirm')).toBeNull();
+    expect(answers(board)).toEqual([]);
+
+    await user.click(screen.getByTestId('decisions.group.AC-1.takeRecommended'));
+    await user.click(screen.getByTestId('takeRecommended.confirm'));
+    // The ordinary answer, one per decision, of that item only; the one nobody recommends is left.
+    await waitFor(() =>
+      expect(answers(board)).toEqual([
+        ['/items/AC-1/decisions/d-1/answer', { choice: 0 }],
+        ['/items/AC-1/decisions/d-2/answer', { choice: 1 }],
+      ]),
+    );
+    expect(await screen.findByText('Answered 2 decisions with the recommended option.')).toBeInTheDocument();
+    // The list is read again: only the open one is left under AC-1, with nothing to take.
+    await waitFor(() => expect(screen.queryByTestId('decision.d-1')).toBeNull());
+    expect(screen.getByTestId('decision.d-3')).toBeInTheDocument();
+    expect(screen.queryByTestId('decisions.group.AC-1.takeRecommended')).toBeNull();
+  });
+
+  it('on the item page, takes them after the same list; the last answer of a held run says its station runs again', async () => {
+    const jobs: Json[] = [];
+    // d-3 was answered by hand before: the two left are all that hold the triage.
+    const board = boardOf((status) => {
+      status['d-3'] = 'answered';
+      if (status['d-1'] && status['d-2']) jobs.push({ station: 'triage', status: 'queued', created_at: '2026-10-21T09:00:00Z' });
+    }, jobs);
+    const { user } = await renderApp(board, '/items/AC-1');
+    const section = await screen.findByTestId('item.decisions');
+    const button = within(section).getByTestId('item.decisions.takeRecommended');
+    expect(button).toHaveTextContent('Take the recommended (2)');
+    await user.click(button);
+    expect(screen.getByTestId('takeRecommended.list').querySelectorAll('li')).toHaveLength(2);
+    expect(answers(board)).toEqual([]);
+    await user.click(screen.getByTestId('takeRecommended.confirm'));
+    await waitFor(() => expect(answers(board)).toHaveLength(2));
+    expect(
+      await screen.findByText('Answered 2 decisions with the recommended option. The triage runs again with your answers.'),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves alone a decision that is no longer open when its turn comes', async () => {
+    // Answering d-1 runs the station again, which drops its other open decisions.
+    const board = boardOf((status, answered) => {
+      if (answered === 'd-1') status['d-2'] = 'dropped';
+    });
+    const { user } = await renderApp(board, '/items/AC-1');
+    await user.click(await screen.findByTestId('item.decisions.takeRecommended'));
+    await user.click(screen.getByTestId('takeRecommended.confirm'));
+    expect(
+      await screen.findByText('Answered 1 decision with the recommended option. 1 decision was no longer open.'),
+    ).toBeInTheDocument();
+    expect(answers(board)).toEqual([['/items/AC-1/decisions/d-1/answer', { choice: 0 }]]);
+  });
+
+  it('a refusal half way is shown, and what was answered before it stands', async () => {
+    const board = boardOf().on(
+      'POST /items/AC-1/decisions/d-2/answer',
+      new Reply(409, { error: 'conflict', message: 'the decision is not open', details: [] }),
+    );
+    const { user } = await renderApp(board, '/items/AC-1');
+    await user.click(await screen.findByTestId('item.decisions.takeRecommended'));
+    await user.click(screen.getByTestId('takeRecommended.confirm'));
+    expect(await screen.findByText('the decision is not open')).toBeInTheDocument();
+    expect(answers(board).map(([path]) => path)).toEqual([
+      '/items/AC-1/decisions/d-1/answer',
+      '/items/AC-1/decisions/d-2/answer',
+    ]);
+    // The page shows the item as the first answer left it: d-1 answered, d-2 still to answer.
+    await waitFor(() => expect(screen.queryByTestId('decision.d-1.answer')).toBeNull());
+    expect(screen.getByTestId('decision.d-2.answer')).toBeInTheDocument();
+    expect(screen.getByTestId('item.decisions.takeRecommended')).toHaveTextContent('Take the recommended (1)');
+  });
+
+  it('offers nothing where no open decision has a recommended option', async () => {
+    const board = new FakeBoard()
+      .on('GET /items/AC-1', itemJson({ decisions: [decisionJson({ id: 'd-3', ...space })] }))
+      .on('GET /orgs/AC/decisions', [orgDecisionJson({ id: 'd-3', ...space })]);
+    const view = await renderApp(board, '/items/AC-1');
+    expect(await screen.findByTestId('decision.d-3.answer')).toBeInTheDocument();
+    expect(screen.queryByTestId('item.decisions.takeRecommended')).toBeNull();
+    view.unmount();
+    await renderApp(board, '/decisions');
+    expect(await screen.findByTestId('decisions.group.AC-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('decisions.group.AC-1.takeRecommended')).toBeNull();
+  });
+});
+
+describe('decisions the board settles', () => {
+  const settles = '2026-10-23T08:00:00Z';
+  const sortDecision = (id: string, item = 'AC-4') =>
+    orgDecisionJson({ id, item, station: 'sort', settles_at: settles });
+
+  it('lists them apart from the ones staff must answer, each saying when; the nav counts only the others', async () => {
+    const board = new FakeBoard().on('GET /orgs/AC/decisions', [
+      orgDecisionJson({ id: 'd-1', blocking: true }),
+      sortDecision('d-5'),
+      sortDecision('d-6', 'AC-6'),
+    ]);
+    await renderApp(board, '/decisions');
+    const list = await screen.findByTestId('decisions.list');
+    expect(within(list).getByTestId('decision.d-1')).toHaveTextContent('Blocking');
+    expect(within(list).queryByTestId('decision.d-5')).toBeNull();
+    const settling = screen.getByTestId('decisions.settling');
+    expect(settling).toHaveTextContent('The board settles these unless you answer');
+    const d5 = within(settling).getByTestId('decision.d-5');
+    expect(d5).toHaveTextContent('AC-4');
+    expect(d5).toHaveTextContent('Settles by itself');
+    expect(within(d5).getByTestId('decision.d-5.settles')).toHaveTextContent(
+      `The board takes the recommended option at ${formatTime(new Date(settles))} unless you answer.`,
+    );
+    // Staff may still answer it first.
+    expect(within(d5).getByTestId('decision.d-5.answer')).toBeEnabled();
+    expect(within(settling).getByTestId('decision.d-6')).toBeInTheDocument();
+    expect(await screen.findByTestId('nav.decisions.badge')).toHaveTextContent('1');
+  });
+
+  it('says nothing waits for staff when the board settles every open one, with no badge', async () => {
+    const board = new FakeBoard().on('GET /orgs/AC/decisions', [sortDecision('d-5')]);
+    await renderApp(board, '/decisions');
+    expect(await screen.findByTestId('decisions.none')).toHaveTextContent('No decision waits for your answer.');
+    expect(within(screen.getByTestId('decisions.settling')).getByTestId('decision.d-5')).toBeInTheDocument();
+    expect(screen.queryByTestId('decisions.empty')).toBeNull();
+    expect(screen.queryByTestId('nav.decisions.badge')).toBeNull();
+  });
+
+  it('says one the board settled was settled by the board, not by a person', async () => {
+    const board = new FakeBoard().on('GET /orgs/AC/decisions', (r: { query: URLSearchParams }) =>
+      r.query.get('status') === 'answered'
+        ? [
+            orgDecisionJson({
+              id: 'd-7',
+              station: 'sort',
+              status: 'answered',
+              answer: { choice: 0, other: null, note: null, by: { name: null }, at: '2026-10-23T08:01:00Z', settled: true },
+            }),
+          ]
+        : [],
+    );
+    await renderApp(board, '/decisions?status=answered');
+    const d7 = await screen.findByTestId('decision.d-7');
+    expect(d7).toHaveTextContent('Answer: Take ADR-0040');
+    expect(d7).toHaveTextContent('Settled by the board');
+    expect(d7).not.toHaveTextContent('by Kim');
+  });
+
+  it('on the item page, an open one says when the board takes the recommended option', async () => {
+    const board = new FakeBoard().on(
+      'GET /items/AC-1',
+      itemJson({ decisions: [decisionJson({ id: 'd-5', station: 'sort', settles_at: settles })] }),
+    );
+    await renderApp(board, '/items/AC-1');
+    const section = await screen.findByTestId('item.decisions');
+    expect(within(section).getByTestId('decision.d-5.settles')).toHaveTextContent(
+      `The board takes the recommended option at ${formatTime(new Date(settles))} unless you answer.`,
+    );
+    // It waits for nobody: the item does not ask staff to choose.
+    expect(section).not.toHaveTextContent('A station asks you to choose.');
   });
 });
 

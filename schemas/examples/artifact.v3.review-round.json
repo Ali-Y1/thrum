@@ -1,0 +1,88 @@
+{
+  "schema": "artifact/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000022",
+  "job": "0192f0a0-0000-7000-8000-000000000021",
+  "item": "EX-12.1",
+  "column": "review",
+  "step": 1,
+  "station": {
+    "kind": "review",
+    "name": "review",
+    "version": "1"
+  },
+  "runner": {
+    "kind": "device",
+    "id": "device-1"
+  },
+  "model": {
+    "name": "claude-sonnet-5-5",
+    "settings": {
+      "effort": "low"
+    }
+  },
+  "started_at": "2026-10-20T10:00:05Z",
+  "finished_at": "2026-10-20T10:17:30Z",
+  "verdict": "fail",
+  "summary": "One new major finding in three places: totals are formatted without the locale. Both earlier findings are settled.",
+  "body": "## Previous findings\n\n1. fixed: the width is measured on the formatted string.\n2. not_applicable: the width cache was removed.\n\n## Findings\n\n- [major] lib/statement/box.dart:52: a total is formatted without the locale; also at lib/statement/footer.dart:20 and lib/statement/summary.dart.\n\n## Contracts\nThe header's public API is unchanged.\n",
+  "links": [
+    {
+      "kind": "other",
+      "url": "https://github.com/example/example-app/pull/41#pullrequestreview-7001",
+      "title": "GitHub review of example-app#41"
+    }
+  ],
+  "findings": [
+    {
+      "severity": "major",
+      "file": "lib/statement/box.dart",
+      "line": 52,
+      "locations": [
+        {
+          "file": "lib/statement/footer.dart",
+          "line": 20
+        },
+        {
+          "file": "lib/statement/summary.dart"
+        }
+      ],
+      "problem": "A total of 1 200,50 in French is formatted as `1200.5`, so the box is sized for the wrong string.",
+      "fix": "Format with `NumberFormat.decimalPattern(locale)`.",
+      "verification": {
+        "result": "confirmed",
+        "reason": "lib/statement/box.dart:52 calls `total.toString()`."
+      }
+    }
+  ],
+  "previous_findings": [
+    {
+      "finding": 1,
+      "status": "fixed"
+    },
+    {
+      "finding": 2,
+      "status": "not_applicable",
+      "reason": "The width cache was removed; widths are measured on each build."
+    }
+  ],
+  "pull_requests": [
+    {
+      "url": "https://github.com/example/example-app/pull/41",
+      "repository": "example-app",
+      "head_sha": "9c0d7e1f2a3b4c5d6e7f8091a2b3c4d5e6f70812",
+      "base": "thrum/ex-12.1",
+      "contract_files": {
+        "found": "touched",
+        "files": []
+      }
+    }
+  ],
+  "inputs": {
+    "item_digest": "1bd36c88a165963a0d25b8312400191b394140e036b4f8041cbffa1de0c91c75"
+  },
+  "cost": {
+    "tokens_in": 1400000,
+    "tokens_out": 12000,
+    "usd_micros": 1820000
+  }
+}

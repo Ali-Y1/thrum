@@ -9,8 +9,10 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use thrum_protocol::{
-    ArtifactSchema, AutoFix, Finding, Link, LinkKind, Severity, StationKind, Verdict,
+    ArtifactSchema, AutoFix, Finding, LastReview, Link, LinkKind, PreviousFinding, PreviousStatus,
+    PullRead, ReviewedHead, Severity, StationKind, Verdict, Verification, VerifyResult,
 };
+use uuid::Uuid;
 
 const PR: &str = "https://github.com/example/api/pull/5";
 
@@ -97,21 +99,62 @@ fn finding(severity: Severity, line: u32) -> Finding {
         repository: None,
         file: "src/profit.rs".to_owned(),
         line: Some(line),
+        locations: Vec::new(),
         problem: format!("A {severity} problem at line {line}."),
         fix: "Do the right thing.".to_owned(),
+        verification: None,
+    }
+}
+
+/// `finding` as the runner's verifier left it.
+fn verified(severity: Severity, line: u32, result: VerifyResult) -> Finding {
+    Finding {
+        verification: Some(Verification {
+            result,
+            reason: format!("src/profit.rs:{line} shows it."),
+        }),
+        ..finding(severity, line)
     }
 }
 
 /// Answer the review job with `verdict` and `findings`, linking the review it posted.
 async fn review(app: &TestApp, runner: &str, verdict: Verdict, findings: Vec<Finding>) -> Leased {
+    review_reading(app, runner, verdict, findings, Vec::new()).await
+}
+
+/// `review`, recording the heads it read; in a fix round each previous finding is not fixed.
+async fn review_reading(
+    app: &TestApp,
+    runner: &str,
+    verdict: Verdict,
+    findings: Vec<Finding>,
+    pull_requests: Vec<PullRead>,
+) -> Leased {
     let leased = next(app, runner, StationKind::Review).await;
-    let body = match verdict {
+    let mut body = match verdict {
         Verdict::NeedsHuman => "## Findings\nStill open.\n\n## Handover\nThe loop is spent.",
         _ => "## Findings\nListed.\n\n## Contracts\nUnchanged.",
-    };
-    let mut a = artifact(&leased.job, verdict, body);
+    }
+    .to_owned();
+    let previous = leased
+        .job
+        .last_review
+        .as_ref()
+        .map_or(0, |l| l.findings.len() as u32);
+    if previous > 0 {
+        body.push_str("\n\n## Previous findings\nNone fixed yet.");
+    }
+    let mut a = artifact(&leased.job, verdict, &body);
     a.schema = ArtifactSchema::V3;
     a.findings = findings;
+    a.pull_requests = pull_requests;
+    a.previous_findings = (1..=previous)
+        .map(|finding| PreviousFinding {
+            finding,
+            status: PreviousStatus::NotFixed,
+            reason: Some("The line is as it was.".to_owned()),
+        })
+        .collect();
     a.links.push(Link {
         kind: LinkKind::Other,
         url: format!(
@@ -125,6 +168,34 @@ async fn review(app: &TestApp, runner: &str, verdict: Verdict, findings: Vec<Fin
     let (status, body) = submit(app, &leased, &a).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     leased
+}
+
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn read_of_pr() -> PullRead {
+    PullRead {
+        url: PR.parse().unwrap(),
+        repository: "api".to_owned(),
+        head_sha: HEAD.to_owned(),
+        base: "main".to_owned(),
+        contract_files: None,
+    }
+}
+
+/// The review artifact the item's latest auto-fix round names.
+async fn round_artifact(app: &TestApp, p: &Org) -> Uuid {
+    let item = app.item("AC-1", &p.staff).await;
+    let moved = timeline_of(&item, "moved");
+    let round = moved
+        .iter()
+        .rev()
+        .find(|e| e["data"]["to"] == "build" && e["data"]["auto_fix"].is_object())
+        .expect("a round");
+    round["data"]["auto_fix"]["artifact_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 /// AC-1 in Review with its check passed and its review queued: built with a pull request,
@@ -256,7 +327,8 @@ async fn minor_and_nit_findings_pass_and_move_nothing(pool: PgPool) {
     .await;
     let item = app.item("AC-1", &p.staff).await;
     assert_eq!(item["state"], "review", "it waits for the merge");
-    assert_eq!(item["waiting"], Value::Null);
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+    assert_eq!(item["needs_you"], true, "staff merge it");
     assert!(lease(&app, &builder).await.is_none(), "no build runs");
 }
 
@@ -281,6 +353,7 @@ async fn after_the_last_round_the_review_holds_the_item_for_staff(pool: PgPool) 
         )
         .await;
         assert_eq!(leased.job.auto_fix.unwrap().rounds, round);
+        assert_eq!(leased.job.last_review.is_some(), round > 0);
         assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
         pass_build(&app, &builder).await;
         assert_eq!(app.item("AC-1", &p.staff).await["state"], "review");
@@ -347,6 +420,7 @@ async fn after_the_last_round_the_review_holds_the_item_for_staff(pool: PgPool) 
             max_rounds: 3
         })
     );
+    assert_eq!(fresh.job.last_review, None, "nor the last round's review");
     assert_eq!(app.item("AC-1", &p.staff).await["state"], "build");
 }
 
@@ -507,4 +581,265 @@ async fn each_part_loops_on_its_own_pull_request(pool: PgPool) {
             .unwrap()
             .contains("[major] src/profit.rs:2")
     );
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn only_a_confirmed_finding_goes_back_to_build(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    auto_fix(&app, &p, json!({ "auto_fix": true })).await;
+    in_review(&app, &p, &builder).await;
+    review(
+        &app,
+        &p.runner,
+        Verdict::Fail,
+        vec![
+            verified(Severity::Major, 12, VerifyResult::Confirmed),
+            verified(Severity::Blocking, 20, VerifyResult::Rejected),
+            verified(Severity::Major, 30, VerifyResult::Plausible),
+        ],
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["state"], "build");
+    let moved = timeline_of(&item, "moved");
+    assert_eq!(moved.last().unwrap()["data"]["auto_fix"]["findings"], 1);
+    let build = next(&app, &builder, StationKind::Build).await;
+    let feedback = build.job.feedback.clone().unwrap();
+    assert!(
+        feedback.contains("- [major] src/profit.rs:12: A major problem at line 12."),
+        "{feedback}"
+    );
+    assert!(
+        !feedback.contains("line 20"),
+        "a rejected one is not sent: {feedback}"
+    );
+    assert!(
+        !feedback.contains("line 30"),
+        "nor a plausible one: {feedback}"
+    );
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_pass_over_unconfirmed_findings_moves_nothing(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    auto_fix(&app, &p, json!({ "auto_fix": true })).await;
+    in_review(&app, &p, &builder).await;
+    review(
+        &app,
+        &p.runner,
+        Verdict::Pass,
+        vec![
+            verified(Severity::Blocking, 20, VerifyResult::Rejected),
+            verified(Severity::Major, 30, VerifyResult::Plausible),
+        ],
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    assert_eq!(item["state"], "review", "it waits for the merge");
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+    assert!(lease(&app, &builder).await.is_none(), "no build runs");
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_spent_loop_records_only_the_findings_that_count(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    auto_fix(
+        &app,
+        &p,
+        json!({ "auto_fix": true, "auto_fix_max_rounds": 1 }),
+    )
+    .await;
+    in_review(&app, &p, &builder).await;
+    review(
+        &app,
+        &p.runner,
+        Verdict::Fail,
+        vec![finding(Severity::Major, 12)],
+    )
+    .await;
+    pass_build(&app, &builder).await;
+    pass_check(&app, &builder).await;
+    review(
+        &app,
+        &p.runner,
+        Verdict::NeedsHuman,
+        vec![
+            verified(Severity::Major, 12, VerifyResult::Confirmed),
+            verified(Severity::Blocking, 20, VerifyResult::Rejected),
+        ],
+    )
+    .await;
+    let item = app.item("AC-1", &p.staff).await;
+    let spent = timeline_of(&item, "auto_fix_exhausted");
+    assert_eq!(spent.len(), 1);
+    assert_eq!(
+        spent[0]["data"]["findings"],
+        json!([{ "severity": "major", "file": "src/profit.rs", "line": 12,
+                 "problem": "A major problem at line 12.", "fix": "Do the right thing.",
+                 "verification": { "result": "confirmed",
+                                   "reason": "src/profit.rs:12 shows it." } }])
+    );
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_session_may_not_verify_its_own_findings(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    in_review(&app, &p, &builder).await;
+    let leased = next(&app, &p.runner, StationKind::Review).await;
+    let mut a = artifact(
+        &leased.job,
+        Verdict::Pass,
+        "## Findings\nListed.\n\n## Contracts\nUnchanged.",
+    );
+    a.schema = ArtifactSchema::V3;
+    a.runner.kind = thrum_protocol::RunnerKind::Session;
+    a.findings = vec![verified(Severity::Major, 12, VerifyResult::Rejected)];
+    let (status, body) = submit(&app, &leased, &a).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.to_string()
+            .contains("only the runner's verifier sets a finding's verification"),
+        "{body}"
+    );
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_claimed_job_may_not_verify_its_findings_whatever_runner_it_names(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    in_review(&app, &p, &builder).await;
+    let (status, claimed) = app
+        .post(
+            "/items/AC-1/claim",
+            &p.staff,
+            json!({ "station": "review" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{claimed}");
+    let leased = Leased {
+        job: serde_json::from_value(claimed["job"].clone()).unwrap(),
+        token: claimed["job_token"].as_str().unwrap().to_owned(),
+    };
+    let mut a = artifact(
+        &leased.job,
+        Verdict::Pass,
+        "## Findings\nListed.\n\n## Contracts\nUnchanged.",
+    );
+    a.schema = ArtifactSchema::V3;
+    a.findings = vec![verified(Severity::Major, 12, VerifyResult::Rejected)];
+    let (status, body) = submit(&app, &leased, &a).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.to_string()
+            .contains("this job is a person's session's"),
+        "{body}"
+    );
+    // Without the verification the same answer counts its finding and fails.
+    a.findings[0].verification = None;
+    a.verdict = Verdict::Fail;
+    let (status, body) = submit(&app, &leased, &a).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_fix_rounds_review_carries_the_last_reviews_findings_and_heads(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    auto_fix(&app, &p, json!({ "auto_fix": true })).await;
+    in_review(&app, &p, &builder).await;
+    let confirmed = verified(Severity::Major, 12, VerifyResult::Confirmed);
+    let rejected = verified(Severity::Blocking, 20, VerifyResult::Rejected);
+    let plausible = verified(Severity::Major, 30, VerifyResult::Plausible);
+    let nit = finding(Severity::Nit, 3);
+    let first = review_reading(
+        &app,
+        &p.runner,
+        Verdict::Fail,
+        vec![confirmed.clone(), rejected, plausible.clone(), nit.clone()],
+        vec![read_of_pr()],
+    )
+    .await;
+    assert_eq!(first.job.last_review, None, "round 1 has none");
+    let round_one = round_artifact(&app, &p).await;
+    pass_build(&app, &builder).await;
+    pass_check(&app, &builder).await;
+
+    let second = review(&app, &p.runner, Verdict::Pass, vec![]).await;
+    assert_eq!(second.job.auto_fix.unwrap().rounds, 1);
+    assert_eq!(
+        second.job.last_review,
+        Some(LastReview {
+            artifact_id: round_one,
+            findings: vec![confirmed, plausible, nit],
+            heads: vec![ReviewedHead {
+                url: PR.parse().unwrap(),
+                repository: "api".to_owned(),
+                head_sha: HEAD.to_owned(),
+            }],
+        }),
+        "every severity, the rejected one left out, the plausible one with its verification"
+    );
+    assert_eq!(second.job.validate(), Ok(()));
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "review");
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_round_one_without_heads_gives_its_findings_alone(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    auto_fix(&app, &p, json!({ "auto_fix": true })).await;
+    in_review(&app, &p, &builder).await;
+    review(
+        &app,
+        &p.runner,
+        Verdict::Fail,
+        vec![finding(Severity::Blocking, 7)],
+    )
+    .await;
+    let round_one = round_artifact(&app, &p).await;
+    pass_build(&app, &builder).await;
+    pass_check(&app, &builder).await;
+    let second = review(&app, &p.runner, Verdict::Pass, vec![]).await;
+    assert_eq!(
+        second.job.last_review,
+        Some(LastReview {
+            artifact_id: round_one,
+            findings: vec![finding(Severity::Blocking, 7)],
+            heads: Vec::new(),
+        })
+    );
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_round_after_auto_fix_is_turned_off_carries_no_last_review(pool: PgPool) {
+    let app = common::spawn(pool).await;
+    let p = org(&app).await;
+    let builder = pusher(&app, &p).await;
+    auto_fix(&app, &p, json!({ "auto_fix": true })).await;
+    in_review(&app, &p, &builder).await;
+    review_reading(
+        &app,
+        &p.runner,
+        Verdict::Fail,
+        vec![finding(Severity::Major, 12)],
+        vec![read_of_pr()],
+    )
+    .await;
+    auto_fix(&app, &p, json!({ "auto_fix": false })).await;
+    pass_build(&app, &builder).await;
+    pass_check(&app, &builder).await;
+    let second = review(&app, &p.runner, Verdict::Pass, vec![]).await;
+    assert_eq!(second.job.auto_fix, None);
+    assert_eq!(second.job.last_review, None);
 }

@@ -1,0 +1,84 @@
+{
+  "schema": "job/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000032",
+  "item": {
+    "key": "EX-50",
+    "kind": "feature",
+    "title": "Statement header reads the box width",
+    "state": "build",
+    "body": "Built in a session; the pull request is example-app#48.",
+    "contract": {
+      "directive": "The three totals at the top of the statement sit inside their box at every page width the app supports.",
+      "context": "The statement report page; its header block.",
+      "verification": "Open a statement with six-figure totals at 1280 px and at 390 px wide."
+    },
+    "repositories": [
+      {
+        "name": "example-app",
+        "url": "https://github.com/example/example-app",
+        "github": "example/example-app"
+      }
+    ],
+    "branch": "feat/statement-box-width",
+    "links": [
+      {
+        "kind": "pull_request",
+        "url": "https://github.com/example/example-app/pull/48"
+      }
+    ]
+  },
+  "column": "build",
+  "step": 0,
+  "station": {
+    "kind": "build",
+    "name": "build",
+    "version": "1",
+    "instructions": "Implement this part's tasks on its branch and open a draft pull request.",
+    "chosen_by": "step"
+  },
+  "readable_artifacts": [
+    "0192f0a0-0000-7000-8000-000000000033"
+  ],
+  "feedback": "The review found blocking or major problems on the pull request (fix round 1 of 3). Fix each one on the same branch, with new commits on top: never rebase, amend or force-push.\n\n- [major] src/statement/header.rs:41: the width is read before the totals are laid out, so a long total still overflows. Fix: read it after layout.\n",
+  "conversation": {
+    "idle_seconds": 600,
+    "messages": [
+      {
+        "id": 1,
+        "at": "2026-10-17T08:59:30Z",
+        "from": "reporter",
+        "name": "Rana",
+        "body": "It is the March statement; on my phone it is worse.",
+        "files": [
+          {
+            "name": "statement.png",
+            "media_type": "image/png",
+            "sha256": "6c043a95dd43f123ccc16ed42802fff8fa70fd20b0c49f77c814a44a1e2f3549",
+            "bytes": 48213
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "at": "2026-10-17T08:59:50Z",
+        "from": "agent",
+        "body": "Thank you. Do the amounts themselves look right, or only their place?"
+      }
+    ]
+  },
+  "fix_without_spec": true,
+  "scopes": [
+    "read_item",
+    "read_artifacts",
+    "write_artifact",
+    "read_messages",
+    "write_message"
+  ],
+  "budget": {
+    "tokens": 30000000,
+    "seconds": 3600,
+    "usd_micros": 20000000
+  },
+  "issued_at": "2026-10-20T10:00:00Z",
+  "deadline": "2026-10-20T12:00:00Z"
+}

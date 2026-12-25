@@ -15,12 +15,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thrum_protocol::{
     Artifact, Cost, Decision, Effort, Inputs, Job, Link, LinkKind, PartAsk, PartPlan, RunnerKind,
-    RunnerRef, StationRef, Thinking, Verdict,
+    RunnerRef, StationKind, StationRef, Thinking, Verdict,
 };
+use thrum_runner::agent::AgentSpec;
 use thrum_runner::client::{Board, Leased, SecretEnv, Submitted};
-use thrum_runner::{attachments, prompt};
+use thrum_runner::connections::Connections;
+use thrum_runner::{Outcome, RunnerConfig, attachments, prompt};
 use uuid::Uuid;
 
+mod reading;
+pub use reading::*;
+mod staff;
+pub use staff::*;
 mod config;
 pub use config::*;
 mod api;
@@ -57,6 +63,12 @@ mod routines;
 pub use routines::*;
 mod connections;
 pub use connections::*;
+mod feature_map;
+pub use feature_map::*;
+mod features;
+pub use features::*;
+mod review_findings;
+pub use review_findings::*;
 #[cfg(test)]
 mod private_file_tests;
 #[cfg(test)]

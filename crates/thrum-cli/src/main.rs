@@ -69,6 +69,10 @@ enum Command {
         /// One epic's card and its members (an epic key), or `none`: the items in no epic.
         #[arg(long)]
         epic: Option<String>,
+        /// Every finished epic and every closed item: by default the board leaves out done and
+        /// won't do epics and items closed longer ago than the org's window.
+        #[arg(long)]
+        closed: bool,
     },
     /// One item: state, contract, stations, moves, the conversation.
     #[command(alias = "item")]
@@ -104,6 +108,10 @@ enum Command {
         /// The org, when you belong to several.
         #[arg(long)]
         org: Option<String>,
+        /// Drive it from this session from the start: no runner takes its triage or
+        /// any later job; answer each with `thrumctl post`. Staff only.
+        #[arg(long)]
+        drive: bool,
     },
     /// Change an item: move it (with its parts) to another project, or replace its contract's
     /// directive, context or verification from files (`-` reads standard input); a field not
@@ -133,9 +141,24 @@ enum Command {
         set: Option<std::path::PathBuf>,
         #[arg(long, conflicts_with = "propose")]
         clear: bool,
-        /// Draft a proposal of the org's next version now (it waits for staff in the app).
-        #[arg(long)]
+        /// Draft a proposal of the org's next version now (it waits for staff).
+        #[arg(long, conflicts_with_all = ["proposals", "accept", "reject"])]
         propose: bool,
+        /// The org's proposals, newest first, each open one's draft in full.
+        #[arg(long, conflicts_with_all = ["set", "clear", "accept", "reject"])]
+        proposals: bool,
+        /// Accept the proposal whose id starts with ID: it becomes the org's next version.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["set", "clear", "reject"])]
+        accept: Option<String>,
+        /// With --accept: your edit of the draft instead (`-` reads standard input).
+        #[arg(long, value_name = "FILE", requires = "accept")]
+        file: Option<PathBuf>,
+        /// Reject the proposal whose id starts with ID.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["set", "clear"])]
+        reject: Option<String>,
+        /// Why, with --accept or --reject.
+        #[arg(long)]
+        note: Option<String>,
     },
     /// Score the related-items search on the org's marks: the words search and the
     /// search as built at each floor. Staff only.
@@ -153,6 +176,13 @@ enum Command {
     },
     /// The items like one, as its stations get them. Staff only.
     Related { key: String },
+    /// An item's review findings and what became of each. Staff only.
+    Findings { key: String },
+    /// Mark a review finding wrong, or restore it. Staff only.
+    Finding {
+        #[command(subcommand)]
+        action: FindingAction,
+    },
     /// Related items tuning: the org's setting and its latest runs; start one now,
     /// or accept or reject what one proposed. Staff only.
     Tune {
@@ -167,6 +197,27 @@ enum Command {
         #[arg(long, value_name = "ID")]
         reject: Option<String>,
     },
+    /// Drive an item from this session: no runner takes its jobs, nor its parts',
+    /// while the drive holds. Your claims, answers, approvals and moves on it renew it; four
+    /// hours without one and it lapses, and the runners continue. Staff only.
+    Drive {
+        key: String,
+        /// Hand it back to the runners now.
+        #[arg(long)]
+        release: bool,
+    },
+    /// Answer a station's job from this session, with `submit`'s options: the job
+    /// this session took with `thrumctl claim` when it started the work, or else claim it and
+    /// answer at once. With --approve, a passing plan or spec is approved too. Staff only.
+    Post {
+        key: String,
+        station: String,
+        /// Approve what the answer passed (a plan or a spec) once it is accepted.
+        #[arg(long)]
+        approve: bool,
+        #[command(flatten)]
+        answer: AnswerArgs,
+    },
     /// Take a station's job (build, plan, spec, …) into this session. Staff only.
     Claim {
         key: String,
@@ -177,47 +228,12 @@ enum Command {
     },
     /// Keep a claimed job a while longer.
     Heartbeat { dir: PathBuf },
-    /// Answer a claimed job with exactly one artifact.
+    /// Answer a claimed job with exactly one artifact. The files in DIR/out (screenshots,
+    /// logs) are attached to it.
     Submit {
         dir: PathBuf,
-        #[arg(long, value_parser = parse_verdict)]
-        verdict: Verdict,
-        #[arg(long)]
-        summary: String,
-        /// Markdown with the station's sections; `-` reads standard input.
-        #[arg(long)]
-        body_file: PathBuf,
-        /// kind=url, e.g. pull_request=https://github.com/o/r/pull/1; repeat it.
-        #[arg(long = "link")]
-        links: Vec<String>,
-        #[arg(long)]
-        model: Option<String>,
-        /// A spec that splits its item: a JSON array of {title, repository, tasks, after?,
-        /// thinking?}; `after` is [n | {part, wait: stack|merged}], a bare n waits for a merge.
-        #[arg(long)]
-        parts_file: Option<PathBuf>,
-        /// The next station's model (haiku, sonnet, opus or a full name); a pass only.
-        #[arg(long)]
-        next_model: Option<String>,
-        /// The next station's effort: low, medium, high, xhigh or max.
-        #[arg(long, value_parser = parse_effort)]
-        next_effort: Option<Effort>,
-        /// The next station's thinking as a JSON file, {model?, effort?}.
-        #[arg(long, conflicts_with_all = ["next_model", "next_effort"])]
-        next_file: Option<PathBuf>,
-        /// What you ask staff to choose, with needs_human or on a passing plan or
-        /// spec: a JSON array of {id, question, why?, options: [{label, effect?, recommended?}],
-        /// other?}.
-        #[arg(long)]
-        decisions_file: Option<PathBuf>,
-        /// A review's findings: a JSON array of {severity: blocking|major|minor|nit,
-        /// repository?, file, line?, problem, fix}. A blocking or major one fails the review.
-        #[arg(long)]
-        findings_file: Option<PathBuf>,
-        /// A triage's ruling: the related item this one duplicates, with verdict
-        /// fail (the board closes it as its duplicate) or needs_human (staff decide).
-        #[arg(long, value_name = "KEY")]
-        duplicate_of: Option<thrum_protocol::ItemKey>,
+        #[command(flatten)]
+        answer: AnswerArgs,
     },
     /// What the stations ask staff to choose: the open decisions of every org you are staff
     /// in, or of one.
@@ -231,12 +247,18 @@ enum Command {
         dropped: bool,
     },
     /// Answer a decision of an item: ID is the start of its id or its key (adr-number). Staff
-    /// only. The last open decision of a held run runs the station again.
+    /// only. The last open decision of a held run runs the station again. With --recommended
+    /// and no ID: every open decision of the item that has a recommended option, at once.
     Decide {
         key: String,
-        id: String,
+        #[arg(required_unless_present = "recommended")]
+        id: Option<String>,
         /// The option, counted from 1 as `show` prints them.
-        #[arg(long, conflicts_with = "other", required_unless_present = "other")]
+        #[arg(
+            long,
+            conflicts_with = "other",
+            required_unless_present_any = ["other", "recommended"]
+        )]
         choice: Option<usize>,
         /// Your own answer, when the decision allows one.
         #[arg(long)]
@@ -246,6 +268,14 @@ enum Command {
         /// Propose a lesson for the station that asked: apply this to future items.
         #[arg(long)]
         lesson: bool,
+        /// Answer every open decision of the item that has a recommended option with that
+        /// option: the ordinary answer, one per decision, as you. Prints each question → the
+        /// option taken, and lists the decisions left open because none is recommended.
+        #[arg(long, conflicts_with_all = ["id", "choice", "other", "note", "lesson"])]
+        recommended: bool,
+        /// With --recommended: print what would be answered, and answer nothing.
+        #[arg(long, conflicts_with_all = ["id", "choice", "other", "note", "lesson"])]
+        dry_run: bool,
     },
     /// Choose the model and effort a station runs with on an item, uncapped. Staff only.
     Think {
@@ -281,7 +311,13 @@ enum Command {
         files: Vec<PathBuf>,
     },
     /// Move an item to a column: plan, spec, build, review, test, ship or close. Closing,
-    /// failing a test and going back a column need a reason.
+    /// failing a test and going back a column need a reason. Staff ship work done outside
+    /// the board from any open column with `ship --reason`, naming its pull requests (a link,
+    /// owner/name#12 or api#12); once they are released it closes as done. Staff
+    /// send work built in a session of their own from Plan or Spec to Review with `review
+    /// --reason "api#12, web#3"`: the check and the review run on those pull requests, one part
+    /// per pull request when it names several; give it a Verification with `edit
+    /// KEY --verification-file F`.
     Move {
         key: String,
         to: String,
@@ -296,8 +332,31 @@ enum Command {
         station: String,
         feedback: String,
     },
-    /// Run a station again where the item stands.
-    Run { key: String, station: String },
+    /// Run a station again where the item stands. With --here, the check, the review or the
+    /// verify runs on this machine as a runner runs it: a fresh Claude Code session
+    /// that knows nothing of this one, the verifiers, the review on GitHub, and the answer.
+    Run {
+        key: String,
+        station: String,
+        #[arg(long)]
+        here: bool,
+        /// A command --here's agent may run, as Claude Code writes it (`Bash(cargo test:*)`);
+        /// repeat it. Without any, the rules in `~/.config/thrum/allow` (one per line), else a
+        /// runner's defaults. Give it what your runners have: a verify needs the stage sign-in's.
+        #[arg(long = "allow", requires = "here")]
+        allowed: Vec<String>,
+        /// GitHub's API, where --here posts the review.
+        #[arg(
+            long,
+            env = "THRUM_GITHUB_API",
+            default_value = "https://api.github.com",
+            hide = true
+        )]
+        github_api: String,
+        /// The token --here reads CI and posts the review with; without one, `gh`'s own login.
+        #[arg(long, env = "THRUM_GITHUB_TOKEN", hide_env_values = true, hide = true)]
+        github_token: Option<String>,
+    },
     /// An org's lessons: what its stations learnt from feedback.
     Lessons {
         org: String,
@@ -352,6 +411,10 @@ enum Command {
         #[arg(long, default_value = "merged", value_parser = ["stack", "merged", "verified", "released"])]
         until: String,
     },
+    /// How you see the board, on every app and device: `flat` puts every epic's
+    /// members in their columns with no epic cards, `epics` shows the epic cards first; with
+    /// neither, what it is.
+    View { mode: Option<String> },
     /// Epics: a goal over items of one project, each keeping its own life cycle.
     /// Staff file and change them; `columns` and `group` set your own board.
     Epic {
@@ -405,14 +468,387 @@ enum Command {
         #[command(subcommand)]
         action: ConnectionAction,
     },
+    /// A project's feature map: its app's screens (some inside others),
+    /// how to reach each, the actions that lead from one to the next, and named flows through
+    /// them, kept by verify runs and surveys; the stations read it. Staff only.
+    Map {
+        #[command(subcommand)]
+        action: MapAction,
+    },
+    /// A project's features: what each repository defines in `.thrum/features/`,
+    /// read from its default branch, with their problems and what verify last proved of each
+    /// sub-feature; and the upkeep that keeps them honest. Staff only.
+    Features {
+        #[command(subcommand)]
+        action: FeaturesAction,
+    },
+    /// The project interface: what a repository holds under `.thrum/`. Reads the
+    /// checkout only, never the board.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+    /// The org's workflow: its columns' stations and its moves.
+    Workflow {
+        #[command(subcommand)]
+        action: WorkflowAction,
+    },
     /// The org's projects: the slug each item names, and its name.
     Projects { org: String },
+    /// One project's settings: how much of an item's way staff hold. `set` is staff's.
+    Project {
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
     /// Drop a link that holds an item, with the reason it no longer holds.
     Unblock {
         key: String,
         blocker: String,
         #[arg(long)]
         reason: String,
+    },
+    /// Read a station's artifact in full (a plan, a spec, a review and its findings): by its
+    /// id, or by an item key and a station for its latest one (`thrumctl artifact AC-12 spec`).
+    Artifact {
+        /// An artifact id, or an item key.
+        what: String,
+        /// The station, with an item key: plan, spec, build, review, …
+        station: Option<String>,
+        /// The artifact as the board holds it, in JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search an org's items like a text you write, by meaning and by words, best first.
+    Search {
+        org: String,
+        /// What to look for: a problem, a fix, an identifier such as AC-12.
+        query: Vec<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Save a file of an item's conversation (`KEY MESSAGE N`, N from 0, as `show` lists
+    /// them), or of an artifact (`--artifact ID NAME`).
+    Download {
+        /// An item key, or with --artifact the artifact's id.
+        what: String,
+        /// The message's id, or with --artifact the file's name.
+        which: String,
+        /// Which of the message's files, from 0.
+        n: Option<u32>,
+        #[arg(long)]
+        artifact: bool,
+        /// Where to save it: a file, or a directory (the current one by default).
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+    },
+    /// Rule an item a duplicate of another, as a triage does: an open one closes as won't do
+    /// with the link; one closed as done follows the original up. Staff only.
+    Duplicate { key: String, of: String },
+    /// Where the org's jobs labelled `github` start: a GitHub Actions workflow with input
+    /// `job_id`. Without flags, shows it. Staff only.
+    Dispatch {
+        org: String,
+        /// owner/name of the repository holding the workflow.
+        #[arg(long, requires_all = ["workflow", "git_ref", "token_env"], conflicts_with = "clear")]
+        repo: Option<String>,
+        /// The workflow file, e.g. thrum-station.yml.
+        #[arg(long, requires = "repo")]
+        workflow: Option<String>,
+        /// The branch or tag it runs on.
+        #[arg(long = "ref", requires = "repo")]
+        git_ref: Option<String>,
+        /// The GitHub token's name: an org secret, else the board host's variable.
+        #[arg(long, requires = "repo")]
+        token_env: Option<String>,
+        /// Start no workflow: jobs labelled github wait for a runner with the label.
+        #[arg(long)]
+        clear: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Check the checkout's `.thrum/` (config.toml, commands, contract-paths, features,
+    /// review-eval): every problem, one per line, and exit 1 when there is any.
+    Check {
+        /// The checkout; the current directory by default.
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum FeaturesAction {
+    /// The features by area: a mark per sub-feature (✓ proved, ✗ failed, ! unreachable, - not
+    /// run, · untested), when each was last proved and by which item, and every problem.
+    List { org: String, project: String },
+    /// One feature: its sub-features' latest results, the notes verify runs proposed, its
+    /// file.
+    Show {
+        org: String,
+        project: String,
+        id: String,
+        /// Its repository, when two define it.
+        #[arg(long)]
+        repository: Option<String>,
+    },
+    /// Read every repository's features from its default branch now.
+    Refresh { org: String, project: String },
+    /// Start an upkeep now: it reads the source and the live app and opens a draft pull
+    /// request with corrected feature files.
+    Upkeep { org: String, project: String },
+    /// The project's upkeeps, newest first, with their pull requests and findings.
+    Upkeeps { org: String, project: String },
+}
+
+#[derive(Subcommand)]
+enum FlowAction {
+    /// One flow's steps, each with where its action leads and why it no longer holds.
+    Show {
+        org: String,
+        project: String,
+        flow: String,
+    },
+    /// Change a flow, or add one (with --title and its steps). A field you change is yours: a
+    /// run that walks it otherwise proposes instead.
+    Edit {
+        org: String,
+        project: String,
+        flow: String,
+        #[arg(long)]
+        title: Option<String>,
+        /// What it does; "" clears it.
+        #[arg(long)]
+        summary: Option<String>,
+        /// Its steps, all of them, in order, one per flag: 'invoices: + Travel Invoice',
+        /// 'invoices-new: | Choose a Branch' (a step that takes no action), 'invoice: Refund |
+        /// only on a submitted invoice'.
+        #[arg(long = "step", value_name = "STEP")]
+        steps: Vec<String>,
+    },
+    /// Remove a flow; its screens and their actions stay.
+    Rm {
+        org: String,
+        project: String,
+        flow: String,
+    },
+    /// Take what a run walked of a field (title, summary, steps): it replaces yours.
+    Accept {
+        org: String,
+        project: String,
+        flow: String,
+        field: String,
+    },
+    /// Drop what a run walked of a field: yours stays.
+    Dismiss {
+        org: String,
+        project: String,
+        flow: String,
+        field: String,
+    },
+    /// What changed of the flow, newest first.
+    History {
+        org: String,
+        project: String,
+        flow: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MapAction {
+    /// Each entry's status, title, how to reach it and its last run, each screen under the
+    /// one it lives in, and what the last survey did not open; or one entry in full, with its
+    /// actions and where each leads.
+    Show {
+        org: String,
+        project: String,
+        entry: Option<String>,
+    },
+    /// Change an entry, or add one (with --title). A field you change is yours: a run that sees
+    /// it otherwise proposes its value instead. An empty value clears a field.
+    Edit {
+        org: String,
+        project: String,
+        entry: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        area: Option<String>,
+        /// Its path from the app's base address: /accounting/invoices.
+        #[arg(long)]
+        url: Option<String>,
+        /// The labels clicked to reach it: "Accounting > Invoices".
+        #[arg(long)]
+        menu: Option<String>,
+        /// What it shows.
+        #[arg(long)]
+        summary: Option<String>,
+        #[arg(long)]
+        notes: Option<String>,
+        /// page, record, tab, dialog or form.
+        #[arg(long)]
+        kind: Option<String>,
+        /// The entry it lives in, by its slug; "" makes it a screen of its own.
+        #[arg(long)]
+        parent: Option<String>,
+        /// How it is reached from its parent: 'click the "Ticket" tile'.
+        #[arg(long)]
+        step: Option<String>,
+        /// Its actions, all of them, one per flag: 'Save as Draft ! → invoice: saved as a
+        /// draft | Customer is disabled until a Branch is chosen'. Only the label is needed;
+        /// [kind] names the control (menu, button, tab, tile, row, link, shortcut), ! one that
+        /// changes data, → where it leads and in what state, | what a person must know first.
+        #[arg(long = "action", value_name = "ACTION")]
+        actions: Vec<String>,
+        /// More fields as a JSON file of docs/api.md `EntryEdit` (fields, actions, shortcuts,
+        /// api); the flags above win over it.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Mark an entry seen, or stale with why.
+    Mark {
+        org: String,
+        project: String,
+        entry: String,
+        /// seen or stale.
+        status: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Take a run's proposal of a field: it replaces yours, and runs keep the field again.
+    Accept {
+        org: String,
+        project: String,
+        entry: String,
+        field: String,
+    },
+    /// Drop a run's proposal of a field: yours stays.
+    Dismiss {
+        org: String,
+        project: String,
+        entry: String,
+        field: String,
+    },
+    /// Remove an entry; a run that reaches it again adds it anew.
+    Rm {
+        org: String,
+        project: String,
+        entry: String,
+    },
+    /// What changed, newest first: of one entry, or of the whole map.
+    History {
+        org: String,
+        project: String,
+        entry: Option<String>,
+    },
+    /// The project's flows: named paths through the screens' actions, recorded by
+    /// the verify that walked them and named by staff.
+    Flows { org: String, project: String },
+    /// One flow: show, write, remove it, or take or drop what a run walked otherwise.
+    Flow {
+        #[command(subcommand)]
+        action: FlowAction,
+    },
+    /// Walk the project's app now (looking only, exploring first) with verify's browser and
+    /// sign-in, on a
+    /// runner that takes tasks and carries the schedule's runner labels (never set: those of
+    /// the workflow's verify step).
+    Survey { org: String, project: String },
+    /// The project's surveys, newest first.
+    Surveys { org: String, project: String },
+    /// One survey's report.
+    Report { survey: String },
+    /// When surveys run by themselves and what one may spend; the settings not named keep
+    /// their value.
+    Schedule {
+        org: String,
+        project: String,
+        /// Five cron fields, at most daily: "0 6 * * 1".
+        #[arg(long, conflicts_with = "by_hand")]
+        cron: Option<String>,
+        /// Surveys only when started by hand.
+        #[arg(long)]
+        by_hand: bool,
+        /// An IANA time zone for the schedule.
+        #[arg(long)]
+        timezone: Option<String>,
+        /// The ceiling of one survey in US dollars (2.50).
+        #[arg(long)]
+        max_usd: Option<String>,
+        /// The most turns one survey may take, 1 to 400 (150 by default).
+        #[arg(long)]
+        max_turns: Option<u32>,
+        /// The labels a runner needs to take a survey, comma-separated (`stage-access`);
+        /// `none` for any runner that takes tasks. Never set, a survey takes the labels of the
+        /// workflow's verify step, since it reaches stage as verify does.
+        #[arg(long)]
+        runner_labels: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum WorkflowAction {
+    /// Who files, each column's stations in order, and every move with who makes it.
+    Show { org: String },
+    /// Add every move of the board's standard workflow the org's lacks (same from and to),
+    /// keeping its stations, budgets, models and own moves; prints what it added, and changes
+    /// nothing when it lacks none. Staff only. A deploy never changes an org's workflow: this
+    /// is how it gets the standard's new moves.
+    AddStandardMoves { org: String },
+    /// What one run of a station may spend. With --usd, --minutes or --tokens: change what is
+    /// named on STATION's step, keep the rest of the workflow, and print the step's budget
+    /// before and after (staff only). With none of them: the budgets of every step. A runner
+    /// stops a run at its dollars and at its minutes.
+    Budget {
+        org: String,
+        /// triage, plan, spec, build, check, review, verify, release or close.
+        station: Option<String>,
+        /// Dollars for one run (10, 2.50); 0 is no dollar ceiling.
+        #[arg(long, value_name = "DOLLARS", value_parser = thrum_cli::parse_budget_usd, requires = "station")]
+        usd: Option<u64>,
+        /// Minutes for one run, at least 1.
+        #[arg(long, value_parser = thrum_cli::parse_budget_minutes, requires = "station")]
+        minutes: Option<u64>,
+        /// Tokens for one run, at least 1.
+        #[arg(long, value_parser = thrum_cli::parse_budget_tokens, requires = "station")]
+        tokens: Option<u64>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectAction {
+    /// Its settings and repositories.
+    Show { org: String, slug: String },
+    /// Change the settings given, each `true` or `false`; the others keep their value.
+    Set {
+        org: String,
+        slug: String,
+        /// Staff approve each plan; `false`: a plan that passes with no open decision takes
+        /// the item to Spec by itself, and staff approve the spec only.
+        #[arg(long, value_name = "true|false")]
+        approve_plans: Option<bool>,
+        /// The board marks a passing build's draft pull requests ready for review, and the
+        /// item moves to Review.
+        #[arg(long, value_name = "true|false")]
+        ready_after_build: Option<bool>,
+        /// A failing review sends the item back to Build by itself.
+        #[arg(long, value_name = "true|false")]
+        auto_fix: Option<bool>,
+        /// A passing verification moves the item from Test to Ship.
+        #[arg(long, value_name = "true|false")]
+        ship_on_verify: Option<bool>,
+        /// The build's agent resolves a merge conflict that touches no contract file; off, a
+        /// person resolves every one.
+        #[arg(long, value_name = "true|false")]
+        agent_resolves_conflicts: Option<bool>,
+        /// The board merges a pull request whose check and review passed on its head and that
+        /// touches no contract file; off, a person merges every one.
+        #[arg(long, value_name = "true|false")]
+        merge_after_review: Option<bool>,
+        /// Where a repository's stage says what commit it runs, so verify waits for the
+        /// deploy: `repository=url#/json/pointer` (the pointer `/git_sha` when left
+        /// out); `repository=` removes it. Give it once per repository.
+        #[arg(long, value_name = "REPOSITORY=URL#POINTER")]
+        doctor: Vec<String>,
     },
 }
 
@@ -603,6 +1039,18 @@ enum ConnectionAction {
 }
 
 #[derive(Subcommand)]
+enum FindingAction {
+    /// The finding was wrong: its outcome is `wrong` whatever the board judged.
+    Wrong {
+        id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Clear a wrong mark: the board's judgment counts again.
+    Restore { id: String },
+}
+
+#[derive(Subcommand)]
 enum RoutineAction {
     /// The org's routines: when each runs, its last run, what waits.
     List { org: String },
@@ -769,6 +1217,190 @@ fn parse_pair(text: &str) -> Result<(String, String), String> {
 }
 
 /// A file's text; `-` reads standard input.
+/// What a claimed job is answered with: `submit` and `post` take the same.
+#[derive(clap::Args, Debug)]
+struct AnswerArgs {
+    #[arg(long, value_parser = parse_verdict)]
+    verdict: Verdict,
+    #[arg(long)]
+    summary: String,
+    /// Markdown with the station's sections; `-` reads standard input.
+    #[arg(long)]
+    body_file: PathBuf,
+    /// kind=url, e.g. pull_request=https://github.com/o/r/pull/1; repeat it.
+    #[arg(long = "link")]
+    links: Vec<String>,
+    #[arg(long)]
+    model: Option<String>,
+    /// A spec that splits its item: a JSON array of {title, repository, tasks, after?,
+    /// thinking?}; `after` is [n | {part, wait: stack|merged}], a bare n waits for a merge.
+    #[arg(long)]
+    parts_file: Option<PathBuf>,
+    /// The next station's model (haiku, sonnet, opus or a full name); a pass only.
+    #[arg(long)]
+    next_model: Option<String>,
+    /// The next station's effort: low, medium, high, xhigh or max.
+    #[arg(long, value_parser = parse_effort)]
+    next_effort: Option<Effort>,
+    /// The next station's thinking as a JSON file, {model?, effort?}.
+    #[arg(long, conflicts_with_all = ["next_model", "next_effort"])]
+    next_file: Option<PathBuf>,
+    /// What you ask staff to choose, with needs_human or on a passing plan or
+    /// spec: a JSON array of {id, question, why?, options: [{label, effect?, recommended?}],
+    /// other?, answered?}. `answered: {answer, note?}` records the person's answer given in
+    /// this session: an option's label, or their own words when `other` allows.
+    #[arg(long)]
+    decisions_file: Option<PathBuf>,
+    /// A review's findings: a JSON array of {severity: blocking|major|minor|nit,
+    /// repository?, file, line?, locations?: [{file, line?}], problem, fix}; `locations` are the
+    /// other places of the same problem. A blocking or major one fails the review. A
+    /// session's findings are not verified, and `verification` is the runner's alone.
+    #[arg(long)]
+    findings_file: Option<PathBuf>,
+    /// A fix round's review: one status for each of the job's last-review findings,
+    /// a JSON array of {finding: n from 1, status: fixed|not_fixed|not_applicable, reason?};
+    /// a reason unless fixed, and the body needs a `## Previous findings` section.
+    #[arg(long, value_name = "FILE")]
+    previous_findings: Option<PathBuf>,
+    /// A triage's ruling: the related item this one duplicates, with verdict
+    /// fail (the board closes it as its duplicate) or needs_human (staff decide).
+    #[arg(long, value_name = "KEY")]
+    duplicate_of: Option<thrum_protocol::ItemKey>,
+    /// A verify's observations of the app: `{ "screens": [{slug,
+    /// reached, title?, kind?, parent?, step?, url?, menu?, summary?, fields?, actions?:
+    /// [{label, kind?, to?, state?, changes_data?, condition?}], …}], "flows"?: [{slug,
+    /// title?, steps: [{entry, action?, note?}]}] }`, the screens alone as an array, or a
+    /// whole feature-map/v2 (or v1) file, attached as feature-map.json; the board keeps
+    /// the project's feature map with it.
+    #[arg(long)]
+    feature_map_file: Option<PathBuf>,
+    /// What a passing plan or spec says the item's build waits for: a JSON
+    /// array of {key, until?: merged|verified|released, reason}. The board holds the build
+    /// until each item gets there; staff see the wait and may drop it.
+    #[arg(long)]
+    waits_file: Option<PathBuf>,
+    /// What a verify proved of the features its job names: `{ "features": [{id,
+    /// repository?, sub_features: [{id, status: proved|failed|unreachable|not_run,
+    /// entry_points?, evidence?, requests?, second_view?, reason?}]}], "notes"?: [{feature,
+    /// kind: drift|gotcha, text}] }`, attached as feature-results.json; the verdict follows
+    /// it.
+    #[arg(long)]
+    feature_results_file: Option<PathBuf>,
+    /// The features a passing spec's change touches: a JSON array of {id,
+    /// repository?, change: add|change|remove|uses, sub_features?}.
+    #[arg(long)]
+    features_file: Option<PathBuf>,
+}
+/// Answer the job claimed in `dir` with `args`, its out directory's files attached: the flags
+/// the board raised.
+async fn submit_answer(
+    dir: &std::path::Path,
+    config: &Config,
+    args: AnswerArgs,
+) -> anyhow::Result<Vec<String>> {
+    let AnswerArgs {
+        verdict,
+        summary,
+        body_file,
+        links,
+        model,
+        parts_file,
+        next_model,
+        next_effort,
+        next_file,
+        decisions_file,
+        findings_file,
+        previous_findings,
+        duplicate_of,
+        feature_map_file,
+        waits_file,
+        feature_results_file,
+        features_file,
+    } = args;
+    let body = if body_file.as_os_str() == "-" {
+        let mut b = String::new();
+        std::io::stdin().read_to_string(&mut b)?;
+        b
+    } else {
+        std::fs::read_to_string(&body_file)
+            .with_context(|| format!("reading {}", body_file.display()))?
+    };
+    let links = links
+        .iter()
+        .map(|l| thrum_cli::parse_link(l))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let parts = match &parts_file {
+        Some(path) => thrum_cli::plan_parts(thrum_cli::read_parts(path)?)?,
+        None => Vec::new(),
+    };
+    let next = match &next_file {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            Some(
+                serde_json::from_str::<Thinking>(&text)
+                    .with_context(|| format!("{}: {{model?, effort?}}", path.display()))?,
+            )
+        }
+        None if next_model.is_some() || next_effort.is_some() => Some(Thinking {
+            model: next_model,
+            effort: next_effort,
+        }),
+        None => None,
+    };
+    let decisions = match &decisions_file {
+        Some(path) => thrum_cli::read_decisions(path)?,
+        None => Vec::new(),
+    };
+    let findings = match &findings_file {
+        Some(path) => thrum_cli::read_findings(path)?,
+        None => Vec::new(),
+    };
+    let previous_findings = match &previous_findings {
+        Some(path) => thrum_cli::read_previous_findings(path)?,
+        None => Vec::new(),
+    };
+    let feature_map = match &feature_map_file {
+        Some(path) => Some(thrum_cli::feature_map_file(&read_text(path)?)?),
+        None => None,
+    };
+    let waits_for = match &waits_file {
+        Some(path) => thrum_cli::read_waits(path)?,
+        None => Vec::new(),
+    };
+    let feature_results = match &feature_results_file {
+        Some(path) => Some(thrum_cli::feature_results_file(&read_text(path)?)?),
+        None => None,
+    };
+    let features = match &features_file {
+        Some(path) => thrum_cli::read_feature_changes(path)?,
+        None => Vec::new(),
+    };
+    let flags = thrum_cli::submit_with_files(
+        dir,
+        config,
+        Answer {
+            verdict,
+            summary,
+            body,
+            links,
+            parts,
+            model,
+            next,
+            decisions,
+            findings,
+            previous_findings,
+            duplicate_of,
+            waits_for,
+            features,
+        },
+        feature_map,
+        feature_results,
+    )
+    .await?;
+    Ok(flags)
+}
+
 fn read_text(path: &std::path::Path) -> anyhow::Result<String> {
     if path.as_os_str() == "-" {
         let mut text = String::new();
@@ -851,6 +1483,10 @@ fn open_browser(url: &str) {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // The board's tools for the agent of `run --here`, started by Claude Code as a runner's are.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return thrum_runner::mcp::serve(thrum_runner::mcp::ToolBoard::from_env()?).await;
+    }
     let cli = Cli::parse();
     match cli.command {
         Command::Login {
@@ -931,9 +1567,11 @@ async fn main() -> anyhow::Result<()> {
             kind,
             sort,
             epic,
+            closed,
         } => {
             let api = Api::from(&Config::load()?);
             let find = thrum_cli::Find {
+                closed,
                 q,
                 priority,
                 label,
@@ -949,6 +1587,30 @@ async fn main() -> anyhow::Result<()> {
                 thrum_cli::board(&api, org.as_deref(), needs_you, &find).await?
             );
         }
+        Command::Config {
+            action: ConfigAction::Check { dir },
+        } => {
+            let dir = dir.unwrap_or_else(|| PathBuf::from("."));
+            match thrum_runner::project::check(&dir) {
+                Ok(()) => println!("ok: .thrum/ holds"),
+                Err(problems) => {
+                    for p in &problems {
+                        println!("{p}");
+                    }
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::View { mode } => {
+            let api = Api::from(&Config::load()?);
+            let flat = match mode.as_deref().map(str::to_lowercase).as_deref() {
+                None => thrum_cli::board_flat(&api).await?,
+                Some("flat") => thrum_cli::set_board_flat(&api, true).await?,
+                Some("epics") => thrum_cli::set_board_flat(&api, false).await?,
+                Some(other) => anyhow::bail!("{other}: say flat or epics"),
+            };
+            print!("{}", thrum_cli::board_view_text(flat));
+        }
         Command::Show { key } => {
             let api = Api::from(&Config::load()?);
             print!(
@@ -962,8 +1624,34 @@ async fn main() -> anyhow::Result<()> {
             set,
             clear,
             propose,
+            proposals,
+            accept,
+            file,
+            reject,
+            note,
         } => {
             let api = Api::from(&Config::load()?);
+            if proposals {
+                print!("{}", thrum_cli::context_proposals(&api, &org).await?);
+                return Ok(());
+            }
+            let decided = match (accept, reject) {
+                (Some(id), _) => Some((
+                    id,
+                    thrum_cli::ProposalDecision::Accept {
+                        body: file.as_deref().map(read_text).transpose()?,
+                    },
+                )),
+                (None, Some(id)) => Some((id, thrum_cli::ProposalDecision::Reject)),
+                (None, None) => None,
+            };
+            if let Some((id, decision)) = decided {
+                print!(
+                    "{}",
+                    thrum_cli::decide_context(&api, &org, &id, decision, note.as_deref()).await?
+                );
+                return Ok(());
+            }
             let change = match (set, clear, propose) {
                 (Some(file), _, _) => thrum_cli::ContextChange::Set(std::fs::read_to_string(file)?),
                 (None, true, _) => thrum_cli::ContextChange::Clear,
@@ -982,6 +1670,25 @@ async fn main() -> anyhow::Result<()> {
         Command::ImportMarks { org, file } => {
             let api = Api::from(&Config::load()?);
             print!("{}", thrum_cli::import_marks(&api, &org, &file).await?);
+        }
+        Command::Findings { key } => {
+            let api = Api::from(&Config::load()?);
+            print!(
+                "{}",
+                thrum_cli::review_findings(&api, &thrum_cli::normalize_key(&key)).await?
+            );
+        }
+        Command::Finding { action } => {
+            let api = Api::from(&Config::load()?);
+            let f = match action {
+                FindingAction::Wrong { id, reason } => {
+                    thrum_cli::review_finding_wrong(&api, id.trim(), reason.as_deref()).await?
+                }
+                FindingAction::Restore { id } => {
+                    thrum_cli::review_finding_restore(&api, id.trim()).await?
+                }
+            };
+            print!("{}", thrum_cli::review_finding_line(&f));
         }
         Command::Related { key } => {
             let api = Api::from(&Config::load()?);
@@ -1011,86 +1718,74 @@ async fn main() -> anyhow::Result<()> {
             let dir = dir.unwrap_or_else(|| thrum_cli::claim_dir(&key, &station));
             let prompt = thrum_cli::claim(&config, &key, &station, &dir).await?;
             println!(
-                "Took the {station} job on {key}. Its brief: {}\nAnswer with: thrumctl submit {} --verdict … --summary … --body-file …",
+                "Took the {station} job on {key}. Its brief: {}\nFiles to attach (screenshots, logs) go in: {}\nAnswer with: thrumctl submit {} --verdict … --summary … --body-file …",
                 prompt.display(),
+                dir.join(thrum_cli::OUT_DIR).display(),
                 dir.display()
             );
+        }
+        Command::Drive { key, release } => {
+            let api = Api::from(&Config::load()?);
+            let key = thrum_cli::normalize_key(&key);
+            let item = thrum_cli::drive(&api, &key, release).await?;
+            if release {
+                println!("{key} is the runners' again.");
+            } else {
+                println!(
+                    "Driving {key} from this session until {}: answer its stations with `thrumctl post {key} STATION …`.",
+                    item["driven"]["until"].as_str().unwrap_or("?")
+                );
+            }
+        }
+        Command::Post {
+            key,
+            station,
+            approve,
+            answer,
+        } => {
+            let config = Config::load()?;
+            let key = thrum_cli::normalize_key(&key);
+            if matches!(station.as_str(), "check" | "review") {
+                anyhow::bail!(
+                    "the session that wrote the work does not {station} it: run \
+                     `thrumctl run {key} {station} --here`. A person who did it by hand answers \
+                     with `thrumctl claim` and `thrumctl submit`"
+                );
+            }
+            let dir = thrum_cli::claim_dir(&key, &station);
+            let passed = answer.verdict == Verdict::Pass;
+            // Claimed when the work started, the station showed running while it was done.
+            if thrum_cli::holds_claim(&dir, &config).await? {
+                println!("{key}: answering the {station} job this session claimed.");
+            } else {
+                thrum_cli::claim(&config, &key, &station, &dir).await?;
+            }
+            let flags = submit_answer(&dir, &config, answer).await?;
+            if flags.is_empty() {
+                println!("{key}: the {station} answer is accepted.");
+            } else {
+                println!(
+                    "{key}: the {station} answer is accepted, with flags: {}",
+                    flags.join("; ")
+                );
+            }
+            if approve {
+                if !passed || !matches!(station.as_str(), "plan" | "spec") {
+                    anyhow::bail!("--approve approves a passing plan or spec; nothing approved");
+                }
+                let item = thrum_cli::approve(&Api::from(&config), &key).await?;
+                println!(
+                    "Approved: {key} is in {}.",
+                    item["state"].as_str().unwrap_or("?")
+                );
+            }
         }
         Command::Heartbeat { dir } => {
             thrum_cli::heartbeat(&dir, &Config::load()?).await?;
             println!("Kept.");
         }
-        Command::Submit {
-            dir,
-            verdict,
-            summary,
-            body_file,
-            links,
-            model,
-            parts_file,
-            next_model,
-            next_effort,
-            next_file,
-            decisions_file,
-            findings_file,
-            duplicate_of,
-        } => {
-            let body = if body_file.as_os_str() == "-" {
-                let mut b = String::new();
-                std::io::stdin().read_to_string(&mut b)?;
-                b
-            } else {
-                std::fs::read_to_string(&body_file)
-                    .with_context(|| format!("reading {}", body_file.display()))?
-            };
-            let links = links
-                .iter()
-                .map(|l| thrum_cli::parse_link(l))
-                .collect::<anyhow::Result<Vec<_>>>()?;
-            let parts = match &parts_file {
-                Some(path) => thrum_cli::plan_parts(thrum_cli::read_parts(path)?)?,
-                None => Vec::new(),
-            };
-            let next = match &next_file {
-                Some(path) => {
-                    let text = std::fs::read_to_string(path)
-                        .with_context(|| format!("reading {}", path.display()))?;
-                    Some(
-                        serde_json::from_str::<Thinking>(&text)
-                            .with_context(|| format!("{}: {{model?, effort?}}", path.display()))?,
-                    )
-                }
-                None if next_model.is_some() || next_effort.is_some() => Some(Thinking {
-                    model: next_model,
-                    effort: next_effort,
-                }),
-                None => None,
-            };
-            let decisions = match &decisions_file {
-                Some(path) => thrum_cli::read_decisions(path)?,
-                None => Vec::new(),
-            };
-            let findings = match &findings_file {
-                Some(path) => thrum_cli::read_findings(path)?,
-                None => Vec::new(),
-            };
-            let flags = thrum_cli::submit(
-                &dir,
-                &Config::load()?,
-                Answer {
-                    verdict,
-                    summary,
-                    body,
-                    links,
-                    parts,
-                    model,
-                    next,
-                    decisions,
-                    findings,
-                    duplicate_of,
-                },
-            )
-            .await?;
+        Command::Submit { dir, answer } => {
+            let flags = submit_answer(&dir, &Config::load()?, answer).await?;
             if flags.is_empty() {
                 println!("Accepted.");
             } else {
@@ -1115,14 +1810,27 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Decide {
             key,
+            recommended: true,
+            dry_run,
+            ..
+        } => {
+            let api = Api::from(&Config::load()?);
+            let key = thrum_cli::normalize_key(&key);
+            let done = thrum_cli::decide_recommended(&api, &key, dry_run).await?;
+            print!("{}", thrum_cli::recommended_text(&key, &done, dry_run));
+        }
+        Command::Decide {
+            key,
             id,
             choice,
             other,
             note,
             lesson,
+            ..
         } => {
             let api = Api::from(&Config::load()?);
             let key = thrum_cli::normalize_key(&key);
+            let id = id.context("give the decision's ID, or --recommended")?;
             let item = thrum_cli::decide(
                 &api,
                 &key,
@@ -1172,6 +1880,7 @@ async fn main() -> anyhow::Result<()> {
             context,
             files,
             org,
+            drive,
         } => {
             let api = Api::from(&Config::load()?);
             let item = thrum_cli::new_item(
@@ -1187,6 +1896,7 @@ async fn main() -> anyhow::Result<()> {
                     labels,
                     context: context.into_iter().collect(),
                     files,
+                    drive,
                 },
             )
             .await?;
@@ -1572,12 +2282,135 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Command::Workflow { action } => {
+            let api = Api::from(&Config::load()?);
+            match action {
+                WorkflowAction::Show { org } => {
+                    let org = org.trim().to_uppercase();
+                    let workflow = thrum_cli::workflow_show(&api, &org).await?;
+                    print!("{}", thrum_cli::workflow_text(&org, &workflow));
+                }
+                WorkflowAction::AddStandardMoves { org } => {
+                    let org = org.trim().to_uppercase();
+                    let added = thrum_cli::workflow_add_standard_moves(&api, &org).await?;
+                    print!("{}", thrum_cli::added_moves_text(&org, &added));
+                }
+                WorkflowAction::Budget {
+                    org,
+                    station,
+                    usd,
+                    minutes,
+                    tokens,
+                } => {
+                    let org = org.trim().to_uppercase();
+                    let change = thrum_cli::BudgetChange {
+                        usd_micros: usd,
+                        seconds: minutes.map(|m| m * 60),
+                        tokens,
+                    };
+                    match station {
+                        Some(station) if !change.is_empty() => {
+                            let changed =
+                                thrum_cli::workflow_budget(&api, &org, &station, &change).await?;
+                            print!(
+                                "{}",
+                                thrum_cli::budget_changed_text(&org, &station, &changed)
+                            );
+                        }
+                        station => {
+                            // A station named with nothing to change is still checked.
+                            if let Some(station) = station {
+                                thrum_cli::workflow_budget(&api, &org, &station, &change).await?;
+                            }
+                            let workflow = thrum_cli::workflow_show(&api, &org).await?;
+                            print!("{}", thrum_cli::budgets_text(&org, &workflow));
+                        }
+                    }
+                }
+            }
+        }
         Command::Projects { org } => {
             let api = Api::from(&Config::load()?);
             print!(
                 "{}",
                 thrum_cli::projects(&api, &org.trim().to_uppercase()).await?
             );
+        }
+        Command::Features { action } => {
+            let api = Api::from(&Config::load()?);
+            let text = match action {
+                FeaturesAction::List { org, project } => thrum_cli::features_text(
+                    &thrum_cli::features_list(&api, &org, project.trim()).await?,
+                ),
+                FeaturesAction::Show {
+                    org,
+                    project,
+                    id,
+                    repository,
+                } => thrum_cli::feature_text(
+                    &thrum_cli::feature_show(
+                        &api,
+                        &org,
+                        project.trim(),
+                        id.trim(),
+                        repository.as_deref(),
+                    )
+                    .await?,
+                ),
+                FeaturesAction::Refresh { org, project } => thrum_cli::refreshed_text(
+                    &thrum_cli::features_refresh(&api, &org, project.trim()).await?,
+                ),
+                FeaturesAction::Upkeep { org, project } => {
+                    let run = thrum_cli::upkeep_start(&api, &org, project.trim()).await?;
+                    format!(
+                        "Upkeep {} queued; `thrumctl features upkeeps {org} {project}` follows it.\n",
+                        run["id"].as_str().unwrap_or("?")
+                    )
+                }
+                FeaturesAction::Upkeeps { org, project } => thrum_cli::upkeeps_text(
+                    &thrum_cli::upkeeps_list(&api, &org, project.trim()).await?,
+                ),
+            };
+            print!("{text}");
+        }
+        Command::Project { action } => {
+            let api = Api::from(&Config::load()?);
+            let (org, project) = match action {
+                ProjectAction::Show { org, slug } => {
+                    let org = org.trim().to_uppercase();
+                    let project = thrum_cli::project_show(&api, &org, slug.trim()).await?;
+                    (org, project)
+                }
+                ProjectAction::Set {
+                    org,
+                    slug,
+                    approve_plans,
+                    ready_after_build,
+                    auto_fix,
+                    ship_on_verify,
+                    agent_resolves_conflicts,
+                    merge_after_review,
+                    doctor,
+                } => {
+                    let org = org.trim().to_uppercase();
+                    let settings = thrum_cli::ProjectSettings {
+                        approve_plans,
+                        ready_after_build,
+                        auto_fix,
+                        ship_on_verify,
+                        agent_resolves_conflicts,
+                        merge_after_review,
+                        doctor: doctor
+                            .iter()
+                            .map(|d| thrum_cli::parse_doctor(d))
+                            .collect::<anyhow::Result<_>>()?,
+                    };
+                    let project =
+                        thrum_cli::project_set(&api, &org, slug.trim(), &settings).await?;
+                    (org, project)
+                }
+            };
+            print!("{}", thrum_cli::project_text(&org, &project));
         }
         Command::Space { key, space, reason } => {
             let api = Api::from(&Config::load()?);
@@ -1766,6 +2599,10 @@ async fn main() -> anyhow::Result<()> {
                     print!("{}", thrum_cli::connection_text(&c));
                 }
             }
+        }
+        Command::Map { action } => {
+            let api = Api::from(&Config::load()?);
+            map_command(&api, action).await?;
         }
         Command::Routine { action } => {
             let api = Api::from(&Config::load()?);
@@ -1963,11 +2800,488 @@ async fn main() -> anyhow::Result<()> {
             thrum_cli::skip(&api, &thrum_cli::normalize_key(&key), &station, &reason).await?;
             println!("Skipped the {station}; the column's next station runs.");
         }
-        Command::Run { key, station } => {
+        Command::Run {
+            key,
+            station,
+            here: true,
+            allowed,
+            github_api,
+            github_token,
+        } => {
+            // The runner's warnings (a file not attached, a clone tried again).
+            tracing_subscriber::fmt()
+                .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+                .with_writer(std::io::stderr)
+                .init();
+            let config = Config::load()?;
+            let key = thrum_cli::normalize_key(&key);
+            let dir = thrum_cli::claim_dir(&key, &station);
+            eprintln!(
+                "Running the {station} of {key} here in a fresh session, as a runner does. It \
+                 can take as long as the station's budget."
+            );
+            let allowed = thrum_cli::allowed_here(
+                allowed,
+                &Config::path().with_file_name(thrum_cli::ALLOW_FILE),
+            )?;
+            eprintln!(
+                "Allow rules for its commands: {}, {}.",
+                allowed.rules.len(),
+                allowed.from
+            );
+            let here = thrum_cli::Here {
+                allowed: allowed.rules,
+                github_api,
+                github_token: github_token.filter(|t| !t.is_empty()),
+                ..Default::default()
+            };
+            thrum_cli::run_here(&config, &key, &station, &dir, here).await?;
+            let a = thrum_cli::artifact(&Api::from(&config), &key, Some(&station)).await?;
+            print!("{}", thrum_cli::artifact_text(&a));
+        }
+        Command::Run { key, station, .. } => {
             let api = Api::from(&Config::load()?);
             thrum_cli::rerun(&api, &thrum_cli::normalize_key(&key), &station, None).await?;
             println!("The {station} is queued.");
         }
+        Command::Artifact {
+            what,
+            station,
+            json,
+        } => {
+            let api = Api::from(&Config::load()?);
+            let a = thrum_cli::artifact(&api, &what, station.as_deref()).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&a)?);
+            } else {
+                print!("{}", thrum_cli::artifact_text(&a));
+            }
+        }
+        Command::Search { org, query, limit } => {
+            let api = Api::from(&Config::load()?);
+            let query = query.join(" ");
+            if query.trim().is_empty() {
+                anyhow::bail!("say what to look for");
+            }
+            let found = thrum_cli::search(&api, &org, &query, limit).await?;
+            print!("{}", thrum_cli::search_text(&found));
+        }
+        Command::Download {
+            what,
+            which,
+            n,
+            artifact,
+            output,
+        } => {
+            let api = Api::from(&Config::load()?);
+            let file = if artifact {
+                if n.is_some() {
+                    anyhow::bail!("an artifact's file is named: --artifact ID NAME");
+                }
+                thrum_cli::Download::Artifact {
+                    id: what,
+                    name: which,
+                }
+            } else {
+                let message = which
+                    .parse()
+                    .with_context(|| format!("{which:?} is not a message id"))?;
+                thrum_cli::Download::Message {
+                    key: thrum_cli::normalize_key(&what),
+                    message,
+                    n: n.context("say which of the message's files, from 0")?,
+                }
+            };
+            let saved = thrum_cli::download(&api, &file, output.as_deref()).await?;
+            println!("Saved {}.", saved.display());
+        }
+        Command::Duplicate { key, of } => {
+            let api = Api::from(&Config::load()?);
+            let key = thrum_cli::normalize_key(&key);
+            let item = thrum_cli::duplicate(&api, &key, &thrum_cli::normalize_key(&of)).await?;
+            match item["state"].as_str() {
+                Some("close") => println!(
+                    "{key} is closed as a duplicate of {}.",
+                    item["duplicate_of"]["key"].as_str().unwrap_or("?")
+                ),
+                _ => println!(
+                    "{key} follows up {} as a possible regression.",
+                    item["duplicate_of"]["key"].as_str().unwrap_or("?")
+                ),
+            }
+        }
+        Command::Dispatch {
+            org,
+            repo,
+            workflow,
+            git_ref,
+            token_env,
+            clear,
+        } => {
+            let api = Api::from(&Config::load()?);
+            let set = match (repo, workflow, git_ref, token_env, clear) {
+                (_, _, _, _, true) => Some(None),
+                (Some(repo), Some(workflow), Some(git_ref), Some(token_env), false) => {
+                    Some(Some(thrum_cli::DispatchSet {
+                        repo,
+                        workflow,
+                        git_ref,
+                        token_env,
+                    }))
+                }
+                _ => None,
+            };
+            print!("{}", thrum_cli::dispatch(&api, &org, set).await?);
+        }
     }
     Ok(())
+}
+
+/// `thrumctl map …`.
+async fn flow_command(api: &Api, action: FlowAction) -> anyhow::Result<()> {
+    match action {
+        FlowAction::Show { org, project, flow } => print!(
+            "{}",
+            thrum_cli::map_flow_show(api, &org, &project, &flow).await?
+        ),
+        FlowAction::Edit {
+            org,
+            project,
+            flow,
+            title,
+            summary,
+            steps,
+        } => {
+            let mut edit = serde_json::json!({});
+            if let Some(t) = title {
+                edit["title"] = serde_json::json!(t);
+            }
+            if let Some(s) = summary {
+                edit["summary"] = serde_json::json!(s);
+            }
+            if !steps.is_empty() {
+                let mut read = Vec::new();
+                for (n, line) in steps.iter().enumerate() {
+                    read.push(thrum_cli::parse_step_line(line).with_context(|| {
+                        format!(
+                            "--step {}: write 'screen-slug: Action label', or 'screen-slug: | \
+                             what is done there'",
+                            n + 1
+                        )
+                    })?);
+                }
+                edit["steps"] = serde_json::json!(read);
+            }
+            let saved = thrum_cli::map_flow_edit(api, &org, &project, &flow, edit).await?;
+            print!("{}", thrum_cli::flow_text(&saved));
+        }
+        FlowAction::Rm { org, project, flow } => {
+            thrum_cli::map_flow_delete(api, &org, &project, &flow).await?;
+            println!("The flow {flow} is removed from {project}'s feature map.");
+        }
+        FlowAction::Accept {
+            org,
+            project,
+            flow,
+            field,
+        } => {
+            let saved =
+                thrum_cli::map_flow_decide(api, &org, &project, &flow, &field, true).await?;
+            print!("{}", thrum_cli::flow_text(&saved));
+        }
+        FlowAction::Dismiss {
+            org,
+            project,
+            flow,
+            field,
+        } => {
+            let saved =
+                thrum_cli::map_flow_decide(api, &org, &project, &flow, &field, false).await?;
+            print!("{}", thrum_cli::flow_text(&saved));
+        }
+        FlowAction::History { org, project, flow } => print!(
+            "{}",
+            thrum_cli::map_flow_history(api, &org, &project, &flow).await?
+        ),
+    }
+    Ok(())
+}
+
+async fn map_command(api: &Api, action: MapAction) -> anyhow::Result<()> {
+    match action {
+        MapAction::Show {
+            org,
+            project,
+            entry,
+        } => print!(
+            "{}",
+            thrum_cli::map_show(api, &org, &project, entry.as_deref()).await?
+        ),
+        MapAction::Edit {
+            org,
+            project,
+            entry,
+            title,
+            area,
+            url,
+            menu,
+            summary,
+            notes,
+            kind,
+            parent,
+            step,
+            actions,
+            file,
+        } => {
+            let mut edit = match &file {
+                Some(path) => serde_json::from_str::<serde_json::Value>(&read_text(path)?)
+                    .context("the entry is not JSON")?,
+                None => serde_json::json!({}),
+            };
+            for (field, value) in [
+                ("title", title),
+                ("area", area),
+                ("url", url),
+                ("summary", summary),
+                ("notes", notes),
+                ("kind", kind),
+                ("parent", parent),
+                ("step", step),
+            ] {
+                if let Some(v) = value {
+                    edit[field] = serde_json::json!(v);
+                }
+            }
+            if !actions.is_empty() {
+                let mut read = Vec::new();
+                for (n, line) in actions.iter().enumerate() {
+                    read.push(thrum_cli::parse_action_line(line).with_context(|| {
+                        format!("--action {}: start with the control's label", n + 1)
+                    })?);
+                }
+                edit["actions"] = serde_json::json!(read);
+            }
+            if let Some(m) = menu {
+                let labels: Vec<&str> = m
+                    .split(['>', '›'])
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                edit["menu"] = serde_json::json!(labels);
+            }
+            let saved = thrum_cli::map_edit(api, &org, &project, &entry, edit).await?;
+            print!("{}", thrum_cli::entry_text(&saved));
+        }
+        MapAction::Mark {
+            org,
+            project,
+            entry,
+            status,
+            reason,
+        } => {
+            let saved =
+                thrum_cli::map_mark(api, &org, &project, &entry, &status, reason.as_deref())
+                    .await?;
+            print!("{}", thrum_cli::entry_text(&saved));
+        }
+        MapAction::Accept {
+            org,
+            project,
+            entry,
+            field,
+        } => {
+            let saved = thrum_cli::map_decide(api, &org, &project, &entry, &field, true).await?;
+            print!("{}", thrum_cli::entry_text(&saved));
+        }
+        MapAction::Dismiss {
+            org,
+            project,
+            entry,
+            field,
+        } => {
+            let saved = thrum_cli::map_decide(api, &org, &project, &entry, &field, false).await?;
+            print!("{}", thrum_cli::entry_text(&saved));
+        }
+        MapAction::Rm {
+            org,
+            project,
+            entry,
+        } => {
+            thrum_cli::map_delete(api, &org, &project, &entry).await?;
+            println!("{entry} is removed from {project}'s feature map.");
+        }
+        MapAction::History {
+            org,
+            project,
+            entry,
+        } => print!(
+            "{}",
+            thrum_cli::map_history(api, &org, &project, entry.as_deref()).await?
+        ),
+        MapAction::Flows { org, project } => {
+            print!("{}", thrum_cli::map_flows(api, &org, &project).await?);
+        }
+        MapAction::Flow { action } => flow_command(api, action).await?,
+        MapAction::Survey { org, project } => {
+            let run = thrum_cli::map_survey(api, &org, &project).await?;
+            println!(
+                "A survey of {project} is queued for a runner that takes tasks; \
+                 `thrumctl map report {}` shows it.",
+                run["id"].as_str().unwrap_or("?")
+            );
+        }
+        MapAction::Surveys { org, project } => {
+            print!("{}", thrum_cli::map_surveys(api, &org, &project).await?);
+        }
+        MapAction::Report { survey } => {
+            print!("{}", thrum_cli::survey_report(api, &survey).await?);
+        }
+        MapAction::Schedule {
+            org,
+            project,
+            cron,
+            by_hand,
+            timezone,
+            max_usd,
+            max_turns,
+            runner_labels,
+        } => {
+            let max_usd_micros = match max_usd {
+                Some(text) => match thrum_cli::parse_usd(&text).map_err(anyhow::Error::msg)? {
+                    thrum_cli::LimitValue::Set(micros) => Some(micros),
+                    thrum_cli::LimitValue::Default => anyhow::bail!("--max-usd takes an amount"),
+                },
+                None => None,
+            };
+            let runner_labels = runner_labels.map(|l| {
+                l.split(',')
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && *l != "none")
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
+            let change = thrum_cli::ScheduleChange {
+                cron: if by_hand { Some(None) } else { cron.map(Some) },
+                timezone,
+                max_usd_micros,
+                max_turns,
+                runner_labels,
+            };
+            let survey = thrum_cli::map_schedule(api, &org, &project, &change).await?;
+            println!(
+                "{project}'s surveys: {}; next {}.",
+                survey["schedule_text"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("by hand only"),
+                survey["next_at"].as_str().unwrap_or("none")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{CommandFactory, Parser};
+
+    use super::{Cli, Command, WorkflowAction};
+
+    fn parse(args: &[&str]) -> Result<Command, String> {
+        Cli::try_parse_from(std::iter::once(&"thrumctl").chain(args))
+            .map(|cli| cli.command)
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn the_commands_are_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn decide_takes_one_decision_or_every_recommended_one() {
+        assert!(matches!(
+            parse(&["decide", "AC-1", "width", "--choice", "2"]),
+            Ok(Command::Decide {
+                id: Some(_),
+                choice: Some(2),
+                recommended: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["decide", "AC-1", "--recommended", "--dry-run"]),
+            Ok(Command::Decide {
+                id: None,
+                choice: None,
+                recommended: true,
+                dry_run: true,
+                ..
+            })
+        ));
+        // One decision still needs its id and an answer.
+        assert!(parse(&["decide", "AC-1"]).is_err());
+        assert!(parse(&["decide", "AC-1", "width"]).is_err());
+        // Every recommended one is that and nothing else; a dry run is of it only.
+        for extra in [
+            &["width"][..],
+            &["--choice", "1"],
+            &["--other", "Mine"],
+            &["--note", "All of them"],
+            &["--lesson"],
+        ] {
+            let args = [&["decide", "AC-1", "--recommended"][..], extra].concat();
+            assert!(parse(&args).is_err(), "{args:?}");
+        }
+        assert!(parse(&["decide", "AC-1", "width", "--choice", "1", "--dry-run"]).is_err());
+        assert!(parse(&["decide", "AC-1", "--dry-run"]).is_err());
+    }
+
+    #[test]
+    fn workflow_budget_reads_dollars_minutes_and_tokens() {
+        let Ok(Command::Workflow {
+            action:
+                WorkflowAction::Budget {
+                    org,
+                    station,
+                    usd,
+                    minutes,
+                    tokens,
+                },
+        }) = parse(&[
+            "workflow",
+            "budget",
+            "AC",
+            "verify",
+            "--usd",
+            "10",
+            "--minutes",
+            "30",
+            "--tokens",
+            "4_000_000",
+        ])
+        else {
+            panic!("workflow budget did not parse");
+        };
+        assert_eq!((org.as_str(), station.as_deref()), ("AC", Some("verify")));
+        assert_eq!(
+            (usd, minutes, tokens),
+            (Some(10_000_000), Some(30), Some(4_000_000))
+        );
+        // Nothing named: a read, of every step, with or without a station.
+        assert!(parse(&["workflow", "budget", "AC"]).is_ok());
+        assert!(parse(&["workflow", "budget", "AC", "verify"]).is_ok());
+        // A change names its station, and amounts that a budget can hold.
+        assert!(parse(&["workflow", "budget", "AC", "--usd", "10"]).is_err());
+        for bad in [
+            &["--usd", "ten"][..],
+            &["--usd", "default"],
+            &["--minutes", "0"],
+            &["--minutes", "1.5"],
+            &["--tokens", "0"],
+        ] {
+            let args = [&["workflow", "budget", "AC", "verify"][..], bad].concat();
+            assert!(parse(&args).is_err(), "{args:?}");
+        }
+    }
 }

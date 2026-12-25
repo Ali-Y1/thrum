@@ -1,0 +1,162 @@
+{
+  "schema": "job/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000017",
+  "item": {
+    "key": "EX-12.2",
+    "kind": "task",
+    "title": "Header layout uses the width",
+    "state": "build",
+    "body": "Part 2 of EX-12: Totals sit outside the box on the statement",
+    "contract": {
+      "directive": "The three totals at the top of the statement sit inside their box at every page width the app supports.",
+      "context": "The statement report page; its header block.",
+      "verification": "Open a statement with six-figure totals at 1280 px and at 390 px wide."
+    },
+    "repositories": [
+      {
+        "name": "example-app",
+        "url": "https://github.com/example/example-app",
+        "github": "example/example-app",
+        "base": "thrum/ex-12.1"
+      }
+    ],
+    "branch": "thrum/ex-12.2",
+    "part_of": {
+      "parent": "EX-12",
+      "parent_title": "Totals sit outside the box on the statement",
+      "number": 2,
+      "repository": "example-app",
+      "tasks": "- [ ] app: lay the header out with it",
+      "stack": {
+        "index": 2,
+        "size": 2
+      },
+      "siblings": [
+        {
+          "key": "EX-12.1",
+          "number": 1,
+          "title": "Box width from the totals",
+          "repository": "example-app",
+          "stack": {
+            "index": 1,
+            "size": 2
+          },
+          "state": "review",
+          "links": [
+            {
+              "kind": "pull_request",
+              "url": "https://github.com/example/example-app/pull/41"
+            }
+          ]
+        },
+        {
+          "key": "EX-12.3",
+          "number": 3,
+          "title": "Web statement header",
+          "repository": "example-web",
+          "stack": {
+            "index": 1,
+            "size": 1
+          },
+          "state": "build"
+        }
+      ]
+    },
+    "blocked_by": [
+      {
+        "key": "EX-12.1",
+        "until": "stack",
+        "state": "review",
+        "reached": true
+      }
+    ]
+  },
+  "column": "build",
+  "step": 0,
+  "station": {
+    "kind": "build",
+    "name": "build",
+    "version": "1",
+    "instructions": "Implement this part's tasks on its branch and open a draft pull request.",
+    "model": "sonnet",
+    "effort": "low",
+    "chosen_by": "artifact",
+    "capped": true
+  },
+  "readable_artifacts": [
+    "0192f0a0-0000-7000-8000-00000000000b",
+    "0192f0a0-0000-7000-8000-00000000000c",
+    "0192f0a0-0000-7000-8000-000000000016"
+  ],
+  "approved": {
+    "plan": "0192f0a0-0000-7000-8000-00000000000b",
+    "spec": "0192f0a0-0000-7000-8000-00000000000c"
+  },
+  "conversation": {
+    "idle_seconds": 600,
+    "messages": [
+      {
+        "id": 1,
+        "at": "2026-10-17T08:59:30Z",
+        "from": "reporter",
+        "name": "Rana",
+        "body": "It is the March statement; on my phone it is worse.",
+        "files": [
+          {
+            "name": "statement.png",
+            "media_type": "image/png",
+            "sha256": "6c043a95dd43f123ccc16ed42802fff8fa70fd20b0c49f77c814a44a1e2f3549",
+            "bytes": 48213
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "at": "2026-10-17T08:59:50Z",
+        "from": "agent",
+        "body": "Thank you. Do the amounts themselves look right, or only their place?"
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "station": "spec",
+      "question": "Where does the web header read the box width from?",
+      "answer": "The published package",
+      "note": "Keep one rule."
+    }
+  ],
+  "epic": {
+    "key": "EX-30",
+    "title": "Statements fit on a phone",
+    "goal": "Every statement reads at 390 px without scrolling sideways. Done when the header, the lines and the totals fit.",
+    "members": [
+      {
+        "key": "EX-14",
+        "title": "Statement lines wrap their descriptions",
+        "state": "review"
+      },
+      {
+        "key": "EX-17",
+        "title": "Totals row stacks below 400 px",
+        "state": "plan"
+      }
+    ]
+  },
+  "agent_resolves_conflicts": true,
+  "continues": "0192f0a0-0000-7000-8000-000000000016",
+  "scopes": [
+    "read_item",
+    "read_artifacts",
+    "write_artifact",
+    "read_messages",
+    "write_message"
+  ],
+  "budget": {
+    "tokens": 30000000,
+    "seconds": 5400,
+    "usd_micros": 20000000
+  },
+  "issued_at": "2026-10-20T10:00:00Z",
+  "deadline": "2026-10-20T12:00:00Z"
+}

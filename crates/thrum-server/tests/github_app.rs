@@ -10,7 +10,7 @@ use aws_lc_rs::signature::{KeyPair as _, RSA_PKCS1_2048_8192_SHA256, UnparsedPub
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{Duration, Utc};
-use common::{Org, TestApp, accepted, artifact, lease, org, signed, submit};
+use common::{Org, TestApp, accepted, artifact, org, signed, submit};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -660,8 +660,10 @@ fn pr() -> Link {
     }
 }
 
+/// A check's lease carries a token that reads GitHub Actions, a review's one that
+/// writes pull requests: each for its job's repositories only, never stored.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
-async fn a_review_lease_carries_a_pull_request_token_scoped_to_its_repositories(pool: PgPool) {
+async fn a_check_and_a_review_lease_carry_tokens_scoped_to_their_work(pool: PgPool) {
     let github = GitHub::start().await;
     let app = board(pool, &github, false).await;
     let p = org(&app).await;
@@ -701,7 +703,36 @@ async fn a_review_lease_carries_a_pull_request_token_scoped_to_its_repositories(
         .post("/items/AC-1/moves", &p.staff, json!({ "to": "review" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{item}");
-    let check = lease(&app, &pusher).await.expect("the check");
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/app/installations/{INSTALLATION}/access_tokens"
+        )))
+        .and(github.signed_by_app())
+        .and(body_partial_json(json!({
+            "repositories": ["api"], "permissions": { "actions": "read" },
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "token": "ghs_check",
+            "expires_at": (Utc::now() + Duration::hours(1)).to_rfc3339(),
+        })))
+        .expect(1)
+        .mount(&github.server)
+        .await;
+    let (status, check) = app.post("/runner/lease", &pusher, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(check["job"]["station"]["kind"], "check");
+    assert_eq!(
+        check["github_tokens"],
+        json!({ "example/api": "ghs_check" })
+    );
+    assert!(
+        !check["job"].to_string().contains("ghs_check"),
+        "the token is not part of the job document"
+    );
+    let check = common::Leased {
+        job: serde_json::from_value(check["job"].clone()).unwrap(),
+        token: check["job_token"].as_str().unwrap().to_owned(),
+    };
     assert_eq!(check.job.station.kind, StationKind::Check);
     let mut checked = artifact(
         &check.job,
@@ -738,10 +769,12 @@ async fn a_review_lease_carries_a_pull_request_token_scoped_to_its_repositories(
         !review["job"].to_string().contains("ghs_review"),
         "the token is not part of the job document"
     );
-    let stored: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM jobs WHERE payload::text LIKE '%ghs_review%'")
-            .fetch_one(&app.state.db)
-            .await
-            .unwrap();
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE payload::text LIKE '%ghs_review%' \
+            OR payload::text LIKE '%ghs_check%'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
     assert_eq!(stored, 0, "never stored");
 }

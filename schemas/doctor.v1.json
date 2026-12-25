@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "doctor/v1",
+  "description": "What the runner's doctor read before verify (`doctor/v1`).",
+  "type": "object",
+  "properties": {
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DoctorReading"
+      }
+    },
+    "schema": {
+      "$ref": "#/$defs/DoctorSchema"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "checks"
+  ],
+  "$defs": {
+    "DoctorReading": {
+      "description": "What the doctor read of one repository.",
+      "type": "object",
+      "properties": {
+        "deployed": {
+          "description": "The commit the app said it runs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "merges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MergeReading"
+          }
+        },
+        "problem": {
+          "description": "Why the doctor could not tell: the address did not answer, the pointer named no commit,\nthe clone has no such commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "url",
+        "label",
+        "merges"
+      ]
+    },
+    "DoctorSchema": {
+      "description": "The format: `doctor/v1`.",
+      "type": "string",
+      "enum": [
+        "doctor/v1"
+      ]
+    },
+    "MergeReading": {
+      "description": "What the doctor found of one merge.",
+      "type": "object",
+      "properties": {
+        "deployed": {
+          "description": "Whether what runs contains it; `null`: the clone could not tell.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "pull": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pull",
+        "name",
+        "sha"
+      ]
+    }
+  }
+}

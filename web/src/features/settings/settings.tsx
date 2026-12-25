@@ -7,34 +7,41 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
+  Archive,
   BookOpen,
   Building,
   Clock,
+  Cpu,
+  Folder,
   FolderGit2,
   FolderInput,
-  Folder,
   Gauge,
   GitBranch,
+  KeyRound,
   LogIn,
+  Map as MapIcon,
   MessagesSquare,
   Pencil,
+  Plug,
   Plus,
   RotateCcw,
   Route,
   Search,
   Sparkles,
+  Stethoscope,
   Trash,
+  type LucideIcon,
   Users,
   Workflow,
-  type LucideIcon,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { NavLink, Navigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import {
   displayName,
   humanize,
   isProjectSlug,
   lifecycleStates,
+  projectSwitches,
   roles,
   stateLabel,
   stationLabel,
@@ -45,6 +52,7 @@ import {
   type Org,
   type OrgDetail,
   type Project,
+  type ProjectSwitch,
   type Repository,
   type StationStep,
 } from '../../api/models';
@@ -65,6 +73,7 @@ import {
   TopBar,
 } from '../../shared/ui/common';
 import { ConfirmDialog, DialogShell, Field, FormDialog, projectPicker, SelectField, ThinkingDialog, type FormFieldSpec } from '../../shared/ui/dialogs';
+import { Toggle } from '../../shared/ui/forms';
 import { useBusy, useDialog, useProjectsChanged, useSession, useShowError, useToast } from '../../shared/providers';
 import { GitHubTab } from './github';
 import { ContextNeedsYou, ContextTab } from './context';
@@ -72,6 +81,9 @@ import { SearchTab } from './embeddings';
 import { SortNeedsYou, SortTab } from './sort';
 import { ChatTab, MemberChatLimitsDialog, type MemberChatLimitsInput } from '../chat/chat-settings';
 import { StationsTab } from './stations';
+import { ConnectionScreen, ConnectionsScreen } from '../connections/connections';
+import { RunnersScreen } from '../runners/runners';
+import { SecretsScreen } from '../secrets/secrets';
 
 interface Page {
   slug: string;
@@ -88,6 +100,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { slug: 'spaces', label: 'Spaces', icon: Building, purpose: 'Your organization, and the outside companies that report to it.' },
       { slug: 'members', label: 'Members', icon: Users, purpose: 'Who uses this board, and in what role.' },
       { slug: 'projects', label: 'Projects', icon: Folder, purpose: 'Group repositories; every item belongs to one project.' },
+      { slug: 'secrets', label: 'Secrets', icon: KeyRound, purpose: 'Tokens and keys the board, its stations and connections use; sealed once saved.' },
     ],
   },
   {
@@ -96,6 +109,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { slug: 'workflow', label: 'Workflow', icon: Workflow, purpose: 'What runs in each column, on which model, and who moves items on.' },
       { slug: 'stations', label: 'Stations', icon: Route, purpose: 'What each station is told, and what it learnt from you.' },
       { slug: 'sort', label: 'Sort', icon: Sparkles, purpose: 'Jev labels each item, sets its priority and picks its thinking.' },
+      { slug: 'runners', label: 'Runners', icon: Cpu, purpose: 'The machines that take the stations’ jobs, their labels and health.' },
     ],
   },
   {
@@ -107,15 +121,18 @@ const groups: { label: string; pages: Page[] }[] = [
     ],
   },
   {
-    label: 'Connections',
-    pages: [{ slug: 'github', label: 'GitHub', icon: GitBranch, purpose: 'How the board reads repositories and pull requests.' }],
+    label: 'Integrations',
+    pages: [
+      { slug: 'github', label: 'GitHub', icon: GitBranch, purpose: 'How the board reads repositories and pull requests.' },
+      { slug: 'connections', label: 'Connections', icon: Plug, purpose: 'MCP servers the agents may use, and who may call which tool.' },
+    ],
   },
 ];
 
 const pages = groups.flatMap((g) => g.pages);
 
 export function SettingsScreen() {
-  const { tab } = useParams();
+  const { tab, sub } = useParams();
   const session = useSession();
   const org = session.org!;
   if (!tab) return <Navigate to="/settings/spaces" replace />;
@@ -148,6 +165,9 @@ export function SettingsScreen() {
           {tab === 'search' && <SearchTab orgKey={org.key} />}
           {tab === 'context' && <ContextTab orgKey={org.key} />}
           {tab === 'github' && <GitHubTab key={org.key} org={org} />}
+          {tab === 'secrets' && <SecretsScreen embedded />}
+          {tab === 'runners' && <RunnersScreen embedded />}
+          {tab === 'connections' && (sub ? <ConnectionScreen embedded name={sub} /> : <ConnectionsScreen embedded />)}
         </div>
       </div>
     </div>
@@ -335,9 +355,21 @@ const triageIdleError = (v: string) => {
     : `A whole number of seconds from ${TRIAGE_IDLE_MIN} to ${TRIAGE_IDLE_MAX}.`;
 };
 
+const CLOSED_DAYS_MIN = 1;
+const CLOSED_DAYS_MAX = 365;
+
+/** A whole number of days a closed item stays on the board, or the sentence that says why not. */
+const closedDaysError = (v: string) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= CLOSED_DAYS_MIN && n <= CLOSED_DAYS_MAX
+    ? null
+    : `A whole number of days from ${CLOSED_DAYS_MIN} to ${CLOSED_DAYS_MAX}.`;
+};
+
 /**
  * The org's name and key; staff rename it. The key, and so every item key, stays.
- * Also how long its triage conversation waits for a person, or the board's default.
+ * Also how long its triage conversation waits for a person, or the board's default,
+ * and how many days a closed item stays on the board.
  */
 function OrgHeader() {
   const session = useSession();
@@ -372,6 +404,30 @@ function OrgHeader() {
     const seconds = values['seconds'] ? Number(values['seconds']) : null;
     if (await post(() => session.request((api) => api.setTriageIdle(org.key, seconds)))) {
       void queries.invalidateQueries({ queryKey: ['org', org.key] });
+    }
+  };
+  const editClosedDays = async (d: OrgDetail) => {
+    const values = await dialog<Record<string, string>>((close) => (
+      <FormDialog
+        title="Closed items on the board"
+        submitLabel="Save"
+        close={close}
+        fields={[
+          {
+            name: 'days',
+            label: `Days (${CLOSED_DAYS_MIN}–${CLOSED_DAYS_MAX}; empty: the board default, ${d.closedDaysDefault})`,
+            initial: d.closedDaysOwn == null ? '' : String(d.closedDaysOwn),
+            validator: closedDaysError,
+          },
+        ]}
+      />
+    ));
+    if (!values) return;
+    const days = values['days'] ? Number(values['days']) : null;
+    if (await post(() => session.request((api) => api.setClosedDays(org.key, days)))) {
+      void queries.invalidateQueries({ queryKey: ['org', org.key] });
+      // The board reads the window from the org list.
+      await session.reloadOrgs().catch(showError);
     }
   };
   const rename = async () => {
@@ -421,6 +477,29 @@ function OrgHeader() {
                 label="Change the triage idle time"
                 onClick={() => void editIdle(detail.data)}
                 testId="org.triageIdle.edit"
+              />
+            </span>
+          </div>
+        )}
+        {detail.data && (
+          <div className="set-row" data-testid="org.closedDays">
+            <span className="set-icon">
+              <Archive size={17} aria-hidden />
+            </span>
+            <span className="row-card-text">
+              <span>
+                Closed items stay on the board {detail.data.closedDaysOwn ?? detail.data.closedDaysDefault} days
+                {detail.data.closedDaysOwn == null ? ' (the board default)' : ''}
+              </span>
+              <span className="small muted">After that, and for done and won't do epics, the board's "Show closed" shows them.</span>
+            </span>
+            <span className="set-actions">
+              <IconButton
+                icon={Pencil}
+                size={17}
+                label="Change how long closed items stay"
+                onClick={() => void editClosedDays(detail.data)}
+                testId="org.closedDays.edit"
               />
             </span>
           </div>
@@ -626,13 +705,30 @@ const slugError = (slug: string) =>
 /**
  * The org's projects, each with its repositories: add a project, rename
  * one, add a repository to one; move a repository to another project, remove an
- * empty project.
+ * empty project. Each also shows its switches, the ones `thrumctl project show`
+ * prints, and a change of one is saved at once.
  */
 function ProjectsTab({ org }: { org: Org }) {
   const session = useSession();
+  const queries = useQueryClient();
   const dialog = useDialog();
   const post = usePost();
   const projectsChanged = useProjectsChanged();
+  /** The switch being saved, as `slug.field`: it waits for the board's answer. */
+  const [saving, setSaving] = useState<string | null>(null);
+
+  /** Switches one setting of a project; the project the board answers replaces the one shown. */
+  const setSwitch = async (p: Project, field: ProjectSwitch, value: boolean) => {
+    if (saving != null) return;
+    setSaving(`${p.slug}.${field}`);
+    await post(async () => {
+      const saved = await session.request((api) => api.setProjectSettings(org.key, p.slug, { [field]: value }));
+      queries.setQueryData<Project[]>(['projects', org.key], (list) =>
+        list?.map((o) => (o.slug === p.slug ? saved : o)),
+      );
+    });
+    setSaving(null);
+  };
   const projects = useQuery({
     queryKey: ['projects', org.key],
     queryFn: () => session.request((api) => api.listProjects(org.key)),
@@ -687,6 +783,29 @@ function ProjectsTab({ org }: { org: Org }) {
         }),
       ),
     );
+  };
+
+  /** Sets (or, with [remove], removes) the doctor of one repository. */
+  const editDoctor = async (p: Project, r: Repository, remove = false) => {
+    const now = p.doctor[r.name];
+    let setting = null;
+    if (!remove) {
+      const values = await form(
+        `Doctor of ${r.name}`,
+        [
+          { name: 'url', label: 'Address that says what commit stage runs (http or https)', required: true, initial: now?.url ?? '', validator: doctorUrlError },
+          { name: 'pointer', label: 'JSON pointer to the commit', required: true, initial: now?.pointer ?? '/git_sha', validator: pointerError },
+          { name: 'label', label: 'What it is called (stage when empty)', initial: now?.label ?? '' },
+        ],
+        'Save',
+      );
+      if (!values) return;
+      setting = { url: values['url'], pointer: values['pointer'], label: values['label'] || null };
+    }
+    await post(async () => {
+      const saved = await session.request((api) => api.setProjectDoctor(org.key, p.slug, r.name, setting));
+      queries.setQueryData<Project[]>(['projects', org.key], (list) => list?.map((o) => (o.slug === p.slug ? saved : o)));
+    });
   };
 
   const moveRepository = async (p: Project, r: Repository, all: Project[]) => {
@@ -756,6 +875,12 @@ function ProjectsTab({ org }: { org: Org }) {
                       <span>{r.name}</span>
                       <span className="small muted ellipsis">{r.githubFullName ?? r.url}</span>
                     </a>
+                    <DoctorLine
+                      setting={p.doctor[r.name] ?? null}
+                      testId={`repository.${r.name}.doctor`}
+                      onEdit={() => void editDoctor(p, r)}
+                      onRemove={() => void editDoctor(p, r, true)}
+                    />
                     {!only && (
                       <span className="set-actions">
                         <IconButton
@@ -769,10 +894,26 @@ function ProjectsTab({ org }: { org: Org }) {
                     )}
                   </div>
                 ))}
+                <div className="project-settings" data-testid={`project.settings.${p.slug}`}>
+                  {projectSwitches.map((s) => (
+                    <Toggle
+                      key={s.field}
+                      label={s.label}
+                      helper={s.explain(p)}
+                      checked={p[s.field]}
+                      disabled={saving != null}
+                      onChange={(value) => void setSwitch(p, s.field, value)}
+                      testId={`project.${p.slug}.${s.field}`}
+                    />
+                  ))}
+                </div>
                 <div className="project-actions">
                   <button className="btn text compact" onClick={() => void addRepository(p)} data-testid={`project.addRepository.${p.slug}`}>
                     <Plus size={16} aria-hidden /> Add repository
                   </button>
+                  <Link to={`/feature-map/${encodeURIComponent(p.slug)}`} className="btn text compact" data-testid={`project.featureMap.${p.slug}`}>
+                    <MapIcon size={16} aria-hidden /> Feature map
+                  </Link>
                 </div>
               </div>
             );
@@ -780,6 +921,54 @@ function ProjectsTab({ org }: { org: Org }) {
         </ListTab>
       )}
     </QueryView>
+  );
+}
+
+/** An http(s) address, as the board takes a doctor's. */
+const doctorUrlError = (v: string): string | null => {
+  try {
+    const u = new URL(v);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? null : 'An http or https address.';
+  } catch {
+    return 'An http or https address.';
+  }
+};
+
+/** A JSON pointer: empty, or `/`-separated (`/git_sha`). */
+const pointerError = (v: string): string | null =>
+  v.startsWith('/') && !/~[^01]|~$/.test(v) ? null : 'A JSON pointer starts with /, as /git_sha.';
+
+/**
+ * A repository's doctor: where its stage says what commit it runs, read before verify
+ * drives anything; edited as a form.
+ */
+function DoctorLine({
+  setting,
+  testId,
+  onEdit,
+  onRemove,
+}: {
+  setting: { url: string; pointer: string; label?: string | null } | null;
+  testId: string;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="set-actions doctor-line" data-testid={testId}>
+      {setting ? (
+        <>
+          <span className="small muted ellipsis" title={`${setting.url}#${setting.pointer}`}>
+            <Stethoscope size={13} aria-hidden /> {setting.label || 'stage'}: {setting.url} {setting.pointer}
+          </span>
+          <IconButton icon={Pencil} size={15} label="Change the doctor" onClick={onEdit} testId={`${testId}.edit`} />
+          <IconButton icon={Trash} size={15} label="Remove the doctor" onClick={onRemove} testId={`${testId}.remove`} />
+        </>
+      ) : (
+        <button type="button" className="btn text compact" onClick={onEdit} data-testid={`${testId}.add`}>
+          <Stethoscope size={14} aria-hidden /> Doctor
+        </button>
+      )}
+    </span>
   );
 }
 

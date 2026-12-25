@@ -1,4 +1,4 @@
-import { type Json, bool, intOrNull, list, obj, objOrNull, str, strOrNull, time } from './decode';
+import { type Json, bool, intOrNull, list, obj, objOrNull, str, strOrNull, time, timeOrNull } from './decode';
 import { type Item, stationRun } from './items';
 
 // ---- Decisions, staff only ---------------------------------------------
@@ -24,6 +24,8 @@ export interface DecisionAnswer {
   note: string | null;
   by: string | null;
   at: Date;
+  /** The board took the likeliest option after nobody answered; `by` is null. */
+  settled: boolean;
 }
 
 /** A question a station asked staff, with its choices. */
@@ -44,6 +46,11 @@ export interface Decision {
   status: string;
   answer: DecisionAnswer | null;
   askedAt: Date;
+  /**
+   * An open label decision of the sort: the board answers it then with its recommended option
+   * unless staff answer first. Null for every other decision.
+   */
+  settlesAt: Date | null;
 }
 
 export const decodeDecision = (j: Json): Decision => {
@@ -67,9 +74,11 @@ export const decodeDecision = (j: Json): Decision => {
           note: strOrNull(a, 'note'),
           by: by ? strOrNull(by, 'name') : null,
           at: time(a, 'at', 'DecisionAnswer'),
+          settled: bool(a, 'settled'),
         }
       : null,
     askedAt: time(j, 'asked_at', 'Decision'),
+    settlesAt: timeOrNull(j, 'settles_at'),
   };
 };
 
@@ -94,6 +103,45 @@ export const decodeOrgDecision = (j: Json): OrgDecision => {
 export const decisionStatuses = ['open', 'answered', 'dropped'] as const;
 
 export const isOpenDecision = (d: Decision): boolean => d.status === 'open';
+
+/** Open, and the board settles it by itself unless staff answer first. */
+export const settlesItself = (d: Decision): boolean => isOpenDecision(d) && d.settlesAt != null;
+
+/**
+ * Open, and only staff answer it: what `decisions_open` counts, the ones the board settles left
+ * out.
+ */
+export const awaitsStaff = (d: Decision): boolean => isOpenDecision(d) && d.settlesAt == null;
+
+/** An open decision with the option its station recommends: what "Take the recommended" answers. */
+export interface RecommendedAnswer<D extends Decision = Decision> {
+  decision: D;
+  /** The option's index, as the answer sends it. */
+  choice: number;
+  option: DecisionOption;
+}
+
+/** The open decisions among [decisions] that have a recommended option, each with it, in their order. */
+export function recommendedAnswers<D extends Decision>(decisions: D[]): RecommendedAnswer<D>[] {
+  const out: RecommendedAnswer<D>[] = [];
+  for (const decision of decisions) {
+    if (!isOpenDecision(decision)) continue;
+    const choice = decision.options.findIndex((o) => o.recommended);
+    if (choice >= 0) out.push({ decision, choice, option: decision.options[choice]! });
+  }
+  return out;
+}
+
+/** [decisions] by the item that asks them: the items in the order they first appear, each with its decisions in theirs. */
+export function decisionsByItem(decisions: OrgDecision[]): { item: OrgDecision['item']; decisions: OrgDecision[] }[] {
+  const groups = new Map<string, { item: OrgDecision['item']; decisions: OrgDecision[] }>();
+  for (const d of decisions) {
+    const group = groups.get(d.item.key);
+    if (group) group.decisions.push(d);
+    else groups.set(d.item.key, { item: d.item, decisions: [d] });
+  }
+  return [...groups.values()];
+}
 
 /** The answer as one line: the chosen option's label, or the text staff wrote. */
 export function answerText(d: Decision): string | null {

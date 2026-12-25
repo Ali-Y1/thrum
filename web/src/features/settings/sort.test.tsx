@@ -202,6 +202,21 @@ describe('the sort file form', () => {
     expect(await screen.findByText(/Version 4 by Sam/)).toBeInTheDocument();
   });
 
+  it('saves how long a label decision waits before the board settles it, 0 for never', async () => {
+    const board = new FakeBoard()
+      .on('GET /orgs/AC/sort', settings({ ...base, settle_after_hours: 48 }))
+      .on('GET /orgs/AC/sort/proposals', [])
+      .on('PUT /orgs/AC/sort', (r: Recorded) => settings(r.body, 4));
+    const { user } = await renderApp(board, '/settings/sort');
+    const field = await screen.findByTestId('sort.form.settleAfter');
+    expect(field).toHaveValue(48);
+    await user.clear(field);
+    await user.type(field, '0');
+    await user.click(screen.getByTestId('sort.save'));
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/sort')).toHaveLength(1));
+    expect(board.sent('PUT /orgs/AC/sort')[0]!.body).toEqual({ ...base, settle_after_hours: 0 });
+  });
+
   it('fills the form from an uploaded file, saves it, and downloads it', async () => {
     const uploaded = {
       model: 'typesafe/jev-1.14',

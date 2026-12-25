@@ -1,0 +1,19 @@
+{
+  "schema": "doctor/v1",
+  "checks": [
+    {
+      "repository": "example-app",
+      "url": "https://stage.example.com/api/version",
+      "label": "stage",
+      "deployed": "372c9eb0aa1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "merges": [
+        {
+          "pull": "https://github.com/example/example-app/pull/42",
+          "name": "example-app#42",
+          "sha": "9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
+          "deployed": false
+        }
+      ]
+    }
+  ]
+}

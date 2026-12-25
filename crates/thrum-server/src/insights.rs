@@ -35,6 +35,56 @@ pub struct Insights {
     pub stations: Vec<StationStats>,
     pub pull_requests: PullRequests,
     pub commits: Commits,
+    pub reviews: Reviews,
+}
+
+/// How noisy the reviews are: findings of reviews in the window by effective
+/// outcome. Open and unknown findings are counted but in no rate.
+#[derive(Debug, Serialize)]
+pub struct Reviews {
+    /// Review runs, not `error`, in the window.
+    pub runs: i64,
+    pub first_round: FirstRound,
+    pub by_severity: Vec<SeverityFindings>,
+    pub outcomes: Outcomes,
+    /// wrong ÷ (fixed + ignored + wrong + dropped).
+    pub wrong_rate: Option<f64>,
+    /// fixed ÷ (fixed + ignored): a dropped finding was never chosen to stay.
+    pub fixed_share: Option<f64>,
+}
+
+/// Items and parts whose first non-error review ran in the window, and those it passed.
+#[derive(Debug, Serialize)]
+pub struct FirstRound {
+    pub items: i64,
+    pub passed: i64,
+}
+
+#[derive(Debug, Default, Serialize, sqlx::FromRow)]
+pub struct Outcomes {
+    pub fixed: i64,
+    pub ignored: i64,
+    pub wrong: i64,
+    pub dropped: i64,
+    pub open: i64,
+    pub unknown: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct SeverityRow {
+    severity: String,
+    findings: i64,
+    #[sqlx(flatten)]
+    outcomes: Outcomes,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SeverityFindings {
+    pub severity: String,
+    pub findings: i64,
+    pub per_review: Option<f64>,
+    #[serde(flatten)]
+    pub outcomes: Outcomes,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -127,6 +177,8 @@ pub struct WaitingCounts {
     pub held: i64,
     pub blocked: i64,
     pub tester: i64,
+    /// Items in Review whose check and review passed: staff merge them.
+    pub merge: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -259,6 +311,7 @@ pub async fn compute(
             Some(Waiting::Held { .. }) => waiting.held += 1,
             Some(Waiting::Blocked) => waiting.blocked += 1,
             Some(Waiting::Tester) => waiting.tester += 1,
+            Some(Waiting::Merge { .. }) => waiting.merge += 1,
             None => {}
         }
     }
@@ -433,6 +486,7 @@ pub async fn compute(
     .await?;
     let pull_requests = pull_requests(conn, org.id, since, project).await?;
     let commits = commits(conn, org.id, since, project).await?;
+    let reviews = reviews(conn, org.id, since, space, project).await?;
 
     Ok(Insights {
         days,
@@ -446,6 +500,99 @@ pub async fn compute(
         stations,
         pull_requests,
         commits,
+        reviews,
+    })
+}
+
+fn ratio(part: i64, whole: i64, places: i32) -> Option<f64> {
+    (whole > 0).then(|| {
+        let scale = 10f64.powi(places);
+        (part as f64 / whole as f64 * scale).round() / scale
+    })
+}
+
+/// The reviews of the org's items (for `space` and `project` when given).
+async fn reviews(
+    conn: &mut PgConnection,
+    org: Uuid,
+    since: DateTime<Utc>,
+    space: Option<Uuid>,
+    project: Option<Uuid>,
+) -> AppResult<Reviews> {
+    let runs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM artifacts a JOIN items i ON i.id = a.item_id \
+         WHERE a.org_id = $1 AND a.station = 'review' AND a.verdict <> 'error' \
+           AND a.created_at >= $2 AND ($3::uuid IS NULL OR i.space_id = $3) \
+           AND ($4::uuid IS NULL OR i.project_id = $4)",
+    )
+    .bind(org)
+    .bind(since)
+    .bind(space)
+    .bind(project)
+    .fetch_one(&mut *conn)
+    .await?;
+    let (items, passed): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE f.verdict = 'pass') FROM ( \
+            SELECT DISTINCT ON (a.item_id) a.verdict, a.created_at \
+            FROM artifacts a JOIN items i ON i.id = a.item_id \
+            WHERE a.org_id = $1 AND a.station = 'review' AND a.verdict <> 'error' \
+              AND ($3::uuid IS NULL OR i.space_id = $3) AND ($4::uuid IS NULL OR i.project_id = $4) \
+            ORDER BY a.item_id, a.created_at, a.id) f \
+         WHERE f.created_at >= $2",
+    )
+    .bind(org)
+    .bind(since)
+    .bind(space)
+    .bind(project)
+    .fetch_one(&mut *conn)
+    .await?;
+    let rows: Vec<SeverityRow> = sqlx::query_as(
+        "SELECT k.severity, count(r.id) AS findings, \
+            count(r.id) FILTER (WHERE r.wrong_at IS NULL AND r.outcome = 'fixed') AS fixed, \
+            count(r.id) FILTER (WHERE r.wrong_at IS NULL AND r.outcome = 'ignored') AS ignored, \
+            count(r.id) FILTER (WHERE r.wrong_at IS NOT NULL) AS wrong, \
+            count(r.id) FILTER (WHERE r.wrong_at IS NULL AND r.outcome = 'dropped') AS dropped, \
+            count(r.id) FILTER (WHERE r.wrong_at IS NULL AND r.outcome IS NULL) AS open, \
+            count(r.id) FILTER (WHERE r.wrong_at IS NULL AND r.outcome = 'unknown') AS unknown \
+         FROM unnest(ARRAY['blocking', 'major', 'minor', 'nit']) WITH ORDINALITY AS k(severity, n) \
+         LEFT JOIN (review_findings r JOIN items i ON i.id = r.item_id) \
+           ON r.severity = k.severity AND r.org_id = $1 AND r.reviewed_at >= $2 \
+          AND ($3::uuid IS NULL OR i.space_id = $3) AND ($4::uuid IS NULL OR i.project_id = $4) \
+         GROUP BY k.severity, k.n ORDER BY k.n",
+    )
+    .bind(org)
+    .bind(since)
+    .bind(space)
+    .bind(project)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut outcomes = Outcomes::default();
+    let by_severity = rows
+        .into_iter()
+        .map(|row| {
+            let o = &row.outcomes;
+            outcomes.fixed += o.fixed;
+            outcomes.ignored += o.ignored;
+            outcomes.wrong += o.wrong;
+            outcomes.dropped += o.dropped;
+            outcomes.open += o.open;
+            outcomes.unknown += o.unknown;
+            SeverityFindings {
+                severity: row.severity,
+                findings: row.findings,
+                per_review: ratio(row.findings, runs, 2),
+                outcomes: row.outcomes,
+            }
+        })
+        .collect();
+    let decided = outcomes.fixed + outcomes.ignored + outcomes.wrong + outcomes.dropped;
+    Ok(Reviews {
+        runs,
+        first_round: FirstRound { items, passed },
+        by_severity,
+        wrong_rate: ratio(outcomes.wrong, decided, 3),
+        fixed_share: ratio(outcomes.fixed, outcomes.fixed + outcomes.ignored, 3),
+        outcomes,
     })
 }
 

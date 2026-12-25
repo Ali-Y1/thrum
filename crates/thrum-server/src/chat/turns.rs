@@ -82,7 +82,15 @@ pub async fn lease_turn(
     lease_seconds: i64,
     board_url: &str,
 ) -> AppResult<Option<(ChatTurn, String)>> {
-    if runner.paused {
+    // As the runner stands now, not as its token was read: a long-poll may have begun before it
+    // was paused or said it cannot work. A runner that cannot work takes no turn, as it takes no
+    // job.
+    let able: bool =
+        sqlx::query_scalar("SELECT NOT paused AND health_cause IS NULL FROM runners WHERE id = $1")
+            .bind(runner.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !able {
         return Ok(None);
     }
     loop {

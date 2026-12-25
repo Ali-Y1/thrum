@@ -11,7 +11,12 @@ for, and what waits for them: the board marks those items `▶` by who is lookin
 for staff a plan or spec to approve or a station that held an item, for a reporter the chat's
 questions, for a tester the test, and for anyone the questions on an item they filed. Other
 waits say who they are for ("waits for the reporter", "waits for staff", "waits for a
-tester"). Mention open decisions too (`thrumctl decisions`, staff). `--needs-you` (alias
+tester"). For staff, the `▶` lines right under an org's heading are what needs them outside
+the items: a runner that cannot work, since when and what fixes it ("Sign Claude
+Code in again on runner ec2 …"; it resumes by itself), and the jobs no runner may take now,
+with why; say them first. A merge wait may add "CI failed again: <jobs>": the board
+reran the failed jobs once and they failed again. Mention open decisions too (`thrumctl
+decisions`, staff). `--needs-you` (alias
 `--mine`) lists only the marked items, under their epic when they have one. Epics come first,
 as cards with their progress. Each reader chooses per epic where its members stand: in their columns (the default), each tagged with its epic (`AC-1 [AC-4] …`) while
 the epic's card says how many cards it has there; or grouped, as the indented rows of the

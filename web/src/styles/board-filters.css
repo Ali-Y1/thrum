@@ -58,6 +58,69 @@ table.github-repositories td {
   gap: 6px;
 }
 
+/* Saved views, tabs above the finder. The active tab's actions sit beside it. */
+.view-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 12px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex: none;
+  border-bottom: 1px solid var(--border);
+}
+.view-tab-wrap {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.view-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--on-surface-variant);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.view-tab:hover {
+  color: var(--on-surface);
+}
+.view-tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+.view-tab:focus-visible {
+  outline-offset: -2px;
+}
+.view-tab.add {
+  color: var(--muted);
+  font-weight: 500;
+}
+.view-tab-changed {
+  color: var(--warning);
+  font-size: 18px;
+  line-height: 1;
+}
+.view-tab-wrap .menu .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+/* The tabs scroll sideways, so the open menu is placed against the page, not clipped. */
+.view-tab-wrap .menu-list {
+  position: fixed;
+  top: auto;
+  right: auto;
+  margin-top: 4px;
+}
+
 /* search, sort and the priority / kind / label filters above the board. */
 .finder {
   display: flex;

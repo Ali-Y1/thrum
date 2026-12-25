@@ -54,6 +54,10 @@ pub const DEFAULT_MODEL: &str = "typesafe/jev-1.13";
 pub const DEFAULT_THRESHOLD: f64 = 0.85;
 /// The longest a sort waits for its answers when the file does not say.
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 20;
+/// How long a label decision waits for staff before the board settles it.
+pub const DEFAULT_SETTLE_HOURS: u32 = 48;
+/// The longest `settle_after_hours` may be: thirty days.
+pub const MAX_SETTLE_HOURS: u32 = 720;
 /// What a file's `timeout_seconds` may be.
 pub const TIMEOUT_SECONDS: RangeInclusive<u64> = 1..=60;
 /// How much longer than the sort's timeout a queued plan, spec, build or review job waits for
@@ -122,6 +126,11 @@ pub struct SortFile {
     /// [`crate::triage::tuning::TUNER_TIMEOUT_SECONDS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuner_timeout_seconds: Option<u64>,
+    /// How long a label decision the sort asked waits for staff before the board takes its
+    /// likeliest option, in hours; default [`DEFAULT_SETTLE_HOURS`], 0 never, at
+    /// most [`MAX_SETTLE_HOURS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settle_after_hours: Option<u32>,
 }
 
 /// One label group: an item carries at most one of its labels.
@@ -221,6 +230,11 @@ impl SortFile {
                     range.end()
                 ));
             }
+        }
+        if let Some(h) = self.settle_after_hours.filter(|h| *h > MAX_SETTLE_HOURS) {
+            p.push(format!(
+                "settle_after_hours {h} is more than {MAX_SETTLE_HOURS} (0 never settles)"
+            ));
         }
         if self.labels.len() > MAX_GROUPS {
             p.push(format!("at most {MAX_GROUPS} label groups"));
@@ -351,6 +365,15 @@ impl SortFile {
     /// The longest a queued plan, spec, build or review job waits for its item's sort.
     pub fn hold_seconds(&self) -> u64 {
         self.timeout().as_secs() + HOLD_MARGIN_SECONDS
+    }
+
+    /// How long an open label decision waits for staff before the board settles it; `None`:
+    /// never.
+    pub fn settle_after(&self) -> Option<chrono::Duration> {
+        match self.settle_after_hours.unwrap_or(DEFAULT_SETTLE_HOURS) {
+            0 => None,
+            h => Some(chrono::Duration::hours(i64::from(h))),
+        }
     }
 
     /// The longest a tuning run waits for its drafting call.
@@ -1124,6 +1147,7 @@ impl Run<'_> {
                         })
                         .collect(),
                     other: true,
+                    answered: None,
                 });
             }
         }
@@ -1372,10 +1396,17 @@ impl Run<'_> {
             conversation: None,
             related: Vec::new(),
             context: None,
+            feature_map: None,
+            features: None,
+            doctor: None,
             decisions: Vec::new(),
             epic: None,
             follows_up: None,
             auto_fix: None,
+            last_review: None,
+            agent_resolves_conflicts: false,
+            fix_without_spec: false,
+            continues: None,
             scopes: BTreeSet::from([Scope::ReadItem, Scope::WriteArtifact]),
             budget: Budget {
                 tokens: 100_000,
@@ -1409,6 +1440,7 @@ impl Run<'_> {
                 kind: RunnerKind::Board,
                 id: "board".to_owned(),
                 run_url: None,
+                fresh: false,
             },
             model: Some(ModelRef {
                 name: self.file.model.clone(),
@@ -1425,7 +1457,12 @@ impl Run<'_> {
             next: None,
             decisions: unsure,
             findings: Vec::new(),
+            previous_findings: Vec::new(),
             duplicate_of: None,
+            waits_for: Vec::new(),
+            features: Vec::new(),
+            cause: None,
+            pull_requests: Vec::new(),
             inputs: Inputs {
                 item_digest: job.item.digest(),
                 artifacts: Vec::new(),
@@ -1509,7 +1546,7 @@ impl Run<'_> {
         // and keeps them.
         if verdict == Verdict::Pass {
             decisions::drop_open(conn, item.id, StationKind::Sort).await?;
-            decisions::record(conn, item.id, &artifact).await?;
+            decisions::record(conn, item.id, &artifact, None).await?;
         }
         Ok(artifact.id)
     }
@@ -1522,6 +1559,62 @@ pub(crate) fn round(p: f64) -> f64 {
 
 // ---------------------------------------------------------------------------------------
 // Answering its decision
+
+/// How long the org's sort file lets a label decision wait before the board settles it; `None`
+/// when it has no sort file or settles none.
+pub async fn settle_after_for(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> AppResult<Option<chrono::Duration>> {
+    Ok(file(conn, org_id)
+        .await?
+        .and_then(|(_, f)| f.settle_after()))
+}
+
+/// What setting `label` as the item's one label of `group` adds and removes (`none`: no label),
+/// applied; `None` when it changes nothing.
+async fn set_group(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    group: &str,
+    label: &str,
+    offered: &[String],
+) -> AppResult<Option<Value>> {
+    let file = file(conn, item.org_id).await?.map(|(_, f)| f);
+    let mut members: Vec<String> = offered.iter().filter(|l| *l != NONE).cloned().collect();
+    if let Some(g) = file.as_ref().and_then(|f| f.group(group)) {
+        members.extend(g.labels());
+    }
+    let add: Vec<String> = if label == NONE {
+        Vec::new()
+    } else {
+        vec![label.to_owned()]
+    };
+    let remove: Vec<String> = item
+        .labels
+        .iter()
+        .filter(|l| members.contains(l) && l.as_str() != label)
+        .cloned()
+        .collect();
+    marks::apply_labels(conn, item, &add, &remove).await
+}
+
+/// The board settled the sort's decision `group` with `label`: the label is the
+/// board's, as the sort's own are, so a later sort or staff may change it; no example is kept.
+pub async fn settled(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    group: &str,
+    label: &str,
+    offered: &[String],
+) -> AppResult<()> {
+    if let Some(mut data) = set_group(conn, item, group, label, offered).await? {
+        data["group"] = json!(group);
+        data["by"] = json!("settled");
+        engine::system_event(conn, item.id, "labels", data).await?;
+    }
+    Ok(())
+}
 
 /// Staff answered the sort's decision `group` with `label`: set it as theirs, which pins the
 /// group, and remove the group's other labels. `none` sets no label.

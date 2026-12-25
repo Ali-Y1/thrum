@@ -1,7 +1,7 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeBoard, Reply } from '../../test/fake-board';
-import { githubJson, installationJson, orgJson, projectJson } from '../../test/fixtures';
+import { githubJson, installationJson, orgDetailJson, orgJson, projectJson } from '../../test/fixtures';
 import { renderApp } from '../../test/harness';
 import { browser } from './github';
 
@@ -165,5 +165,60 @@ describe('settings, GitHub', () => {
     await renderApp(board, '/settings/github?org=AC&github=failed');
     expect(await screen.findByTestId('github.failed')).toHaveTextContent('GitHub was not connected');
     expect(screen.queryByTestId('github.connected')).toBeNull();
+  });
+});
+
+describe('settings, GitHub, stations in GitHub Actions', () => {
+  const withDispatch = (dispatch: unknown) =>
+    boardWith(githubJson()).on('GET /orgs/AC', { ...orgDetailJson(), dispatch });
+
+  it('starts the workflow for github jobs, and stops it', async () => {
+    const board = withDispatch(null).on('PUT /orgs/AC/dispatch', {
+      repo: 'acme/acme-ci',
+      workflow: 'thrum-station.yml',
+      ref: 'main',
+      token_env: 'THRUM_GITHUB_TOKEN',
+    });
+    const { user } = await renderApp(board, '/settings/github');
+    expect(await screen.findByTestId('dispatch.status')).toHaveTextContent('Off: jobs labelled github wait');
+    await user.type(screen.getByTestId('dispatch.repo'), ' acme/acme-ci ');
+    await user.click(screen.getByTestId('dispatch.save'));
+    await waitFor(() =>
+      expect(board.sent('PUT /orgs/AC/dispatch')[0]?.body).toEqual({
+        repo: 'acme/acme-ci',
+        workflow: 'thrum-station.yml',
+        ref: 'main',
+        token_env: 'THRUM_GITHUB_TOKEN',
+      }),
+    );
+  });
+
+  it('shows the one in use, and stopping it sends null', async () => {
+    const board = withDispatch({
+      repo: 'acme/acme-ci',
+      workflow: 'stations.yml',
+      ref: 'release',
+      token_env: 'CI_TOKEN',
+    }).on('PUT /orgs/AC/dispatch', new Reply(200, null));
+    const { user } = await renderApp(board, '/settings/github');
+    expect(await screen.findByTestId('dispatch.status')).toHaveTextContent(
+      'Each job labelled github starts stations.yml on acme/acme-ci at release',
+    );
+    expect(screen.getByTestId('dispatch.tokenEnv')).toHaveValue('CI_TOKEN');
+    await user.click(screen.getByTestId('dispatch.stop'));
+    await user.click(await screen.findByTestId('dispatch.stop.confirm'));
+    await waitFor(() => expect(board.sent('PUT /orgs/AC/dispatch')).toHaveLength(1));
+    expect(board.sent('PUT /orgs/AC/dispatch')[0]?.body).toBeNull();
+  });
+
+  it('says what the board refuses', async () => {
+    const board = withDispatch(null).on(
+      'PUT /orgs/AC/dispatch',
+      new Reply(422, { error: 'invalid', message: 'the dispatch is refused', details: ['repo "x" is not owner/name'] }),
+    );
+    const { user } = await renderApp(board, '/settings/github');
+    await user.type(await screen.findByTestId('dispatch.repo'), 'x');
+    await user.click(screen.getByTestId('dispatch.save'));
+    expect(await screen.findByText(/repo "x" is not owner\/name/)).toBeInTheDocument();
   });
 });

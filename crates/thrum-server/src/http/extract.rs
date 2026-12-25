@@ -26,6 +26,11 @@ pub const CSRF_HEADER: &str = "x-thrum-csrf";
 /// a person being there.
 pub const IDLE_HEADER: &str = "x-thrum-idle";
 
+/// Marks a request the MCP endpoint makes on its caller's behalf. Only the board can add it, so
+/// an MCP client's session works there and nowhere else.
+#[derive(Debug, Clone, Copy)]
+pub struct ViaMcp;
+
 pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
@@ -55,6 +60,21 @@ fn board_origins(headers: &HeaderMap, config: &Config) -> Vec<String> {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     host.map(|h| vec![format!("https://{h}"), format!("http://{h}")])
         .unwrap_or_default()
+}
+
+/// The board's own address, for what must name it in full (OAuth's metadata, the app's pages):
+/// `THRUM_PUBLIC_URL`, else the request's host, by plain HTTP only on this machine.
+pub fn board_url(headers: &HeaderMap, config: &Config) -> String {
+    if let Some(url) = &config.public_url {
+        return url.clone();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost");
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    let local = matches!(name, "localhost" | "127.0.0.1" | "[::1]");
+    format!("{}://{host}", if local { "http" } else { "https" })
 }
 
 /// Refuses a request that a browser made on another site's behalf: the custom header proves
@@ -155,7 +175,10 @@ impl FromRequestParts<AppState> for Session {
             if from_cookie && writes {
                 same_site_browser(&parts.headers, &state.config)?;
             }
-            let on_device = found.kind == "device";
+            if found.kind == "mcp" && parts.extensions.get::<ViaMcp>().is_none() {
+                return Err(AppError::unauthenticated());
+            }
+            let on_device = found.kind != "sign_in";
             if on_device && !device_may(&parts.method, parts.uri.path()) {
                 return Err(AppError::device_cannot());
             }
@@ -196,16 +219,18 @@ fn is_use(parts: &Parts) -> bool {
     !waiting && !parts.headers.contains_key(IDLE_HEADER)
 }
 
-/// Whether a terminal's device session may make this request: everything its person
-/// may, but nothing that would let a stolen copy outlive its discovery or lock the owner out:
-/// the account's own security, approving another terminal, and what adds a person, a runner or
-/// a credential to an org.
+/// Whether a terminal's device session, or an MCP client's, may make this request: everything
+/// its person may, but nothing that would let a stolen copy outlive its discovery or lock the
+/// owner out: the account's own security, approving another terminal or MCP client, and what
+/// adds a person, a runner or a credential to an org.
 pub fn device_may(method: &Method, path: &str) -> bool {
     let path = path.strip_prefix("/api/v1").unwrap_or(path);
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     let own_security = matches!(
         segments.as_slice(),
-        ["me", "password" | "sessions" | "auth-events" | "mfa", ..] | ["auth", "device", _, ..]
+        ["me", "password" | "sessions" | "auth-events" | "mfa", ..]
+            | ["auth", "device", _, ..]
+            | ["auth", "oauth", "requests", ..]
     );
     let grants_access = *method == Method::POST
         && matches!(

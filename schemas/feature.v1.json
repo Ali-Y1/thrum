@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "feature/v1 frontmatter",
+  "description": "A feature file's frontmatter (`schemas/feature.v1.json`): YAML, these keys only.",
+  "type": "object",
+  "properties": {
+    "area": {
+      "description": "The part of the app it belongs to (at most 60 characters).",
+      "type": "string",
+      "maxLength": 60,
+      "minLength": 1
+    },
+    "id": {
+      "description": "The feature's slug, `[a-z0-9][a-z0-9-]{0,63}`: the file's name without `.md`.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "screens": {
+      "description": "The feature map's entries it uses, by their slugs. A slug the map does not\nhave is a warning, not a problem.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 40
+    },
+    "title": {
+      "description": "What a person calls it (at most 120 characters); the file's H1 says the same.",
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "area"
+  ]
+}

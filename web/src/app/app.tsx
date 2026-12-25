@@ -13,6 +13,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useParams,
   useSearchParams,
 } from 'react-router-dom';
 import { trackInput } from '../shared/lib/idle';
@@ -28,8 +29,6 @@ import { ContractEditor } from '../features/items/contract-editor';
 import { FollowUpScreen, NewItemScreen } from '../features/items/new-item';
 import { ArtifactScreen } from '../features/items/artifact';
 import { InsightsScreen } from '../features/insights/insights';
-import { RunnersScreen } from '../features/runners/runners';
-import { SecretsScreen } from '../features/secrets/secrets';
 import { SettingsScreen } from '../features/settings/settings';
 import { StationScreen } from '../features/settings/stations';
 import { DecisionsScreen } from '../features/decisions/decisions';
@@ -37,7 +36,8 @@ import { ChatScreen } from '../features/chat/chat';
 import { SecurityScreen } from '../features/account/security';
 import { DeviceScreen } from '../features/account/device';
 import { RoutineRunScreen, RoutineScreen, RoutinesScreen } from '../features/routines/routines';
-import { ConnectionScreen, ConnectionsScreen } from '../features/connections/connections';
+import { FeatureMapScreen } from '../features/feature-map/feature-map';
+import { ConnectScreen } from '../features/account/connect';
 
 export function App({ session, queries }: { session: Session; queries: QueryClient }) {
   useEffect(() => trackInput(), []);
@@ -64,6 +64,7 @@ export function AppRoutes() {
       <Route element={<SignedIn />}>
         <Route path="/security" element={<SecurityScreen />} />
         <Route path="/device" element={<DeviceScreen />} />
+        <Route path="/connect" element={<ConnectScreen />} />
         <Route path="/items/new" element={<WithOrg><NewItemScreen /></WithOrg>} />
         <Route path="/items/:key" element={<ItemDetailScreen />} />
         <Route path="/items/:key/contract" element={<ContractEditor />} />
@@ -77,12 +78,15 @@ export function AppRoutes() {
           <Route path="/routines" element={<StaffOnly><RoutinesScreen /></StaffOnly>} />
           <Route path="/routines/:name" element={<StaffOnly><RoutineScreen /></StaffOnly>} />
           <Route path="/routine-runs/:id" element={<StaffOnly><RoutineRunScreen /></StaffOnly>} />
-          <Route path="/connections" element={<StaffOnly><ConnectionsScreen /></StaffOnly>} />
-          <Route path="/connections/:name" element={<StaffOnly><ConnectionScreen /></StaffOnly>} />
+          {/* Connections, runners and secrets are pages of the settings; old links follow. */}
+          <Route path="/connections" element={<Navigate to="/settings/connections" replace />} />
+          <Route path="/connections/:name" element={<MovedToSettings section="connections" />} />
+          <Route path="/feature-map/:project?" element={<StaffOnly><FeatureMapScreen /></StaffOnly>} />
           <Route path="/insights" element={<StaffOnly><InsightsScreen /></StaffOnly>} />
-          <Route path="/runners" element={<StaffOnly><RunnersScreen /></StaffOnly>} />
-          <Route path="/secrets" element={<StaffOnly><SecretsScreen /></StaffOnly>} />
+          <Route path="/runners" element={<Navigate to="/settings/runners" replace />} />
+          <Route path="/secrets" element={<Navigate to="/settings/secrets" replace />} />
           <Route path="/settings/:tab?" element={<StaffOnly><SettingsScreen /></StaffOnly>} />
+          <Route path="/settings/:tab/:sub" element={<StaffOnly><SettingsScreen /></StaffOnly>} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
@@ -220,4 +224,11 @@ function ExchangeScreen() {
       <Spinner size={32} />
     </Centered>
   );
+}
+
+/** An old `#/connections/<name>` link, kept working since the connections moved to the settings. */
+function MovedToSettings({ section }: { section: string }) {
+  const { name = '' } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/settings/${section}/${encodeURIComponent(name)}${search}`} replace />;
 }

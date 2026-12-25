@@ -495,6 +495,7 @@ async fn ask_across(conn: &mut PgConnection, item: &ItemRow, artifact: &Artifact
                 },
             ],
             other: false,
+            answered: None,
         };
         decisions::ask(
             conn,

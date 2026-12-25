@@ -30,6 +30,30 @@ export const decodeSpace = (j: Json): Space => ({
   externalId: strOrNull(j, 'external_id'),
 });
 
+/**
+ * A saved view of the board: a name over the board's filters, its address
+ * parameters by key. `space` and `project` hold `all` for every one. Shared: the org's
+ * staff read it; else the reader's own.
+ */
+export interface SavedView {
+  id: string;
+  name: string;
+  filter: Record<string, string>;
+  shared: boolean;
+  position: number;
+}
+
+export const decodeSavedView = (j: Json): SavedView => {
+  const f = obj(j, 'filter', 'SavedView');
+  return {
+    id: str(j, 'id', 'SavedView'),
+    name: str(j, 'name', 'SavedView'),
+    filter: Object.fromEntries(Object.entries(f).filter((e): e is [string, string] => typeof e[1] === 'string')),
+    shared: bool(j, 'shared'),
+    position: int(j, 'position', 'SavedView'),
+  };
+};
+
 export const spaceOrNull = (j: Json, key: string): Space | null => {
   const c = objOrNull(j, key);
   return c ? decodeSpace(c) : null;
@@ -106,9 +130,9 @@ export interface AccountSession {
   userAgent: string | null;
   /** The session this request came from. */
   current: boolean;
-  /** `device` for a terminal signed in through the app, else `sign_in`. */
+  /** `device` for a terminal signed in through the app, `mcp` for an MCP client, else `sign_in`. */
   kind: string;
-  /** What a device session's terminal called itself. */
+  /** What a device session's terminal or an MCP client called itself. */
   name: string | null;
 }
 
@@ -143,6 +167,32 @@ export const decodeDeviceRequest = (j: Json): DeviceRequest => ({
   createdAt: time(j, 'created_at', 'DeviceRequest'),
   expiresAt: time(j, 'expires_at', 'DeviceRequest'),
 });
+
+/** An MCP client asking to connect as the person (OAuth), for them to recognise and approve. */
+export interface ConnectRequest {
+  id: string;
+  /** What the client called itself when it registered: its own word, not proof. */
+  clientName: string;
+  /** Where the browser goes back to once decided. */
+  redirectUri: string;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+export const decodeConnectRequest = (j: Json): ConnectRequest => ({
+  id: str(j, 'id', 'ConnectRequest'),
+  clientName: str(j, 'client_name', 'ConnectRequest'),
+  redirectUri: str(j, 'redirect_uri', 'ConnectRequest'),
+  ip: strOrNull(j, 'ip'),
+  userAgent: strOrNull(j, 'user_agent'),
+  createdAt: time(j, 'created_at', 'ConnectRequest'),
+  expiresAt: time(j, 'expires_at', 'ConnectRequest'),
+});
+
+/** Where the browser goes once a connect request is decided: back to the client. */
+export const decodeConnectRedirect = (j: Json): string => str(j, 'redirect_uri', 'ConnectDecided');
 
 /** A sign-in or a security change on the caller's account. */
 export interface AuthEvent {

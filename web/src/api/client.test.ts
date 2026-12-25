@@ -1,7 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, ThrumApi } from './client';
 import { FakeBoard, Reply } from '../test/fake-board';
-import { accountSessionJson, authEventJson, deviceRequestJson, deviceSessionJson, itemJson, mfaStatusJson, orgDecisionJson, orgJson, passkeyJson, userJson } from '../test/fixtures';
+import {
+  accountSessionJson,
+  authEventJson,
+  deviceRequestJson,
+  deviceSessionJson,
+  featureMapJson,
+  itemJson,
+  mapChangeJson,
+  mapEntryJson,
+  mapFlowJson,
+  mfaStatusJson,
+  orgDecisionJson,
+  orgJson,
+  passkeyJson,
+  reviewFindingJson,
+  runnerHealthJson,
+  runnerJson,
+  strandedJson,
+  surveyJson,
+  surveyRunJson,
+  surveySettingsJson,
+  userJson,
+} from '../test/fixtures';
 
 const apiOf = (board: FakeBoard, token: string | null = 'tok') =>
   new ThrumApi({ baseUrl: 'http://board.test/', token, fetch: board.fetch });
@@ -65,6 +87,20 @@ describe('ThrumApi', () => {
     ]);
   });
 
+  it("switches a project's settings with only the ones given, as thrumctl project set", async () => {
+    const project = { slug: 'main', name: 'Main', approve_plans: false, ready_after_build: true, repositories: [] };
+    const board = new FakeBoard().on('PATCH /orgs/AC/projects/main', project);
+    const saved = await apiOf(board).setProjectSettings('AC', 'main', { approvePlans: false, readyAfterBuild: true });
+    expect(board.requests[0].body).toEqual({ approve_plans: false, ready_after_build: true });
+    expect([saved.approvePlans, saved.readyAfterBuild, saved.autoFix]).toEqual([false, true, false]);
+    await apiOf(board).setProjectSettings('AC', 'main', {
+      autoFix: true,
+      shipOnVerify: false,
+      agentResolvesConflicts: true,
+    });
+    expect(board.requests[1].body).toEqual({ auto_fix: true, ship_on_verify: false, agent_resolves_conflicts: true });
+  });
+
   it('reads the board error with every detail', async () => {
     const board = new FakeBoard().on(
       'PUT /orgs/AC/workflow',
@@ -124,6 +160,19 @@ describe('ThrumApi', () => {
       { choice: 0 },
       { other: 'ADR-0041', note: 'Free', lesson: true },
     ]);
+  });
+
+  it("reads what needs staff beyond any item, and passes on the board's 403", async () => {
+    const board = new FakeBoard().on('GET /orgs/AC/attention', {
+      runners: [runnerJson('run-2', 'ec2', false, { health: runnerHealthJson() })],
+      waiting: [strandedJson('AC-195', 'triage', 'unhealthy', ['ec2'])],
+    });
+    const a = await apiOf(board).getAttention('AC');
+    expect([a.runners[0].health?.cause, a.waiting[0].item.key, a.waiting[0].why]).toEqual(['agent_sign_in', 'AC-195', 'unhealthy']);
+    const refused = new FakeBoard().on('GET /orgs/AC/attention', new Reply(403, { error: 'forbidden', message: 'staff only' }));
+    const error = await apiOf(refused).getAttention('AC').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
   });
 });
 
@@ -337,5 +386,94 @@ describe('removing a member', () => {
     const board = new FakeBoard().on('DELETE /orgs/AC/members/u 1', null);
     await apiOf(board).removeMember('AC', 'u 1');
     expect(board.sent('DELETE /orgs/AC/members/u 1')).toHaveLength(1);
+  });
+});
+
+describe('the feature map', () => {
+  const map = '/orgs/AC/projects/main/feature-map';
+
+  it('reads the map, and writes an entry, its mark and its proposals under it', async () => {
+    const board = new FakeBoard()
+      .on(`GET ${map}`, featureMapJson())
+      .on(`PUT ${map}/entries/invoice-list`, mapEntryJson({ title: 'Invoice list' }))
+      .on(`DELETE ${map}/entries/invoice-list`, new Reply(204))
+      .on(`POST ${map}/entries/invoice-list/mark`, mapEntryJson({ status: 'stale' }))
+      .on(`POST ${map}/entries/invoice-new/proposals/title/accept`, mapEntryJson())
+      .on(`POST ${map}/entries/invoice-new/proposals/title/dismiss`, mapEntryJson())
+      .on(`GET ${map}/entries/invoice-list/screenshot`, 'png bytes')
+      .on(`GET ${map}/changes`, [mapChangeJson()]);
+    const api = apiOf(board);
+    expect((await api.getFeatureMap('AC', 'main')).entries).toHaveLength(3);
+    expect((await api.putMapEntry('AC', 'main', 'invoice-list', { title: 'Invoice list' })).title).toBe('Invoice list');
+    expect(board.sent(`PUT ${map}/entries/invoice-list`)[0]!.body).toEqual({ title: 'Invoice list' });
+    await api.deleteMapEntry('AC', 'main', 'invoice-list');
+    await api.markMapEntry('AC', 'main', 'invoice-list', 'stale', 'The menu moved.');
+    await api.markMapEntry('AC', 'main', 'invoice-list', 'seen', 'ignored');
+    expect(board.sent(`POST ${map}/entries/invoice-list/mark`).map((r) => r.body)).toEqual([
+      { status: 'stale', reason: 'The menu moved.' },
+      { status: 'seen' },
+    ]);
+    await api.acceptMapProposal('AC', 'main', 'invoice-new', 'title');
+    await api.dismissMapProposal('AC', 'main', 'invoice-new', 'title');
+    expect(board.sent(`POST ${map}/entries/invoice-new/proposals/title/accept`)).toHaveLength(1);
+    expect(board.sent(`POST ${map}/entries/invoice-new/proposals/title/dismiss`)).toHaveLength(1);
+    expect((await api.downloadMapScreenshot('AC', 'main', 'invoice-list')).blob).toBeInstanceOf(Blob);
+    await api.listMapChanges('AC', 'main', 'invoice-new');
+    await api.listMapChanges('AC', 'main');
+    await api.listMapChanges('AC', 'main', null, 'create-an-invoice');
+    expect(board.sent(`GET ${map}/changes`).map((r) => Object.fromEntries(r.query))).toEqual([
+      { entry: 'invoice-new' },
+      {},
+      { flow: 'create-an-invoice' },
+    ]);
+  });
+
+  it('writes a flow, its proposals and its removal under the map', async () => {
+    const flow = `${map}/flows/create-an-invoice`;
+    const board = new FakeBoard()
+      .on(`PUT ${flow}`, mapFlowJson({ title: 'Create and post' }))
+      .on(`DELETE ${flow}`, new Reply(204))
+      .on(`POST ${flow}/proposals/steps/accept`, mapFlowJson())
+      .on(`POST ${flow}/proposals/steps/dismiss`, mapFlowJson());
+    const api = apiOf(board);
+    const edit = { title: 'Create and post', steps: [{ entry: 'invoice-list', action: 'New invoice' }] };
+    expect((await api.putMapFlow('AC', 'main', 'create-an-invoice', edit)).title).toBe('Create and post');
+    expect(board.sent(`PUT ${flow}`)[0]!.body).toEqual(edit);
+    expect((await api.acceptFlowProposal('AC', 'main', 'create-an-invoice', 'steps')).steps).toHaveLength(3);
+    await api.dismissFlowProposal('AC', 'main', 'create-an-invoice', 'steps');
+    await api.deleteMapFlow('AC', 'main', 'create-an-invoice');
+    expect(board.sent(`POST ${flow}/proposals/steps/accept`)).toHaveLength(1);
+    expect(board.sent(`POST ${flow}/proposals/steps/dismiss`)).toHaveLength(1);
+    expect(board.sent(`DELETE ${flow}`)).toHaveLength(1);
+  });
+
+  it('sends the survey settings whole, starts a survey, and reads the surveys and one with its report', async () => {
+    const board = new FakeBoard()
+      .on(`PUT ${map}/survey`, surveyJson())
+      .on(`POST ${map}/surveys`, new Reply(202, surveyRunJson({ id: 'sv-2', status: 'queued', trigger: 'manual' })))
+      .on(`GET ${map}/surveys`, [surveyRunJson()])
+      .on('GET /feature-surveys/sv-1', surveyRunJson({ report: '## Screens' }));
+    const api = apiOf(board);
+    const settings = surveySettingsJson({ schedule: null });
+    expect((await api.putSurveySettings('AC', 'main', settings)).browser).toBe(true);
+    expect(board.sent(`PUT ${map}/survey`)[0]!.body).toEqual(settings);
+    expect(await api.startSurvey('AC', 'main')).toMatchObject({ id: 'sv-2', status: 'queued' });
+    expect(board.sent(`POST ${map}/surveys`)[0]!.body).toEqual({});
+    expect(await api.listSurveys('AC', 'main')).toHaveLength(1);
+    expect((await api.getSurvey('sv-1')).report).toBe('## Screens');
+  });
+
+  it('reads an item’s review findings, marks one wrong and restores it', async () => {
+    const board = new FakeBoard()
+      .on('GET /items/AC-1/review-findings', [reviewFindingJson()])
+      .on('POST /review-findings/rf-1/wrong', reviewFindingJson({ outcome: 'wrong', wrong_by: 'Sam' }))
+      .on('POST /review-findings/rf-1/restore', reviewFindingJson());
+    const api = apiOf(board);
+    expect((await api.reviewFindings('AC-1')).map((f) => f.id)).toEqual(['rf-1']);
+    expect((await api.markReviewFindingWrong('rf-1', 'Not a bug.')).outcome).toBe('wrong');
+    await api.markReviewFindingWrong('rf-1');
+    expect((await api.restoreReviewFinding('rf-1')).outcome).toBe('open');
+    expect(board.sent('POST /review-findings/rf-1/wrong').map((r) => r.body)).toEqual([{ reason: 'Not a bug.' }, {}]);
+    expect(board.sent('POST /review-findings/rf-1/restore').map((r) => r.body)).toEqual([{}]);
   });
 });

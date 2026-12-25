@@ -190,7 +190,7 @@ async fn filing_and_who_sees_what(pool: PgPool) {
         .iter()
         .map(|m| m["to"].as_str().unwrap())
         .collect();
-    assert_eq!(moves, ["spec", "close"]);
+    assert_eq!(moves, ["spec", "close", "review", "ship"]);
     // `client_id`, the field's old name, is refused rather than filing an internal item.
     let (status, refused) = app
         .post(

@@ -30,6 +30,11 @@ export interface Artifact {
   next: ThinkingChoice | null;
   /** v3: the decisions it asks staff. */
   decisions: ArtifactDecision[];
+  /**
+   * v3, an `error` run's only: why it ended, when its runner could tell: the
+   * runner's trouble or the run's budget (`causeLabel`).
+   */
+  cause: string | null;
 }
 
 /** A decision as the artifact asks it; the board keeps the answer, not the artifact. */
@@ -83,5 +88,6 @@ export const decodeArtifact = (j: Json): Artifact => {
       options: list(d, 'options', decodeDecisionOption),
       other: bool(d, 'other', true),
     })),
+    cause: strOrNull(j, 'cause'),
   };
 };

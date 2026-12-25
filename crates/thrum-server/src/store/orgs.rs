@@ -83,6 +83,18 @@ pub async fn set_name(
         .await
 }
 
+pub async fn set_closed_days(
+    conn: impl sqlx::PgExecutor<'_>,
+    org_id: Uuid,
+    days: Option<i32>,
+) -> sqlx::Result<PgQueryResult> {
+    sqlx::query("UPDATE orgs SET closed_days = $2 WHERE id = $1")
+        .bind(org_id)
+        .bind(days)
+        .execute(conn)
+        .await
+}
+
 pub async fn set_triage_idle(
     conn: impl sqlx::PgExecutor<'_>,
     org_id: Uuid,

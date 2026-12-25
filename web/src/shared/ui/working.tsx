@@ -21,9 +21,14 @@ export function workingShort(job: OpenJob): string {
   );
 }
 
-/** What a station does while it runs, for the card. */
-export function workingText(job: OpenJob): string {
-  if (!isRunning(job)) return `${stationLabel(job.station)} · waiting for a runner`;
+/**
+ * What a station does while it runs, for the card. A queued job of an item driven from a
+ * person's session waits for that session, not for a runner.
+ */
+export function workingText(job: OpenJob, drivenBy: string | null = null): string {
+  if (!isRunning(job)) {
+    return `${stationLabel(job.station)} · waiting for ${drivenBy == null ? 'a runner' : `${drivenBy}'s session`}`;
+  }
   const doing =
     {
       triage: 'talking with the reporter',
@@ -41,12 +46,21 @@ export function workingText(job: OpenJob): string {
 }
 
 /** A spinner (or a clock while it waits) and what the station is doing. */
-export function WorkingLine({ job, testId }: { job: OpenJob; testId?: string }) {
+export function WorkingLine({
+  job,
+  drivenBy = null,
+  testId,
+}: {
+  job: OpenJob;
+  /** The person whose session drives the item, if one does. */
+  drivenBy?: string | null;
+  testId?: string;
+}) {
   const running = isRunning(job);
   return (
     <div className={`working-line${running ? ' running' : ''}`} data-testid={testId}>
       {running ? <Spinner size={12} /> : <Clock size={14} aria-hidden />}
-      <span className="ellipsis">{workingText(job)}</span>
+      <span className="ellipsis">{workingText(job, drivenBy)}</span>
     </div>
   );
 }

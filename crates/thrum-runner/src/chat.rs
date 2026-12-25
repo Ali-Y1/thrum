@@ -75,6 +75,9 @@ pub(crate) async fn answer(
     } else {
         fresh(cfg, leased, &dir).await
     };
+    if let Err(e) = &reply.text {
+        crate::run::note_trouble(cfg, e, &leased.connections.env).await;
+    }
     match (&reply.text, &reply.session) {
         (Ok(_), Some(session)) => {
             if let Err(e) = tokio::fs::write(&record, session).await {
@@ -164,7 +167,7 @@ async fn fresh(cfg: &RunnerConfig, leased: &LeasedChat, dir: &Path) -> Ran {
 async fn run(cfg: &RunnerConfig, leased: &LeasedChat, dir: &Path, start: Start<'_>) -> Ran {
     let turn = &leased.chat;
     let prompt = match start {
-        Start::Fresh(_) => format!("{}{}", prompt(turn), leased.connections.prompt()),
+        Start::Fresh(_) => format!("{}{}", prompt(turn), leased.connections.prompt(None)),
         Start::Resume(_) => resumed(turn),
     };
     let board_url = if turn.board_url.trim().is_empty() {
@@ -188,13 +191,17 @@ async fn run(cfg: &RunnerConfig, leased: &LeasedChat, dir: &Path, start: Start<'
         Format::Claude if board_tools || !leased.connections.is_empty() => {
             let path = mcp_path(dir);
             let config = match std::env::current_exe() {
-                Ok(_) if !board_tools => leased.connections.config(None),
-                Ok(runner) => leased.connections.config(Some(crate::mcp::chat_config(
-                    &runner.display().to_string(),
-                    &board_url,
-                    &turn.org,
-                    &leased.chat_token.0,
-                ))),
+                // A chat attaches no file: what a connection saves stays in the chat's directory.
+                Ok(_) if !board_tools => leased.connections.config(None, dir),
+                Ok(runner) => leased.connections.config(
+                    Some(crate::mcp::chat_config(
+                        &runner.display().to_string(),
+                        &board_url,
+                        &turn.org,
+                        &leased.chat_token.0,
+                    )),
+                    dir,
+                ),
                 Err(e) => Err(format!("could not find the runner's own binary: {e}")),
             };
             match config {
@@ -246,9 +253,9 @@ async fn run(cfg: &RunnerConfig, leased: &LeasedChat, dir: &Path, start: Start<'
     };
     let finished = match finished {
         Ok(f) => f,
-        Err(reason) => {
+        Err(e) => {
             return Ran {
-                text: Err(reason),
+                text: Err(e.reason),
                 model: None,
                 usd_micros: 0,
                 session: None,

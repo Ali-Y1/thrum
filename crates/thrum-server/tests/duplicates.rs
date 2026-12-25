@@ -394,6 +394,7 @@ async fn a_match_outside_the_space_is_a_decision_for_staff(pool: PgPool) {
             recommended: false,
         }],
         other: true,
+        answered: None,
     }];
     let (status, body) = submit(&app, &leased, &a).await;
     assert_eq!(status, StatusCode::OK, "{body}");

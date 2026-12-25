@@ -48,6 +48,18 @@
       "fix": "Rename it `boxWidth`."
     }
   ],
+  "pull_requests": [
+    {
+      "url": "https://github.com/example/example-app/pull/41",
+      "repository": "example-app",
+      "head_sha": "4f1c2a9e0b7d3c5a8e6f1b2d4c7a9e0f3b5d8c1a",
+      "base": "thrum/ex-12.1",
+      "contract_files": {
+        "found": "touched",
+        "files": []
+      }
+    }
+  ],
   "inputs": {
     "item_digest": "1bd36c88a165963a0d25b8312400191b394140e036b4f8041cbffa1de0c91c75"
   },

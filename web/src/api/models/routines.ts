@@ -105,95 +105,10 @@ export interface FindingMatch {
   similarity: number | null;
 }
 
-const decodeFindingMatch = (j: Json): FindingMatch => ({
+export const decodeFindingMatch = (j: Json): FindingMatch => ({
   key: str(j, 'key', 'FindingMatch'),
   title: str(j, 'title', 'FindingMatch'),
   state: strOrNull(j, 'state'),
   outcome: strOrNull(j, 'outcome'),
   similarity: numOrNull(j, 'similarity'),
-});
-
-export const findingStatuses = ['proposed', 'filed', 'attached', 'dismissed', 'repeat'] as const;
-export const findingSeverities = ['critical', 'high', 'medium', 'low', 'info'] as const;
-
-/** docs/api.md `RoutineFinding`: what a run found; a proposal until staff decide it. */
-export interface RoutineFinding {
-  id: string;
-  runId: string;
-  routine: string;
-  routineTitle: string;
-  title: string;
-  body: string;
-  severity: string;
-  status: string;
-  /** The first finding of the same problem, for a repeat (or one proposed again). */
-  repeatOf: string | null;
-  seen: number;
-  lastSeenAt: Date;
-  item: FindingMatch | null;
-  matches: FindingMatch[];
-  decidedBy: string | null;
-  decidedAt: Date | null;
-  createdAt: Date;
-}
-
-export const decodeRoutineFinding = (j: Json): RoutineFinding => {
-  const item = objOrNull(j, 'item');
-  return {
-    id: str(j, 'id', 'RoutineFinding'),
-    runId: str(j, 'run_id', 'RoutineFinding'),
-    routine: str(j, 'routine', 'RoutineFinding'),
-    routineTitle: strOrNull(j, 'routine_title') ?? '',
-    title: str(j, 'title', 'RoutineFinding'),
-    body: strOrNull(j, 'body') ?? '',
-    severity: str(j, 'severity', 'RoutineFinding'),
-    status: str(j, 'status', 'RoutineFinding'),
-    repeatOf: strOrNull(j, 'repeat_of'),
-    seen: intOrNull(j, 'seen') ?? 1,
-    lastSeenAt: time(j, 'last_seen_at', 'RoutineFinding'),
-    item: item ? decodeFindingMatch(item) : null,
-    matches: list(j, 'matches', decodeFindingMatch),
-    decidedBy: strOrNull(j, 'decided_by'),
-    decidedAt: timeOrNull(j, 'decided_at'),
-    createdAt: time(j, 'created_at', 'RoutineFinding'),
-  };
-};
-
-/** docs/api.md `RoutineRun`: a run with its report and findings. */
-export interface RoutineRun {
-  id: string;
-  org: string;
-  routine: string;
-  routineTitle: string;
-  status: string;
-  trigger: string;
-  startedBy: string | null;
-  summary: string | null;
-  report: string | null;
-  cause: string | null;
-  costUsdMicros: number;
-  createdAt: Date;
-  startedAt: Date | null;
-  reportedAt: Date | null;
-  finishedAt: Date | null;
-  findings: RoutineFinding[];
-}
-
-export const decodeRoutineRun = (j: Json): RoutineRun => ({
-  id: str(j, 'id', 'RoutineRun'),
-  org: str(j, 'org', 'RoutineRun'),
-  routine: str(j, 'routine', 'RoutineRun'),
-  routineTitle: strOrNull(j, 'routine_title') ?? '',
-  status: str(j, 'status', 'RoutineRun'),
-  trigger: str(j, 'trigger', 'RoutineRun'),
-  startedBy: strOrNull(j, 'started_by'),
-  summary: strOrNull(j, 'summary'),
-  report: strOrNull(j, 'report'),
-  cause: strOrNull(j, 'cause'),
-  costUsdMicros: intOrNull(j, 'cost_usd_micros') ?? 0,
-  createdAt: time(j, 'created_at', 'RoutineRun'),
-  startedAt: timeOrNull(j, 'started_at'),
-  reportedAt: timeOrNull(j, 'reported_at'),
-  finishedAt: timeOrNull(j, 'finished_at'),
-  findings: list(j, 'findings', decodeRoutineFinding),
 });

@@ -26,6 +26,9 @@ export const fileRefJson = (f: FileRef): Json => ({
 
 export const isPicture = (mediaType: string): boolean => mediaType.startsWith('image/');
 
+/** A recording the app plays in place: a browser's are WebM. */
+export const isVideo = (mediaType: string): boolean => mediaType.startsWith('video/');
+
 export interface Message {
   id: number;
   at: Date;

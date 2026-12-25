@@ -212,6 +212,45 @@ async fn a_chat_is_its_owners_alone(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// A runner that said it cannot work is leased no chat turn; once it says it can, the
+/// turn is its.
+#[sqlx::test]
+async fn a_runner_that_cannot_work_takes_no_chat_turn(pool: PgPool) {
+    let _turn = AT_ONCE.acquire().await.unwrap();
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    with_chat(&app, &p, ac_file()).await;
+    let chat = new_chat(&app, &p.reporter).await;
+    let (status, mine) = say(&app, &p.reporter, &chat, "Anything new on my invoices?").await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    let (status, sick) = app
+        .call(
+            Method::PUT,
+            "/runner/health",
+            &p.runner,
+            Some(json!({ "cause": "agent_sign_in", "detail": "OAuth session expired" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sick}");
+    assert!(
+        lease_chat(&app, &p.runner).await.is_none(),
+        "a runner that cannot work takes no turn"
+    );
+    let (status, well) = app
+        .call(
+            Method::PUT,
+            "/runner/health",
+            &p.runner,
+            Some(json!({ "cause": null })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{well}");
+    let (turn, _) = lease_chat(&app, &p.runner)
+        .await
+        .expect("the turn, once the runner works");
+    assert_eq!(turn["org"], "AC");
+}
+
 #[sqlx::test]
 async fn a_turn_is_leased_answered_and_shown(pool: PgPool) {
     let _turn = AT_ONCE.acquire().await.unwrap();

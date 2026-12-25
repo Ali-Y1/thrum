@@ -1,0 +1,32 @@
+{
+  "schema": "feature-map/v1",
+  "screens": [
+    {
+      "slug": "reports-statement",
+      "reached": true,
+      "title": "Statement",
+      "area": "reports",
+      "url": "/reports/statement",
+      "menu": [
+        "Reports",
+        "Statement"
+      ],
+      "actions": [
+        "Show",
+        "Export to PDF"
+      ],
+      "api": [
+        {
+          "method": "GET",
+          "path": "/api/v1/reports/statement"
+        }
+      ],
+      "screenshot": "01-statement-totals.png"
+    },
+    {
+      "slug": "reports-aging",
+      "reached": false,
+      "reason": "the Reports menu has no Aging entry; the page answers 404"
+    }
+  ]
+}

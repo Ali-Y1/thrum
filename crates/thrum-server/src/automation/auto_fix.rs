@@ -1,6 +1,7 @@
 //! The review's fix loop. In a project with `auto_fix`, a review that finds a
 //! blocking or major problem sends the item (or part) back to Build by itself, with those
-//! findings as the build's feedback; the build fixes them on the same branch, and its pass
+//! findings as the build's feedback (those the runner's verifier confirmed or never verified); the
+//! build fixes them on the same branch, and its pass
 //! brings the item back to Review, where the check and the review run again. After
 //! `auto_fix_max_rounds` such rounds a review that still finds them answers `needs_human`, and
 //! the item stays in Review for staff.
@@ -12,7 +13,9 @@
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use thrum_lifecycle::{State, StationKind, Verdict};
-use thrum_protocol::{Artifact, AutoFix, LinkKind, section_text};
+use thrum_protocol::{
+    Artifact, AutoFix, LastReview, LinkKind, ReviewedHead, VerifyResult, section_text,
+};
 use uuid::Uuid;
 
 use crate::board::engine;
@@ -29,18 +32,20 @@ pub async fn setting(conn: &mut PgConnection, project_id: Uuid) -> AppResult<Opt
     Ok(on.then(|| u32::try_from(max).unwrap_or(1).max(1)))
 }
 
+/// The events of item `$1` that count as rounds: the board's moves to Build with `auto_fix`
+/// since a person or the forge last moved it, or staff last sent a station back.
+const ROUNDS_SINCE_RESET: &str = "FROM events WHERE item_id = $1 AND kind = 'moved' \
+       AND actor_kind = 'system' AND data ? 'auto_fix' AND data ->> 'to' = 'build' \
+       AND id > (SELECT coalesce(max(id), 0) FROM events WHERE item_id = $1 \
+                 AND ((kind = 'moved' AND actor_kind <> 'system') OR kind = 'sent_back'))";
+
 /// The rounds `item_id` went back to Build since a person or the forge last moved it, or staff
 /// last sent a station back.
 pub async fn rounds(conn: &mut PgConnection, item_id: Uuid) -> AppResult<u32> {
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM events WHERE item_id = $1 AND kind = 'moved' \
-           AND actor_kind = 'system' AND data ? 'auto_fix' AND data ->> 'to' = 'build' \
-           AND id > (SELECT coalesce(max(id), 0) FROM events WHERE item_id = $1 \
-                     AND ((kind = 'moved' AND actor_kind <> 'system') OR kind = 'sent_back'))",
-    )
-    .bind(item_id)
-    .fetch_one(conn)
-    .await?;
+    let n: i64 = sqlx::query_scalar(&format!("SELECT count(*) {ROUNDS_SINCE_RESET}"))
+        .bind(item_id)
+        .fetch_one(conn)
+        .await?;
     Ok(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
@@ -59,6 +64,72 @@ pub async fn of_job(
     };
     let rounds = rounds(conn, item.id).await?.min(max_rounds);
     Ok(Some(AutoFix { rounds, max_rounds }))
+}
+
+/// What the review that sent `item` back to Build found and read, for the review job
+/// of a fix round (`fix.rounds` 1 or more): the artifact the latest counted round names, its
+/// findings without those its verifier rejected, and its `pull_requests` as the heads. None
+/// when it has neither, or when its payload no longer reads as an artifact.
+pub async fn last_review(
+    conn: &mut PgConnection,
+    item: &ItemRow,
+    fix: Option<AutoFix>,
+) -> AppResult<Option<LastReview>> {
+    if fix.is_none_or(|f| f.rounds == 0) {
+        return Ok(None);
+    }
+    let named: Option<Option<String>> = sqlx::query_scalar(&format!(
+        "SELECT data -> 'auto_fix' ->> 'artifact_id' {ROUNDS_SINCE_RESET} ORDER BY id DESC LIMIT 1"
+    ))
+    .bind(item.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(artifact_id) = named.flatten().and_then(|id| id.parse::<Uuid>().ok()) else {
+        return Ok(None);
+    };
+    let payload: Option<Value> =
+        sqlx::query_scalar("SELECT payload FROM artifacts WHERE id = $1 AND item_id = $2")
+            .bind(artifact_id)
+            .bind(item.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let review: Artifact = match serde_json::from_value(payload) {
+        Ok(review) => review,
+        Err(e) => {
+            tracing::warn!(item = %item.key, %artifact_id, error = %e,
+                "the last review's artifact does not read; the fix round carries no last review");
+            return Ok(None);
+        }
+    };
+    let findings: Vec<_> = review
+        .findings
+        .into_iter()
+        .filter(|f| {
+            f.verification
+                .as_ref()
+                .is_none_or(|v| v.result != VerifyResult::Rejected)
+        })
+        .collect();
+    let heads: Vec<ReviewedHead> = review
+        .pull_requests
+        .into_iter()
+        .map(|r| ReviewedHead {
+            url: r.url,
+            repository: r.repository,
+            head_sha: r.head_sha,
+        })
+        .collect();
+    if findings.is_empty() && heads.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(LastReview {
+        artifact_id,
+        findings,
+        heads,
+    }))
 }
 
 /// Whether the org's workflow lets the loop run: the review runs in Review, and the item may
@@ -99,7 +170,8 @@ fn is_review_fragment(fragment: &str) -> bool {
 }
 
 /// A review of `item_id` in Review was accepted. A failing one in a project with `auto_fix`
-/// sends the item back to Build with its blocking and major findings, while rounds are left;
+/// sends the item back to Build with its blocking and major findings that count, while rounds
+/// are left;
 /// past the last, the item stays held in Review and its open findings are put on the
 /// timeline for staff.
 pub async fn after_review(
@@ -159,8 +231,9 @@ pub async fn after_review(
     }
 }
 
-/// The build's feedback from a failing review: each blocking and major finding, or the
-/// review's Findings section when it listed none in its fields.
+/// The build's feedback from a failing review: each blocking and major finding that counts
+/// (confirmed or unverified), or the review's Findings section when it listed none in
+/// its fields.
 fn feedback(artifact: &Artifact, round: u32, max_rounds: u32) -> String {
     let listed: Vec<String> = artifact
         .blocking_findings()

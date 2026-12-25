@@ -120,6 +120,19 @@ export function formatShortAge(t: Date, now: Date = new Date()): string {
   return formatWeek(t);
 }
 
+/**
+ * What a picture's file name says it shows. Verify names a screenshot by its step's
+ * number and what it shows, so `02-refund-saved.png` reads `Step 2 · Refund saved` and
+ * `08a-draft-notice.jpg` `Step 8a · Draft notice`; a name without a step is read as words.
+ */
+export function fileTitle(name: string): string {
+  const stem = name.replace(/\.[a-z0-9]+$/i, '');
+  const step = /^(\d{1,3})([a-z]?)[-_ ]+(.+)$/i.exec(stem);
+  const words = (step ? step[3]! : stem).replace(/[-_]+/g, ' ').trim();
+  const text = words ? words.charAt(0).toUpperCase() + words.slice(1) : name;
+  return step ? `Step ${Number(step[1])}${step[2]!.toLowerCase()} · ${text}` : text;
+}
+
 /** How long until [t]: `in 5 min`, `in 23 h`, `in 2 days`; `now` once it is past. */
 export function formatUntil(t: Date, now: Date = new Date()): string {
   const minutes = Math.floor((t.getTime() - now.getTime()) / 60_000);

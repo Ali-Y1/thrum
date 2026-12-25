@@ -126,7 +126,7 @@ impl Score {
     /// ranks settings by; `None` when either is unknown or both are 0.
     pub fn f1(&self) -> Option<f64> {
         let (p, r) = (self.right_among_given?, self.found_share?);
-        (p + r > 0.0).then(|| 2.0 * p * r / (p + r))
+        (p + r > 0.0).then_some(2.0 * p * r / (p + r))
     }
 }
 

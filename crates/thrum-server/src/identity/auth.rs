@@ -18,11 +18,12 @@ const TOUCH_SECONDS: i64 = 60;
 const EVENT_DAYS: i32 = 365;
 
 /// The condition a session `s` meets while it lives: before its end, and used recently enough
-/// for its kind. `$mins` and `$days` are the binds of the idle limits.
+/// for its kind: a browser's sign-in by minutes, a terminal's or an MCP client's by days.
+/// `$mins` and `$days` are the binds of the idle limits.
 pub fn alive(mins: u8, days: u8) -> String {
     format!(
         "s.expires_at > now() AND s.last_seen_at > now() - CASE s.kind \
-         WHEN 'device' THEN make_interval(days => ${days}) ELSE make_interval(mins => ${mins}) END"
+         WHEN 'sign_in' THEN make_interval(mins => ${mins}) ELSE make_interval(days => ${days}) END"
     )
 }
 
@@ -204,6 +205,31 @@ pub async fn new_device_session(
     Ok(token)
 }
 
+/// Starts an MCP client's session for `user_id`, named after the client its person approved,
+/// and returns its token. It lives as a device session does, and only `/mcp` takes it.
+pub async fn new_mcp_session(
+    conn: &mut PgConnection,
+    config: &Config,
+    user_id: Uuid,
+    name: &str,
+    client: &Client,
+) -> AppResult<String> {
+    let token = new_token();
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, ip, user_agent, kind, name) \
+         VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, 'mcp', $6)",
+    )
+    .bind(token_hash(&token))
+    .bind(user_id)
+    .bind(config.device_max_days)
+    .bind(client.ip.map(|ip| ip.to_string()))
+    .bind(&client.user_agent)
+    .bind(name)
+    .execute(conn)
+    .await?;
+    Ok(token)
+}
+
 /// A session's new token, for a caller that just changed what protects the account: in the
 /// cookie if it came by cookie, else in the answer.
 pub struct Rotated {
@@ -238,14 +264,19 @@ pub async fn rotate_session(
 }
 
 /// Ends every session of `user_id` but `keep`, any sign-in still waiting for its second factor,
-/// any passkey being registered and any terminal's grant approved but not yet collected; answers
-/// how many sessions ended.
+/// any passkey being registered and any terminal's grant or MCP client's code approved but not
+/// yet collected; answers how many sessions ended.
 pub async fn end_sessions(
     conn: &mut PgConnection,
     user_id: Uuid,
     keep: Option<Uuid>,
 ) -> AppResult<u64> {
-    for table in ["mfa_tickets", "passkey_registrations", "device_grants"] {
+    for table in [
+        "mfa_tickets",
+        "passkey_registrations",
+        "device_grants",
+        "oauth_requests",
+    ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
             .bind(user_id)
             .execute(&mut *conn)
@@ -358,6 +389,14 @@ pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM device_grants WHERE expires_at < now()")
         .execute(&state.db)
         .await?;
+    sqlx::query("DELETE FROM oauth_requests WHERE expires_at < now()")
+        .execute(&state.db)
+        .await?;
+    sqlx::query(
+        "DELETE FROM oauth_apps WHERE used_at IS NULL AND created_at < now() - interval '1 day'",
+    )
+    .execute(&state.db)
+    .await?;
     sqlx::query("DELETE FROM login_codes WHERE expires_at < now()")
         .execute(&state.db)
         .await?;

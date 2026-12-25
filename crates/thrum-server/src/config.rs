@@ -31,6 +31,9 @@ pub struct Config {
     /// ends the run and the item waits in Needs info, for an org that sets no
     /// `triage_idle_seconds` of its own: the board's default.
     pub chat_idle_seconds: u64,
+    /// How many days a closed item stays on the board, for an org that sets no `closed_days`
+    /// of its own: the board's default, 1 to 365.
+    pub board_closed_days: u32,
     /// Values looked up before the process environment (tests set secrets here).
     pub vars: HashMap<String, String>,
     /// Where people reach the app, e.g. `https://thrum.example`; handoff answers link to it.
@@ -66,6 +69,11 @@ impl Config {
             "THRUM_REQUIRE_MFA needs THRUM_SECRETS_KEY or THRUM_PUBLIC_URL: without them there \
              is no second factor to set up, and staff would be locked out"
         );
+        anyhow::ensure!(
+            (1..=365).contains(&self.board_closed_days),
+            "THRUM_BOARD_CLOSED_DAYS is {}: a window of 1 to 365 days",
+            self.board_closed_days
+        );
         Ok(self)
     }
 
@@ -100,6 +108,10 @@ impl Config {
                 .map(|v| v.parse())
                 .transpose()?
                 .unwrap_or(600),
+            board_closed_days: var("THRUM_BOARD_CLOSED_DAYS")
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(14),
             vars: HashMap::new(),
             public_url: var("THRUM_PUBLIC_URL").map(|u| u.trim_end_matches('/').to_owned()),
             session_max_hours: var("THRUM_SESSION_MAX_HOURS")
@@ -159,6 +171,7 @@ impl Config {
             lease_seconds: 120,
             max_attempts: 3,
             chat_idle_seconds: 600,
+            board_closed_days: 14,
             vars: HashMap::new(),
             public_url: None,
             session_max_hours: 24,

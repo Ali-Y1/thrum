@@ -482,6 +482,34 @@ pub struct EpicBoard {
     in_columns: BoardChoices,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardView {
+    flat: bool,
+}
+
+/// `GET /me/board`: whether the caller flattened the board.
+pub async fn get_board(
+    State(state): State<AppState>,
+    Session(user): Session,
+) -> AppResult<Json<BoardView>> {
+    let mut conn = state.db.acquire().await?;
+    let flat = crate::board::epics::board_flat(&mut conn, user.id).await?;
+    Ok(Json(BoardView { flat }))
+}
+
+/// `PUT /me/board`: the caller's own choice, for the whole board, whether every
+/// epic's members stand in the columns with no epics lane.
+pub async fn put_board(
+    State(state): State<AppState>,
+    Session(user): Session,
+    Json(body): Json<BoardView>,
+) -> AppResult<Json<BoardView>> {
+    let mut conn = state.db.acquire().await?;
+    let flat = crate::board::epics::choose_board_flat(&mut conn, user.id, body.flat).await?;
+    Ok(Json(BoardView { flat }))
+}
+
 /// `PUT /me/epic-board`: the caller's own choice, per epic they read, whether its
 /// members stand in the board's columns or stay grouped on its card.
 pub async fn put_epic_board(

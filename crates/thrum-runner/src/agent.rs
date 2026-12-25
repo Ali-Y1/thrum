@@ -13,7 +13,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Deserialize;
-use thrum_protocol::{Effort, LinkKind, StationKind, Verdict};
+use thrum_protocol::{Cause, Effort, LinkKind, StationKind, Verdict};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -91,6 +91,11 @@ pub struct Thinking<'a> {
 /// subscription sign-in, which `--bare` would refuse.
 pub const ISOLATION: [&str; 3] = ["--strict-mcp-config", "--setting-sources", "project"];
 
+/// For the stations that judge a pull request: Claude Code runs none of the project's hooks,
+/// which could name a script of the pull request in more ways than can be read. The
+/// command line wins over the project's own settings.
+const NO_HOOKS: [&str; 2] = ["--settings", r#"{"disableAllHooks":true}"#];
+
 /// Claude Code's options for one turn of a `kind` station: the [`ISOLATION`] options, the
 /// model and effort, only the tools the station may use, and the conversation's session.
 pub fn claude_args(
@@ -100,6 +105,9 @@ pub fn claude_args(
     thinking: Thinking<'_>,
 ) -> Vec<String> {
     let mut args: Vec<String> = ISOLATION.iter().map(|s| (*s).to_owned()).collect();
+    if matches!(kind, StationKind::Check | StationKind::Review) {
+        args.extend(NO_HOOKS.iter().map(|s| (*s).to_owned()));
+    }
     if let Some(model) = thinking.model {
         args.extend(["--model".to_owned(), model.to_owned()]);
     }
@@ -123,7 +131,7 @@ pub fn claude_args(
     }
     if !policy.git.is_empty() || policy.commands {
         args.push("--allowedTools".to_owned());
-        args.extend(policy.git.iter().map(|c| format!("Bash({c}:*)")));
+        args.extend(policy.git.iter().map(|c| git_rule(c, c)));
         if policy.commands {
             args.extend(allowed.iter().cloned());
         }
@@ -157,6 +165,18 @@ pub fn uses_board_tools(kind: StationKind) -> bool {
     kind.uses_board_tools()
 }
 
+/// Claude Code's rule for `written`, one of a station's git commands (`granted`) as the agent
+/// runs it: `git log` alone with any arguments (`Bash(git log:*)`), one that names its
+/// arguments only as written (`Bash(git fetch origin)`): a prefix rule lets any option through,
+/// and `git fetch --upload-pack=<command>` runs that command.
+fn git_rule(granted: &str, written: &str) -> String {
+    if granted.split_whitespace().count() > 2 {
+        format!("Bash({written})")
+    } else {
+        format!("Bash({written}:*)")
+    }
+}
+
 /// The station's git commands written against each of `dirs`, for an agent that starts beside
 /// several checkouts: Claude Code matches `Bash(git status:*)` only when the command starts
 /// with `git status`, so `git -C <dir> status` needs its own rule, one per checkout. The
@@ -166,10 +186,11 @@ pub fn git_in_checkouts(kind: StationKind, dirs: &[&Path]) -> Vec<String> {
     if policy.git.is_empty() || dirs.is_empty() {
         return Vec::new();
     }
-    let rule = |dir: &Path, command: &str| {
+    let written = |dir: &Path, command: &str| {
         let sub = command.strip_prefix("git ").unwrap_or(command);
-        format!("Bash(git -C {} {sub}:*)", dir.display())
+        format!("git -C {} {sub}", dir.display())
     };
+    let rule = |dir: &Path, command: &str| format!("Bash({}:*)", written(dir, command));
     let mut args = Vec::new();
     let refused: Vec<&str> = policy
         .refused
@@ -185,7 +206,7 @@ pub fn git_in_checkouts(kind: StationKind, dirs: &[&Path]) -> Vec<String> {
     }
     args.push("--allowedTools".to_owned());
     for dir in dirs {
-        args.extend(policy.git.iter().map(|c| rule(dir, c)));
+        args.extend(policy.git.iter().map(|c| git_rule(c, &written(dir, c))));
     }
     args
 }
@@ -236,10 +257,34 @@ pub struct StationOutput {
     /// artifact cannot carry them.
     #[serde(default)]
     pub findings: Vec<thrum_protocol::Finding>,
+    /// For the review station of a fix round: a status for each of the job's
+    /// `last_review.findings`. A `v2` job's artifact cannot carry them.
+    #[serde(default)]
+    pub previous_findings: Vec<thrum_protocol::PreviousFinding>,
     /// For the triage station: the related item this one duplicates, with verdict
     /// fail or needs_human. A `v2` job's artifact cannot carry it.
     #[serde(default)]
     pub duplicate_of: Option<thrum_protocol::ItemKey>,
+    /// For the plan and the spec stations, on a pass: the items of the org this one's build
+    /// waits for, each with until when and why. The board applies each as a
+    /// "blocked by" link. A `v2` job's artifact cannot carry them.
+    #[serde(default)]
+    pub waits_for: Vec<thrum_protocol::WaitAsk>,
+    /// For the verify station: what it saw of the app, `{ screens, flows
+    /// }` (or the screens alone, as a list). The runner reads it leniently and attaches what
+    /// holds as `feature-map.json` (`feature-map/v2`); it is no part of the artifact.
+    #[serde(default)]
+    pub feature_map: Option<serde_json::Value>,
+    /// For the spec station, on a pass: the features its change touches, each with
+    /// what it does to it and the sub-features it touches. A `v2` job's artifact cannot carry
+    /// them.
+    #[serde(default)]
+    pub features: Vec<thrum_protocol::FeatureChange>,
+    /// For the verify station: what it proved of each named feature's sub-features,
+    /// `{ features, notes }`. The runner reads it leniently and attaches what holds as
+    /// `feature-results.json` (`feature-results/v1`); the verdict follows it.
+    #[serde(default)]
+    pub feature_results: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -265,6 +310,9 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentResult {
     pub output: Result<Answer, String>,
+    /// Why it failed, when the failure says: the runner's own trouble or a budget.
+    /// Only with an `Err` output.
+    pub cause: Option<Cause>,
     pub model: Option<String>,
     pub tokens_in: u64,
     pub tokens_out: u64,
@@ -272,14 +320,21 @@ pub struct AgentResult {
 }
 
 impl AgentResult {
-    fn failed(reason: impl Into<String>, model: Option<String>) -> AgentResult {
+    pub fn failed(reason: impl Into<String>, model: Option<String>) -> AgentResult {
         AgentResult {
             output: Err(reason.into()),
+            cause: None,
             model,
             tokens_in: 0,
             tokens_out: 0,
             usd_micros: 0,
         }
+    }
+
+    /// The same failure, naming `cause`.
+    pub fn because(mut self, cause: Option<Cause>) -> AgentResult {
+        self.cause = cause;
+        self
     }
 }
 
@@ -339,6 +394,24 @@ pub fn passed(name: &str) -> bool {
         || PASSED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
+/// What a Claude Code session sets for the commands it runs, and the `thrumctl` token: an agent
+/// started from inside one is a session of its own, and never acts as the person.
+pub const PARENT_ENV: [&str; 13] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "THRUM_TOKEN",
+];
+
 /// How the agent's process ended, when it ran to the end.
 #[derive(Debug)]
 pub struct Finished {
@@ -351,6 +424,11 @@ impl Finished {
     /// Why a process that did not succeed failed: its status and the last lines it wrote on
     /// standard error.
     pub fn failure(&self) -> String {
+        self.failure_saying(None)
+    }
+
+    /// The same, with what the agent itself reported first (Claude Code's error).
+    pub fn failure_saying(&self, said: Option<&str>) -> String {
         let tail: String = self
             .stderr
             .lines()
@@ -361,21 +439,79 @@ impl Finished {
             .rev()
             .collect::<Vec<_>>()
             .join("\n");
-        format!("the agent exited with {}\n\n{}", self.status, tail.trim())
+        let said = said
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\n\n{s}"))
+            .unwrap_or_default();
+        format!(
+            "the agent exited with {}{said}\n\n{}",
+            self.status,
+            tail.trim()
+        )
+        .trim_end()
+        .to_owned()
+    }
+}
+
+/// Why the agent left no output: it could not start, waiting for it failed, or it ran past its
+/// time and was stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotFinished {
+    pub reason: String,
+    /// It ran past its time budget and was stopped.
+    pub overran: bool,
+}
+
+impl NotFinished {
+    fn new(reason: impl Into<String>) -> NotFinished {
+        NotFinished {
+            reason: reason.into(),
+            overran: false,
+        }
+    }
+
+    /// Its cause: a time budget, or what the reason names (a full disk at the start).
+    pub fn cause(&self) -> Option<Cause> {
+        if self.overran {
+            Some(Cause::TimeBudget)
+        } else {
+            crate::health::classify(&self.reason).filter(|c| *c == Cause::DiskFull)
+        }
     }
 }
 
 pub async fn run(spec: &AgentSpec, run: Run<'_>) -> AgentResult {
     let finished = match execute(spec, run).await {
         Ok(f) => f,
-        Err(reason) => return AgentResult::failed(reason, spec.model.clone()),
+        Err(e) => {
+            let cause = e.cause();
+            return AgentResult::failed(e.reason, spec.model.clone()).because(cause);
+        }
     };
     if !finished.status.success() {
-        return AgentResult::failed(finished.failure(), spec.model.clone());
+        // Claude Code writes its JSON result also when it exits non-zero: its own error, its
+        // budget stop, and what the run cost.
+        if spec.format == Format::Claude {
+            if let Some(mut r) = claude_failure(&finished.stdout, spec.model.clone()) {
+                if let Err(said) = &r.output {
+                    let reason = finished.failure_saying(Some(said));
+                    if r.cause.is_none() {
+                        r.cause = crate::health::classify(&reason);
+                    }
+                    r.output = Err(reason);
+                    return r;
+                }
+            }
+        }
+        let reason = finished.failure();
+        let cause = crate::health::classify(&reason);
+        return AgentResult::failed(reason, spec.model.clone()).because(cause);
     }
     match spec.format {
         Format::Plain => AgentResult {
             output: Ok(parse_answer(&finished.stdout)),
+            cause: None,
             model: spec.model.clone(),
             tokens_in: 0,
             tokens_out: 0,
@@ -385,17 +521,31 @@ pub async fn run(spec: &AgentSpec, run: Run<'_>) -> AgentResult {
     }
 }
 
+/// Claude Code's result of a run that exited non-zero, when its standard output holds one.
+fn claude_failure(stdout: &str, model: Option<String>) -> Option<AgentResult> {
+    serde_json::from_str::<ClaudeResult>(stdout.trim()).ok()?;
+    let mut r = parse_claude(stdout, model);
+    if r.output.is_ok() {
+        // An answer with a failed exit: the failure stands, its cost is kept.
+        r.output = Err(String::new());
+    }
+    Some(r)
+}
+
 /// Start the agent on `run.prompt` and wait for it until `run.timeout`; why it could not
 /// start or finish, else what it left.
-pub async fn execute(spec: &AgentSpec, run: Run<'_>) -> Result<Finished, String> {
+pub async fn execute(spec: &AgentSpec, run: Run<'_>) -> Result<Finished, NotFinished> {
     let Some((program, args)) = spec.argv.split_first() else {
-        return Err("no agent command is configured".to_owned());
+        return Err(NotFinished::new("no agent command is configured"));
     };
     let mut command = Command::new(program);
     if run.isolated {
         command
             .env_clear()
             .envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(passed)));
+    }
+    for name in PARENT_ENV {
+        command.env_remove(name);
     }
     command
         .args(args)
@@ -408,19 +558,26 @@ pub async fn execute(spec: &AgentSpec, run: Run<'_>) -> Result<Finished, String>
         .kill_on_drop(true);
     let mut child = command
         .spawn()
-        .map_err(|e| format!("could not start `{program}`: {e}"))?;
+        .map_err(|e| NotFinished::new(format!("could not start `{program}`: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
         // An agent that ignores its input closes the pipe early; that is not a failure.
         let _ = stdin.write_all(run.prompt.as_bytes()).await;
     }
     let output = match tokio::time::timeout(run.timeout, child.wait_with_output()).await {
         Err(_) => {
-            return Err(format!(
-                "the agent ran past its budget of {} s and was stopped",
-                run.timeout.as_secs()
-            ));
+            return Err(NotFinished {
+                reason: format!(
+                    "the agent ran past its budget of {} s and was stopped",
+                    run.timeout.as_secs()
+                ),
+                overran: true,
+            });
         }
-        Ok(Err(e)) => return Err(format!("waiting for the agent failed: {e}")),
+        Ok(Err(e)) => {
+            return Err(NotFinished::new(format!(
+                "waiting for the agent failed: {e}"
+            )));
+        }
         Ok(Ok(output)) => output,
     };
     Ok(Finished {
@@ -445,7 +602,9 @@ pub fn parse_answer(text: &str) -> Answer {
     parse_output(text).map_or_else(Answer::Unshaped, Answer::Final)
 }
 
-fn candidates(text: &str) -> Vec<String> {
+/// Where a JSON answer may sit in `text`: the whole text, a fenced ```json block, the outermost
+/// `{…}`.
+pub(crate) fn candidates(text: &str) -> Vec<String> {
     let text = text.trim();
     let mut candidates = vec![text.to_owned()];
     if let Some(start) = text.find("```json") {
@@ -521,30 +680,53 @@ pub fn parse_claude(stdout: &str, model: Option<String>) -> AgentResult {
         .as_ref()
         .and_then(|m| m.keys().next().cloned())
         .or(model);
-    let usage = parsed.usage.unwrap_or(ClaudeUsage {
-        input_tokens: 0,
-        output_tokens: 0,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
-    });
-    let output = if parsed.is_error {
-        Err(format!(
-            "Claude Code reported an error: {}",
-            parsed.result.trim()
-        ))
-    } else {
-        Ok(parse_answer(&parsed.result))
+    let (tokens_in, tokens_out) = tokens(parsed.usage.as_ref());
+    let usd = usd_micros(parsed.total_cost_usd);
+    let (output, cause) = match parsed.subtype.as_str() {
+        // The run reached its dollar budget (`--max-budget-usd`).
+        "error_max_budget_usd" => (
+            Err(format!(
+                "the agent spent its budget (${}) and was stopped",
+                crate::chat::dollars(usd)
+            )),
+            Some(Cause::DollarBudget),
+        ),
+        "error_max_turns" => (
+            Err("the agent used up its turns and was stopped".to_owned()),
+            None,
+        ),
+        s if s.starts_with("error") => {
+            let said = format!("Claude Code stopped with {s}: {}", parsed.result.trim());
+            let cause = crate::health::classify(&said);
+            (Err(said.trim_end_matches([' ', ':']).to_owned()), cause)
+        }
+        _ if parsed.is_error => {
+            let said = format!("Claude Code reported an error: {}", parsed.result.trim());
+            let cause = crate::health::classify(&said);
+            (Err(said), cause)
+        }
+        _ => (Ok(parse_answer(&parsed.result)), None),
     };
     AgentResult {
         output,
+        cause,
         model,
-        tokens_in: usage
-            .input_tokens
-            .saturating_add(usage.cache_creation_input_tokens)
-            .saturating_add(usage.cache_read_input_tokens),
-        tokens_out: usage.output_tokens,
-        usd_micros: usd_micros(parsed.total_cost_usd),
+        tokens_in,
+        tokens_out,
+        usd_micros: usd,
     }
+}
+
+/// The tokens a run read (its cache's included) and wrote.
+fn tokens(usage: Option<&ClaudeUsage>) -> (u64, u64) {
+    usage.map_or((0, 0), |u| {
+        (
+            u.input_tokens
+                .saturating_add(u.cache_creation_input_tokens)
+                .saturating_add(u.cache_read_input_tokens),
+            u.output_tokens,
+        )
+    })
 }
 
 /// Claude Code's cost in dollars as micro-dollars: the one place a float holds money, at the
@@ -567,6 +749,8 @@ pub struct ClaudeReply {
     /// The model that answered: `prefer` when Claude Code used it, else the first it names.
     pub model: Option<String>,
     pub usd_micros: u64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
     pub session: Option<String>,
 }
 
@@ -597,10 +781,13 @@ pub fn parse_claude_reply(stdout: &str, prefer: Option<&str>) -> Option<ClaudeRe
         }
         _ => Ok(parsed.result.trim().to_owned()),
     };
+    let (tokens_in, tokens_out) = tokens(parsed.usage.as_ref());
     Some(ClaudeReply {
         text,
         model,
         usd_micros: usd_micros(parsed.total_cost_usd),
+        tokens_in,
+        tokens_out,
         session: parsed.session_id.filter(|s| !s.trim().is_empty()),
     })
 }
@@ -729,6 +916,7 @@ mod tests {
             "type": "result", "subtype": "success", "is_error": false,
             "result": "  Nothing is filed.\n", "total_cost_usd": 0.0042,
             "session_id": "s-1",
+            "usage": { "input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 7 },
             "modelUsage": { "claude-haiku-5-5": {}, "claude-sonnet-5-5": {} },
         })
         .to_string();
@@ -738,6 +926,8 @@ mod tests {
                 text: Ok("Nothing is filed.".to_owned()),
                 model: Some("claude-sonnet-5-5".to_owned()),
                 usd_micros: 4_200,
+                tokens_in: 100,
+                tokens_out: 7,
                 session: Some("s-1".to_owned()),
             })
         );
@@ -749,7 +939,7 @@ mod tests {
             r.text.unwrap_err(),
             "the assistant used up its steps for this turn"
         );
-        assert_eq!((r.usd_micros, r.session), (10_000, None));
+        assert_eq!((r.usd_micros, r.tokens_in, r.session), (10_000, 0, None));
         assert!(parse_claude_reply("not json", None).is_none());
     }
 
@@ -838,8 +1028,12 @@ mod tests {
         assert!(!check.iter().any(|a| a.contains("Edit")));
         // The review reads the diff with read-only git, and runs nothing else.
         let review = claude_args(StationKind::Review, &allowed, Session::None, none);
+        for judges in [&check, &review] {
+            assert_eq!(judges[3..5], NO_HOOKS);
+        }
+        assert!(!build.contains(&"--settings".to_owned()));
         assert_eq!(
-            review[ISOLATION.len()..],
+            review[ISOLATION.len() + NO_HOOKS.len()..],
             [
                 "--tools",
                 "Read,Grep,Glob,Bash",
@@ -906,6 +1100,46 @@ mod tests {
         assert!(!check.iter().any(|a| a.contains("commit")));
         assert!(git_in_checkouts(StationKind::Plan, &[api, web]).is_empty());
         assert!(git_in_checkouts(StationKind::Build, &[]).is_empty());
+        // Verify may fetch the default branch, only as written.
+        let verify = git_in_checkouts(StationKind::Verify, &[api, web]);
+        assert!(verify.contains(&"Bash(git -C /w/checkouts/api fetch origin)".to_owned()));
+        assert!(verify.contains(&"Bash(git -C /w/checkouts/web fetch origin)".to_owned()));
+        assert!(verify.contains(&"Bash(git -C /w/checkouts/api log:*)".to_owned()));
+        assert!(
+            !verify
+                .iter()
+                .any(|a| a.contains("fetch") && a.ends_with(":*)"))
+        );
+        assert!(!check.iter().any(|a| a.contains("fetch")));
+    }
+
+    /// A fetch's options can start a command (`--upload-pack`), so verify's is granted exactly
+    /// as written, never as a prefix; the other git commands keep any arguments.
+    #[test]
+    fn verify_fetches_only_as_written() {
+        let verify = claude_args(StationKind::Verify, &[], Session::None, Thinking::default());
+        assert_eq!(
+            verify[ISOLATION.len()..],
+            [
+                "--tools",
+                "Read,Grep,Glob,Bash",
+                "--allowedTools",
+                "Bash(git status:*)",
+                "Bash(git diff:*)",
+                "Bash(git log:*)",
+                "Bash(git show:*)",
+                "Bash(git fetch origin)",
+            ]
+        );
+        for kind in StationKind::ALL {
+            let args = claude_args(kind, &[], Session::None, Thinking::default());
+            let fetch: Vec<&String> = args.iter().filter(|a| a.contains("fetch")).collect();
+            if kind == StationKind::Verify {
+                assert_eq!(fetch, ["Bash(git fetch origin)"]);
+            } else {
+                assert!(fetch.is_empty(), "{kind}: {fetch:?}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -960,6 +1194,105 @@ mod tests {
             "{err}"
         );
         assert!(err.ends_with("boom"), "{err}");
+    }
+
+    async fn run_sh(script: &str, format: Format, timeout: Duration) -> AgentResult {
+        let spec = AgentSpec {
+            argv: vec!["sh".into(), "-c".into(), script.into()],
+            format,
+            model: None,
+        };
+        let dir = std::env::temp_dir();
+        run(
+            &spec,
+            Run {
+                prompt: "",
+                env: vec![],
+                cwd: &dir,
+                timeout,
+                args: Vec::new(),
+                isolated: false,
+            },
+        )
+        .await
+    }
+
+    /// Claude Code exits 1 with its own reason on standard output: the error keeps it, names
+    /// its cause and keeps the cost.
+    #[tokio::test]
+    async fn a_crash_keeps_claude_codes_own_reason_and_its_cause() {
+        let r = run_sh(
+            r#"printf '%s' '{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed","total_cost_usd":0.002}'; echo 'warn: retrying' >&2; exit 1"#,
+            Format::Claude,
+            Duration::from_secs(5),
+        )
+        .await;
+        let err = r.output.unwrap_err();
+        assert!(
+            err.starts_with("the agent exited with exit status: 1"),
+            "{err}"
+        );
+        assert!(
+            err.contains(
+                "Claude Code reported an error: Failed to authenticate: OAuth session expired \
+                 and could not be refreshed"
+            ),
+            "{err}"
+        );
+        assert!(err.ends_with("warn: retrying"), "{err}");
+        assert_eq!(r.cause, Some(Cause::AgentSignIn));
+        assert_eq!(r.usd_micros, 2_000);
+        // A full disk on standard error, with no result.
+        let r = run_sh(
+            "echo 'Claude Code could not save the transcript: the disk is full (ENOSPC)' >&2; \
+             exit 1",
+            Format::Claude,
+            Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(r.cause, Some(Cause::DiskFull));
+        // A crash that names no cause is the work's.
+        let r = run_sh(
+            "echo 'thread main panicked' >&2; exit 2",
+            Format::Plain,
+            Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(r.cause, None);
+        assert!(r.output.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_budget_stop_names_its_budget() {
+        let r = run_sh("sleep 5", Format::Plain, Duration::from_millis(200)).await;
+        assert_eq!(r.cause, Some(Cause::TimeBudget));
+        let r = run_sh(
+            r#"printf '%s' '{"type":"result","subtype":"error_max_budget_usd","is_error":false,"total_cost_usd":3.0012}'"#,
+            Format::Claude,
+            Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(
+            r.output.unwrap_err(),
+            "the agent spent its budget ($3.0012) and was stopped"
+        );
+        assert_eq!(
+            (r.cause, r.usd_micros),
+            (Some(Cause::DollarBudget), 3_001_200)
+        );
+        // Overloaded mid-run: Claude Code's error subtype and its message.
+        let r = run_sh(
+            r#"printf '%s' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 529 overloaded_error"}'; exit 1"#,
+            Format::Claude,
+            Duration::from_secs(5),
+        )
+        .await;
+        assert_eq!(r.cause, Some(Cause::ModelProvider));
+        assert!(
+            r.output
+                .unwrap_err()
+                .contains("Claude Code stopped with error_during_execution: API Error: 529")
+        );
     }
 
     #[test]

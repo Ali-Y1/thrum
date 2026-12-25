@@ -6,11 +6,11 @@ use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::orgs::{github_name_of, is_owner_and_name};
 use crate::AppState;
 use crate::db::{self, ProjectRow};
 use crate::error::{AppError, AppResult};
 use crate::identity::auth::Session;
+use crate::integrations::forge::{github_name_of, is_owner_and_name};
 
 #[derive(Debug, Serialize)]
 pub struct ProjectView {
@@ -22,6 +22,18 @@ pub struct ProjectView {
     auto_fix: bool,
     /// How many times, before staff take over.
     auto_fix_max_rounds: i32,
+    /// Staff approve its plans; off, a passing plan with no open decisions moves its item to
+    /// Spec by itself.
+    approve_plans: bool,
+    /// The board marks a passing build's draft pull requests ready for review.
+    ready_after_build: bool,
+    /// The build's agent resolves a merge conflict that touches no contract file.
+    agent_resolves_conflicts: bool,
+    /// The board merges the pull requests that need no person.
+    merge_after_review: bool,
+    /// Where each repository's stage says what commit it runs; staff's only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    doctor: Option<crate::doctor::Settings>,
     repositories: Vec<RepositoryView>,
 }
 
@@ -33,6 +45,11 @@ async fn view(conn: &mut sqlx::PgConnection, project: ProjectRow) -> AppResult<P
         ship_on_verify: project.ship_on_verify,
         auto_fix: project.auto_fix,
         auto_fix_max_rounds: project.auto_fix_max_rounds,
+        approve_plans: project.approve_plans,
+        ready_after_build: project.ready_after_build,
+        agent_resolves_conflicts: project.agent_resolves_conflicts,
+        merge_after_review: project.merge_after_review,
+        doctor: Some(project.doctor.0),
         repositories,
     })
 }
@@ -59,7 +76,11 @@ pub async fn list(
     let rows: Vec<ProjectRow> = store::projects::list(&mut *conn, access.org.id).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        out.push(view(&mut conn, row).await?);
+        let mut v = view(&mut conn, row).await?;
+        if !access.is_staff() {
+            v.doctor = None;
+        }
+        out.push(v);
     }
     Ok(Json(out))
 }
@@ -114,6 +135,18 @@ pub struct PatchProject {
     auto_fix: Option<bool>,
     /// How many times, from 1 to [`MAX_AUTO_FIX_ROUNDS`].
     auto_fix_max_rounds: Option<i32>,
+    /// Whether staff approve its plans, or a passing plan with no open decisions moves on by
+    /// itself.
+    approve_plans: Option<bool>,
+    /// Whether the board marks a passing build's draft pull requests ready.
+    ready_after_build: Option<bool>,
+    /// Whether the build's agent resolves a merge conflict outside the contract files.
+    agent_resolves_conflicts: Option<bool>,
+    /// Whether the board merges the pull requests whose check and review passed on their head
+    /// and that touch no contract file.
+    merge_after_review: Option<bool>,
+    /// Per repository name, where its stage says what commit it runs; `null` removes one.
+    doctor: Option<std::collections::BTreeMap<String, Option<crate::doctor::Setting>>>,
 }
 
 /// The most rounds of the fix loop a project allows.
@@ -125,7 +158,8 @@ pub async fn rename(
     Path((key, slug)): Path<(String, String)>,
     Json(body): Json<PatchProject>,
 ) -> AppResult<Json<ProjectView>> {
-    let mut conn = state.db.acquire().await?;
+    // One transaction: the saved views that name the old slug follow it.
+    let mut conn = state.db.begin().await?;
     let access = db::access(&mut conn, &user, &key).await?;
     access.require_staff()?;
     let name = body.name.as_deref().map(str::trim);
@@ -152,26 +186,57 @@ pub async fn rename(
         && body.ship_on_verify.is_none()
         && body.auto_fix.is_none()
         && body.auto_fix_max_rounds.is_none()
+        && body.approve_plans.is_none()
+        && body.ready_after_build.is_none()
+        && body.agent_resolves_conflicts.is_none()
+        && body.merge_after_review.is_none()
+        && body.doctor.is_none()
     {
         problems.push(
-            "name a new name, slug, ship_on_verify, auto_fix or auto_fix_max_rounds".to_owned(),
+            "name a new name, slug, ship_on_verify, auto_fix, auto_fix_max_rounds, \
+             approve_plans, ready_after_build, agent_resolves_conflicts, merge_after_review \
+             or doctor"
+                .to_owned(),
         );
     }
     if !problems.is_empty() {
         return Err(AppError::invalid("the project was refused", problems));
     }
     let project = db::project_by_slug(&mut conn, access.org.id, &slug).await?;
-    let row: ProjectRow = store::projects::update(
-        &mut *conn,
-        project.id,
+    let doctor = match body.doctor {
+        Some(patch) => {
+            let names = store::projects::repository_names(&mut *conn, project.id).await?;
+            let problems = crate::doctor::check_patch(&patch, &names);
+            if !problems.is_empty() {
+                return Err(AppError::invalid("the project was refused", problems));
+            }
+            Some(sqlx::types::Json(crate::doctor::patched(
+                project.doctor.0.clone(),
+                patch,
+            )))
+        }
+        None => None,
+    };
+    let change = store::projects::ProjectChange {
         name,
-        new_slug,
-        body.ship_on_verify,
-        body.auto_fix,
-        body.auto_fix_max_rounds,
-    )
-    .await?;
-    Ok(Json(view(&mut conn, row).await?))
+        slug: new_slug,
+        ship_on_verify: body.ship_on_verify,
+        auto_fix: body.auto_fix,
+        auto_fix_max_rounds: body.auto_fix_max_rounds,
+        approve_plans: body.approve_plans,
+        ready_after_build: body.ready_after_build,
+        agent_resolves_conflicts: body.agent_resolves_conflicts,
+        doctor,
+        merge_after_review: body.merge_after_review,
+    };
+    let row: ProjectRow = store::projects::update(&mut *conn, project.id, change).await?;
+    if row.slug != project.slug {
+        crate::saved_views::project_renamed(&mut conn, access.org.id, &project.slug, &row.slug)
+            .await?;
+    }
+    let shown = view(&mut conn, row).await?;
+    conn.commit().await?;
+    Ok(Json(shown))
 }
 
 pub async fn repositories(
@@ -264,6 +329,7 @@ pub async fn delete(
         )));
     }
     store::projects::delete(&mut *tx, project.id).await?;
+    crate::saved_views::forget(&mut tx, access.org.id, "project", &slug).await?;
     tx.commit().await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

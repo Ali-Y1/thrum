@@ -1,0 +1,93 @@
+{
+  "schema": "job/v3",
+  "id": "0192f0a0-0000-7000-8000-000000000032",
+  "item": {
+    "key": "EX-12",
+    "kind": "bug",
+    "title": "Totals sit outside the box on the statement",
+    "state": "test",
+    "body": "The amounts at the top of the statement are outside the box.",
+    "contract": {
+      "directive": "The three totals of the statement sit inside their box.",
+      "context": "The statement report's header block.",
+      "verification": "1. Open the March statement at 1280 px: each total is inside its box."
+    },
+    "labels": [
+      "reports"
+    ],
+    "repositories": [
+      {
+        "name": "example-app",
+        "url": "https://github.com/example/example-app",
+        "github": "example/example-app"
+      }
+    ]
+  },
+  "column": "test",
+  "step": 0,
+  "station": {
+    "kind": "verify",
+    "name": "verify",
+    "version": "4",
+    "instructions": "Prove on stage that the merged change does what the item asked."
+  },
+  "feature_map": {
+    "version": 7,
+    "entries": [
+      {
+        "slug": "reports-statement",
+        "title": "Statement",
+        "area": "reports",
+        "url": "/reports/statement",
+        "menu": [
+          "Reports",
+          "Statement"
+        ],
+        "summary": "A party's statement for a period: the opening, movement and closing totals, then each entry.",
+        "notes": "Pick the company first; the report opens on this month.",
+        "fields": [
+          "Party",
+          "From",
+          "To"
+        ],
+        "actions": [
+          "Show",
+          "Export to PDF"
+        ],
+        "api": [
+          {
+            "method": "GET",
+            "path": "/api/v1/reports/statement"
+          }
+        ],
+        "status": "seen",
+        "seen_at": "2026-10-15T10:20:00Z",
+        "seen_by": "EX-9"
+      }
+    ],
+    "index": [
+      {
+        "slug": "invoices",
+        "title": "Invoices",
+        "url": "/invoices",
+        "status": "seen"
+      },
+      {
+        "slug": "reports-aging",
+        "title": "Aging",
+        "status": "stale"
+      }
+    ]
+  },
+  "scopes": [
+    "read_item",
+    "write_artifact"
+  ],
+  "budget": {
+    "tokens": 4000000,
+    "seconds": 1800,
+    "usd_micros": 3000000
+  },
+  "issued_at": "2026-10-17T09:00:00Z",
+  "deadline": "2026-10-17T09:15:00Z"
+}

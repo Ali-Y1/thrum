@@ -86,6 +86,35 @@ pub fn section_text(body: &str, title: &str) -> Option<String> {
     collected.map(|lines| lines.join("\n").trim().to_owned())
 }
 
+/// `body` without every level-two section titled `title`, read as [`section_text`] reads them:
+/// a heading inside a fenced code block is text, and `##  Handover ##` is `Handover`.
+pub fn without_section(body: &str, title: &str) -> String {
+    let mut fence: Option<&str> = None;
+    let mut skipping = false;
+    let mut kept = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if fence.is_none() {
+            if let Some(t) = line.strip_prefix("## ") {
+                skipping = t.trim().trim_end_matches('#').trim_end() == title;
+            }
+        }
+        if let Some(open) = fence {
+            if trimmed.starts_with(open) {
+                fence = None;
+            }
+        } else if trimmed.starts_with("```") {
+            fence = Some("```");
+        } else if trimmed.starts_with("~~~") {
+            fence = Some("~~~");
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+    kept.join("\n")
+}
+
 /// The sections of the first acceptable set that `body` lacks, or none when one set is
 /// complete.
 pub(crate) fn missing_sections(
@@ -111,6 +140,19 @@ pub(crate) fn missing_sections(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_section_is_removed_as_section_text_reads_it() {
+        let body = "## Findings\nA quote:\n```\n## Handover\nnot a heading\n```\n\n\
+                    ##  Handover ##\n- stale\n\n## Contracts\nNone.\n\n## Handover\n- also stale";
+        let kept = without_section(body, "Handover");
+        assert_eq!(
+            kept,
+            "## Findings\nA quote:\n```\n## Handover\nnot a heading\n```\n\n## Contracts\nNone.\n"
+        );
+        assert_eq!(body_sections(&kept), ["Findings", "Contracts"]);
+        assert_eq!(without_section(body, "Verdict"), body);
+    }
 
     #[test]
     fn every_kind_and_verdict_names_a_section() {

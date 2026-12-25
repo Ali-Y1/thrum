@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FakeBoard } from '../../test/fake-board';
 import { orgDetailJson, projectJson } from '../../test/fixtures';
 import { renderApp } from '../../test/harness';
-import { fromJson } from './connections';
+import { browserArgs, browserTools, fromJson } from './connections';
 
 afterEach(() => cleanup());
 
@@ -42,16 +42,23 @@ const board = () =>
 
 describe('Connections', () => {
   it('lists the connections with their health and who uses them, and the presets to start from', async () => {
+    // The old address still opens it, as a page of the settings.
     await renderApp(board().on('GET /orgs/AC/connections', [connectionJson()]), '/connections');
     const tile = await screen.findByTestId('connection.grafana');
-    expect(tile).toHaveAttribute('href', '#/connections/grafana');
+    expect(tile).toHaveAttribute('href', '#/settings/connections/grafana');
+    expect(window.location.hash).toBe('#/settings/connections');
     expect(tile).toHaveTextContent('Not checked');
     expect(tile).toHaveTextContent('Used by: routine prod-errors');
     const presets = screen.getByTestId('connections.templates');
-    for (const t of ['grafana', 'github', 'sentry', 'http', 'stdio']) {
+    for (const t of ['grafana', 'github', 'sentry', 'browser', 'http', 'stdio']) {
       expect(within(presets).getByTestId(`template.${t}`)).toBeInTheDocument();
     }
-    expect(screen.getByTestId('nav.connections')).toBeInTheDocument();
+    // Under Integrations in the settings' side nav, no longer in the main nav.
+    expect(screen.getByTestId('tab.connections')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('nav.connections')).toBeNull();
+    expect(screen.queryByTestId('nav.runners')).toBeNull();
+    expect(screen.queryByTestId('nav.secrets')).toBeNull();
+    expect(screen.getByTestId('nav.settings')).toBeInTheDocument();
   });
 
   it('starts a GitHub connection from its preset, warns of a token in clear, and saves the form', async () => {
@@ -73,6 +80,22 @@ describe('Connections', () => {
     const sent = b.sent('PUT /orgs/AC/connections/github')[0]!.body as Record<string, unknown>;
     expect(sent['server']).toEqual({ type: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer ${GITHUB_TOKEN}' } });
     expect(sent['grants']).toEqual({ stations: [{ station: 'review', tools: [] }] });
+  });
+
+  it('starts the browser from its preset: a command granted to verify, its files in THRUM_OUT_DIR', async () => {
+    const b = board().on('GET /orgs/AC/connections', []).on('PUT /orgs/AC/connections/browser', connectionJson({ name: 'browser' }));
+    const { user } = await renderApp(b, '/connections/new?template=browser');
+    expect(await screen.findByTestId('connection.name')).toHaveValue('browser');
+    await user.click(screen.getByTestId('connection.save'));
+    await waitFor(() => expect(b.sent('PUT /orgs/AC/connections/browser')).toHaveLength(1));
+    const sent = b.sent('PUT /orgs/AC/connections/browser')[0]!.body as Record<string, unknown>;
+    expect(sent['template']).toBe('browser');
+    expect(sent['server']).toEqual({ type: 'stdio', command: 'npx', args: browserArgs, env: {} });
+    expect(browserArgs).toContain('--output-dir=${THRUM_OUT_DIR}');
+    expect(browserArgs.find((a) => a.startsWith('@playwright/mcp@'))).toMatch(/@\d+\.\d+\.\d+$/);
+    expect(sent['grants']).toEqual({ stations: [{ station: 'verify', tools: browserTools }] });
+    expect(browserTools).not.toContain('browser_run_code_unsafe');
+    expect(browserTools).not.toContain('browser_evaluate');
   });
 
   it('checks a connection, then grants a station only some of the tools it found', async () => {

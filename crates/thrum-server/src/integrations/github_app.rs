@@ -592,6 +592,45 @@ pub async fn review_tokens(
     org_id: Uuid,
     repositories: &[String],
 ) -> BTreeMap<String, String> {
+    run_tokens(
+        state,
+        org_id,
+        repositories,
+        json!({ "pull_requests": "write" }),
+        "review",
+    )
+    .await
+}
+
+/// Short-lived tokens for a check job, as a review's but allowed to read GitHub Actions only: the
+/// runner reads the runs on the pull request's head and the failed jobs' logs
+/// with them. An app without Actions: read is refused the token by GitHub, and the runner
+/// falls back to its own credentials.
+pub async fn check_tokens(
+    state: &AppState,
+    org_id: Uuid,
+    repositories: &[String],
+) -> BTreeMap<String, String> {
+    run_tokens(
+        state,
+        org_id,
+        repositories,
+        json!({ "actions": "read" }),
+        "check",
+    )
+    .await
+}
+
+/// One token per repository of `repositories` (`owner/name`) whose owner the org's app is
+/// installed on, scoped to those repositories of that owner and to `permissions` alone, for a
+/// `station` job's lease.
+async fn run_tokens(
+    state: &AppState,
+    org_id: Uuid,
+    repositories: &[String],
+    permissions: Value,
+    station: &str,
+) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(app) = app(state, Some(org_id)).await.app() else {
         return out;
@@ -616,22 +655,14 @@ pub async fn review_tokens(
             .iter()
             .filter_map(|r| r.split_once('/').map(|(_, n)| n.to_owned()))
             .collect();
-        match scoped_token(
-            state,
-            &app,
-            installation_id,
-            &names,
-            json!({ "pull_requests": "write" }),
-        )
-        .await
-        {
+        match scoped_token(state, &app, installation_id, &names, permissions.clone()).await {
             Ok((token, _)) => {
                 for r in repos {
                     out.insert(r.clone(), token.clone());
                 }
             }
             Err(e) => {
-                tracing::warn!(%org_id, %owner, error = %e, "minting a review token failed")
+                tracing::warn!(%org_id, %owner, station, error = %e, "minting a job's token failed")
             }
         }
     }

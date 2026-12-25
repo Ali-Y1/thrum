@@ -142,14 +142,22 @@ pub async fn sort_set_priority(conn: &mut PgConnection, item_id: Uuid) -> AppRes
     Ok(by.flatten().as_deref() == Some("sort"))
 }
 
-/// Whether the sort ever set or replaced a label of `group` on the item.
-async fn sort_labelled(conn: &mut PgConnection, item_id: Uuid, group: &str) -> AppResult<bool> {
+/// Whether the board ever set or replaced a label of `group` on the item, by one of `by`:
+/// `sort` (its run), `settled` (its answer to a decision nobody answered).
+async fn sort_labelled(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    group: &str,
+    by: &[&str],
+) -> AppResult<bool> {
+    let by: Vec<String> = by.iter().map(|b| (*b).to_owned()).collect();
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM events WHERE item_id = $1 AND kind = 'labels' \
-           AND actor_kind = 'system' AND data ->> 'by' = 'sort' AND data ->> 'group' = $2)",
+           AND actor_kind = 'system' AND data ->> 'by' = ANY($3) AND data ->> 'group' = $2)",
     )
     .bind(item_id)
     .bind(group)
+    .bind(&by)
     .fetch_one(conn)
     .await?)
 }
@@ -187,7 +195,8 @@ pub async fn labels_corrected(
     for g in &file.labels {
         let members = g.labels();
         let touched = added.iter().chain(removed).any(|l| members.contains(l));
-        if !touched || !sort_labelled(conn, item.id, &g.name).await? {
+        // A person correcting what the board settled corrects the sort's likeliest answer too.
+        if !touched || !sort_labelled(conn, item.id, &g.name, &["sort", "settled"]).await? {
             continue;
         }
         if let Some(truth) = group_truth(g, &after) {
@@ -263,7 +272,8 @@ pub async fn confirm(conn: &mut PgConnection, item_id: Uuid) -> AppResult<()> {
         .bind(&g.name)
         .fetch_one(&mut *conn)
         .await?;
-        if pinned || !sort_labelled(conn, item.id, &g.name).await? {
+        // What the board settled and nobody changed confirms nothing.
+        if pinned || !sort_labelled(conn, item.id, &g.name, &["sort"]).await? {
             continue;
         }
         if let Some(truth) = group_truth(g, &item.labels) {

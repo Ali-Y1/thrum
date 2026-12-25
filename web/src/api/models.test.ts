@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  budgetText,
   decodeArtifact,
   decodeInsights,
   decodeItem,
@@ -12,15 +13,22 @@ import {
   isMerged,
   isProjectSlug,
   partEdges,
+  readBudget,
   stackLabel,
   stateLabel,
   stationsOf,
+  waitingForYou,
   waitingLabel,
+  boardMergeLabel,
+  waitSetByLabel,
+  withStationBudget,
   withStationThinking,
+  withoutFinished,
   workingJob,
   sessionCommand,
   aiShare,
   insightsEmpty,
+  percentLabel,
   kindCounts,
   lessonsLine,
   trend,
@@ -51,6 +59,25 @@ import {
   decodeTotpConfirmed,
   decodeTotpSetup,
   isMfaNeeded,
+  decodeFeatureMap,
+  decodeMapChange,
+  actionLine,
+  decodeSurveyRun,
+  entryEdit,
+  entryValues,
+  readActionLine,
+  readStepLine,
+  stepLine,
+  isEntrySlug,
+  attentionEmpty,
+  awaitsStaff,
+  causeLabel,
+  decisionsByItem,
+  recommendedAnswers,
+  decodeAttention,
+  decodeRunner,
+  settlesItself,
+  strandedLabel,
 } from './models';
 import {
   decisionJson,
@@ -59,6 +86,8 @@ import {
   orgDecisionJson,
   orgDetailJson,
   partRowJson,
+  reviewArtifactJson,
+  reviewVerifiedArtifactJson,
   specV3ArtifactJson,
   standardWorkflowJson,
   summaryJson,
@@ -69,6 +98,14 @@ import {
   progressJson,
   githubJson,
   installationJson,
+  featureMapJson,
+  flowMapJson,
+  mapChangeJson,
+  surveyRunJson,
+  surveySettingsJson,
+  runnerHealthJson,
+  runnerJson,
+  strandedJson,
 } from '../test/fixtures';
 
 describe('artifacts', () => {
@@ -88,6 +125,17 @@ describe('artifacts', () => {
     const a = decodeArtifact(specV3ArtifactJson());
     expect(a.schema).toBe('artifact/v3');
     expect(a.verdict).toBe('pass');
+  });
+
+  it('reads a review with and without verified findings', () => {
+    const verified = decodeArtifact(reviewVerifiedArtifactJson());
+    expect(verified.station.kind).toBe('review');
+    expect(verified.verdict).toBe('fail');
+    expect(verified.body).toContain('## Verification\n\n- [major] lib/statement/box.dart:18: confirmed:');
+    expect(verified.body).toContain('- [blocking] lib/statement/box.dart:41: rejected:');
+    const unverified = decodeArtifact(reviewArtifactJson());
+    expect(unverified.verdict).toBe('fail');
+    expect(unverified.body).not.toContain('## Verification');
   });
 
   it('refuses a document without its required fields', () => {
@@ -137,6 +185,8 @@ describe('items', () => {
     expect(waitingLabel(w('held', 'review', 'needs_human'), false)).toBe(
       'Held by the review: needs human · waiting for staff',
     );
+    expect(waitingLabel(w('merge'), true)).toBe('Waits for you to merge');
+    expect(waitingLabel(w('merge'), false)).toBe('Waiting for staff to merge');
     expect(waitingLabel(w('blocked'), false)).toBeNull();
     expect(['reporter', 'staff', 'tester', null].map(waitsOnLabel)).toEqual(['the reporter', 'staff', 'a tester', 'someone']);
   });
@@ -245,6 +295,16 @@ describe('parts', () => {
     expect(partEdges(p)).toEqual([{ key: 'AC-1.1', until: 'stack', reached: false }]);
   });
 
+  it("reads what a part's row waits for: its merge", () => {
+    const j = partRowJson('AC-1.1', 1, 'api', 'review', 'first', { pullRequest: 5 });
+    expect([decodePartLine(j).waiting, decodePartLine(j).needsYou]).toEqual([null, false]);
+    j['waiting'] = { kind: 'merge', on: 'staff' };
+    j['needs_you'] = true;
+    const p = decodePartLine(j);
+    expect(p.waiting).toEqual({ kind: 'merge', station: null, verdict: null, on: 'staff' });
+    expect(waitingLabel(p.waiting!, p.needsYou)).toBe('Waits for you to merge');
+  });
+
   it('reads `after` as merged waits from an older board', () => {
     const j = partRowJson('AC-1.2', 2, 'api', 'build', 'second');
     j['after'] = ['AC-1.1'];
@@ -288,6 +348,50 @@ describe('workflow', () => {
       .filter((s) => s['station'] === 'triage');
     for (const s of again) expect('model' in s || 'effort' in s).toBe(false);
   });
+
+  it("changes the named parts of a station's budget and nothing else of the workflow", () => {
+    const wf = standardWorkflowJson();
+    const before = JSON.stringify(wf);
+    type Steps = Record<string, { station: string; budget: Record<string, number>; runner_labels?: string[] }[]>;
+    const verify = (j: typeof wf) => (j['stations'] as Steps)['test']!.find((s) => s.station === 'verify')!;
+    const out = withStationBudget(wf, 'verify', { usdMicros: 10_000_000 });
+    expect(JSON.stringify(wf)).toBe(before);
+    expect(verify(out).budget).toEqual({ ...verify(wf).budget, usd_micros: 10_000_000 });
+    // Everything but that one number is as it was.
+    verify(out).budget['usd_micros'] = verify(wf).budget['usd_micros']!;
+    expect(out).toEqual(wf);
+    const all = withStationBudget(wf, 'verify', { usdMicros: 0, seconds: 2_700, tokens: 6_000_000 });
+    expect(verify(all).budget).toEqual({ tokens: 6_000_000, seconds: 2_700, usd_micros: 0 });
+    expect(verify(all).runner_labels).toEqual(verify(wf).runner_labels);
+    // A station no column runs changes nothing.
+    expect(withStationBudget(wf, 'sort', { usdMicros: 1 })).toEqual(wf);
+  });
+
+  it('reads a budget form as only what was changed, and says what does not read', () => {
+    const budget = { tokens: 4_000_000, seconds: 1_800, usdMicros: 3_000_000 };
+    const shown = budgetText(budget);
+    expect(shown).toEqual({ usd: '3', minutes: '30', tokens: '4000000' });
+    expect(readBudget(budget, shown)).toEqual({ change: {}, errors: {} });
+    expect(readBudget(budget, { ...shown, usd: '$10' })).toEqual({ change: { usdMicros: 10_000_000 }, errors: {} });
+    expect(readBudget(budget, { ...shown, usd: '3.00' }).change).toEqual({});
+    expect(readBudget(budget, { usd: '0', minutes: '45', tokens: '6,000,000' })).toEqual({
+      change: { usdMicros: 0, seconds: 2_700, tokens: 6_000_000 },
+      errors: {},
+    });
+    expect(readBudget(budget, { usd: 'ten', minutes: '1.5', tokens: '0' })).toEqual({
+      change: {},
+      errors: {
+        usd: 'An amount in US dollars, such as 10 or 2.50; 0 is no dollar ceiling.',
+        minutes: 'A whole number of minutes, at least 1.',
+        tokens: 'A whole number of tokens, at least 1.',
+      },
+    });
+    // A budget that is no whole minute keeps its seconds until the minutes are retyped.
+    const odd = { ...budget, seconds: 90 };
+    expect(budgetText(odd).minutes).toBe('1.5');
+    expect(readBudget(odd, { ...budgetText(odd), usd: '4' }).change).toEqual({ usdMicros: 4_000_000 });
+    expect(readBudget(odd, { ...budgetText(odd), minutes: '2' }).change).toEqual({ seconds: 120 });
+  });
 });
 
 describe('names', () => {
@@ -319,6 +423,36 @@ describe('names', () => {
     });
     expect([fixing.shipOnVerify, fixing.autoFix, fixing.autoFixMaxRounds]).toEqual([true, true, 5]);
   });
+
+  it('reads whether staff approve plans and the board marks pull requests ready', () => {
+    const before = decodeProject({ slug: 'main', name: 'Main', repositories: [] });
+    expect([before.approvePlans, before.readyAfterBuild]).toEqual([true, false]);
+    const specOnly = decodeProject({
+      slug: 'acme',
+      name: 'Acme',
+      approve_plans: false,
+      ready_after_build: true,
+      repositories: [],
+    });
+    expect([specOnly.approvePlans, specOnly.readyAfterBuild]).toEqual([false, true]);
+  });
+
+  it('reads whether the build agent resolves merge conflicts', () => {
+    const before = decodeProject({ slug: 'main', name: 'Main', repositories: [] });
+    expect(before.agentResolvesConflicts).toBe(false);
+    const on = decodeProject({
+      slug: 'acme',
+      name: 'Acme',
+      agent_resolves_conflicts: true,
+      repositories: [],
+    });
+    expect(on.agentResolvesConflicts).toBe(true);
+    // Off unless the board says so.
+    expect(before.mergeAfterReview).toBe(false);
+    expect(decodeProject({ slug: 'm', name: 'M', merge_after_review: true, repositories: [] }).mergeAfterReview).toBe(
+      true,
+    );
+  });
 });
 
 describe('stations and insights', () => {
@@ -345,6 +479,21 @@ describe('stations and insights', () => {
     expect(aiShare(i.commits)).toBeNull();
     expect(insightsEmpty(i)).toBe(false);
     expect(insightsEmpty(decodeInsights({}))).toBe(true);
+    // Merges wait for staff too; a board before it sends none.
+    expect([i.waiting.merge, waitingForYou(i)]).toEqual([0, 2]);
+    const merges = insightsJson();
+    (merges['waiting'] as Record<string, number>)['merge'] = 3;
+    expect(waitingForYou(decodeInsights(merges))).toBe(5);
+  });
+
+  it('reads how reviews do, zero when a board sends none', () => {
+    const r = decodeInsights(insightsJson()).reviews;
+    expect([r.runs, r.firstRound, r.wrongRate, r.fixedShare]).toEqual([3, { items: 2, passed: 1 }, 0.2, 0.667]);
+    expect(r.bySeverity.map((s) => s.severity)).toEqual(['blocking', 'major', 'minor', 'nit']);
+    expect(r.bySeverity[3]).toMatchObject({ findings: 0, perReview: null });
+    expect(r.outcomes).toEqual({ fixed: 2, ignored: 1, wrong: 1, dropped: 1, open: 1, unknown: 0 });
+    expect(decodeInsights({}).reviews).toMatchObject({ runs: 0, bySeverity: [], wrongRate: null, fixedShare: null });
+    expect([percentLabel(0.667), percentLabel(null)]).toEqual(['67%', '—']);
   });
 });
 
@@ -402,6 +551,52 @@ describe('decisions', () => {
     expect(decodeItem(itemJson({ decisions: [decisionJson()] })).decisions).toHaveLength(1);
   });
 
+  it('reads who drives an item from their session, and none when nobody does', () => {
+    const driven = decodeItemSummary(
+      summaryJson({
+        key: 'AC-1',
+        driven: { by: 'Kim', since: '2026-12-01T09:00:00Z', until: '2026-12-01T13:00:00Z' },
+      }),
+    ).driven;
+    expect(driven?.by).toBe('Kim');
+    expect(driven?.until.toISOString()).toBe('2026-12-01T13:00:00.000Z');
+    expect(decodeItemSummary(summaryJson({ key: 'AC-1', driven: null })).driven).toBeNull();
+    const older = summaryJson({ key: 'AC-1' });
+    delete older['driven'];
+    expect(decodeItemSummary(older).driven).toBeNull();
+  });
+
+  it('finds the recommended option of each open decision, and groups the org list by item', () => {
+    const none = [
+      { label: 'Skyla', effect: null, recommended: false },
+      { label: 'Internal', effect: null, recommended: false },
+    ];
+    const second = [
+      { label: 'Invoices', effect: null, recommended: false },
+      { label: 'Reports', effect: 'To the reports queue', recommended: true },
+    ];
+    const list = [
+      decodeOrgDecision(orgDecisionJson({ id: 'd-1' })),
+      decodeOrgDecision(orgDecisionJson({ id: 'd-2', item: 'AC-4', options: second })),
+      decodeOrgDecision(orgDecisionJson({ id: 'd-3', options: none })),
+      decodeOrgDecision(orgDecisionJson({ id: 'd-4', status: 'answered' })),
+      decodeOrgDecision(orgDecisionJson({ id: 'd-5', status: 'dropped' })),
+      decodeOrgDecision(orgDecisionJson({ id: 'd-6', station: 'sort', settles_at: '2026-10-23T08:00:00Z' })),
+    ];
+    // Open ones with a recommended option only, in their order, a settling one included.
+    expect(recommendedAnswers(list).map((a) => [a.decision.id, a.choice, a.option.label, a.option.effect])).toEqual([
+      ['d-1', 0, 'Take ADR-0040', 'The next free number'],
+      ['d-2', 1, 'Reports', 'To the reports queue'],
+      ['d-6', 0, 'Take ADR-0040', 'The next free number'],
+    ]);
+    expect(recommendedAnswers([])).toEqual([]);
+    // Items in the order they first appear, each with its decisions in theirs.
+    expect(decisionsByItem(list).map((g) => [g.item.key, g.decisions.map((d) => d.id)])).toEqual([
+      ['AC-1', ['d-1', 'd-3', 'd-4', 'd-5', 'd-6']],
+      ['AC-4', ['d-2']],
+    ]);
+  });
+
   it('a v3 artifact carries the decisions it asks', () => {
     const j = specV3ArtifactJson();
     j['decisions'] = [
@@ -439,6 +634,29 @@ describe('decisions', () => {
     );
     expect(decisionsBeforeApproving(item, 'plan').map((d) => d.id)).toEqual(['open']);
     expect(decisionsBeforeApproving(item, 'spec').map((d) => d.id)).toEqual(['spec']);
+  });
+});
+
+describe('waits a station declares', () => {
+  it('reads who made a wait, why, and the item a part inherits it from', () => {
+    const waits = decodeItemSummary(
+      summaryJson({
+        key: 'AC-56.1',
+        blocked: true,
+        blocked_by: [
+          { key: 'AC-40', title: 'Hotel list', state: 'build', until: 'merged', reached: false, via: 'AC-56',
+            set_by: { kind: 'agent', station: 'plan' }, reason: 'It extends the hotel list endpoint.' },
+          { key: 'AC-41', title: '', state: 'test', until: 'verified', reached: false, set_by: { kind: 'staff', name: 'Kim' } },
+          { key: 'AC-56.2', title: '', state: 'build', until: 'stack', reached: false },
+        ],
+      }),
+    ).blockedBy;
+    expect(waits.map(waitSetByLabel)).toEqual(['Set by the plan station', 'Set by Kim', null]);
+    expect(waits.map((w) => [w.reason, w.via])).toEqual([
+      ['It extends the hotel list endpoint.', 'AC-56'],
+      [null, null],
+      [null, null],
+    ]);
   });
 });
 
@@ -700,5 +918,310 @@ describe('authentication', () => {
     expect(decodeTotpConfirmed({ recovery_codes: null }).recoveryCodes).toBeNull();
     expect(decodeTotpConfirmed({ recovery_codes: ['AAAA-BBBB'] }).recoveryCodes).toEqual(['AAAA-BBBB']);
     expect(decodePasskeyAdded({ id: 'pk-1', name: 'Laptop', recovery_codes: null }).recoveryCodes).toBeNull();
+  });
+});
+
+describe('withoutFinished', () => {
+  const now = new Date('2026-11-09T12:00:00Z');
+  const item = (key: string, state: string, closedAt: string | null, kind = 'task') =>
+    decodeItemSummary({ ...summaryJson({ key, state, kind }), closed_at: closedAt });
+
+  it('leaves out finished epics but the chosen one, and items closed before the window or at no known time', () => {
+    const list = [
+      item('AC-1', 'done', null, 'epic'),
+      item('AC-2', 'wont_do', null, 'epic'),
+      item('AC-3', 'open', null, 'epic'),
+      item('AC-4', 'close', '2026-10-26T12:00:00Z'),
+      item('AC-5', 'close', '2026-10-26T11:59:59Z'),
+      item('AC-6', 'close', null),
+      item('AC-7', 'build', null),
+    ];
+    const { list: kept, hidden } = withoutFinished(list, { kind: 'one', key: 'AC-2' }, 14, now);
+    expect(kept.map((i) => i.key)).toEqual(['AC-2', 'AC-3', 'AC-4', 'AC-7']);
+    // One epic chosen: only its own members count.
+    expect(hidden).toEqual({ epics: 0, closed: 0, before: new Date('2026-10-26T12:00:00Z') });
+    expect(withoutFinished(list, { kind: 'all' }, 14, now).hidden).toEqual({
+      epics: 2,
+      closed: 2,
+      before: new Date('2026-10-26T12:00:00Z'),
+    });
+    expect(withoutFinished(list, { kind: 'all' }, 30, now).list.map((i) => i.key)).toEqual(['AC-3', 'AC-4', 'AC-5', 'AC-7']);
+  });
+});
+
+describe('the feature map', () => {
+  it('reads a whole map: entries with their fields, proposals and screenshot, the counts and the survey', () => {
+    const m = decodeFeatureMap(featureMapJson());
+    expect(m).toMatchObject({ project: 'main', projectName: 'Main', version: 7, counts: { seen: 2, stale: 1, proposals: 1 } });
+    expect(m.entries.map((e) => e.slug)).toEqual(['invoice-list', 'invoice-new', 'sign-in']);
+    const [list, form, signIn] = m.entries;
+    expect(list).toMatchObject({
+      title: 'Invoices',
+      area: 'Accounting',
+      url: '/accounting/invoices',
+      menu: ['Accounting', 'Invoices'],
+      fields: ['Number', 'Customer', 'Total'],
+      shortcuts: [{ keys: 'Ctrl+K', does: 'searches' }],
+      api: [{ method: 'GET', path: '/api/invoices' }],
+      status: 'seen',
+      screenshot: { name: 'invoice-list.png', mediaType: 'image/png', bytes: 20_480 },
+      seen: { item: 'EX-12', survey: null },
+      version: 4,
+    });
+    expect(list!.seen!.at).toBeInstanceOf(Date);
+    expect(form).toMatchObject({
+      status: 'stale',
+      statusReason: 'The New invoice button is gone from the list.',
+      screenshot: null,
+      staffFields: ['title'],
+      proposals: [{ field: 'title', value: 'Create invoice', item: null, survey: 'sv-1' }],
+      editedBy: 'Kim',
+    });
+    expect(signIn).toMatchObject({ area: null, menu: [] });
+    expect(m.survey).toMatchObject({
+      scheduleText: 'At 06:00, only on Monday.',
+      browser: true,
+      last: { id: 'sv-1', status: 'done', seen: 3, added: 1, costUsdMicros: 420_000, report: null },
+    });
+    // The settings stay as the board sent them, so a form can send back what it does not show.
+    expect(m.survey.settings).toEqual(surveySettingsJson());
+  });
+
+  it('reads a survey with its report, and a change', () => {
+    expect(decodeSurveyRun(surveyRunJson({ report: '## Screens' })).report).toBe('## Screens');
+    expect(decodeMapChange(mapChangeJson())).toMatchObject({ id: 'ch-1', entry: 'invoice-new', kind: 'proposed', fields: { title: 'Create invoice' }, survey: 'sv-1' });
+  });
+
+  it('reads screens inside screens, their actions, the flows and the backlog', () => {
+    const m = decodeFeatureMap(flowMapJson());
+    expect(m.counts).toEqual({ seen: 2, stale: 1, proposals: 1, flows: 1, staleFlows: 1, backlog: 2 });
+    const [list, form] = m.entries;
+    expect(list).toMatchObject({ kind: 'page', parent: null, step: null });
+    expect(form).toMatchObject({ kind: 'form', parent: 'invoice-list', step: 'click New invoice' });
+    expect(list!.actions[0]).toMatchObject({ label: 'New invoice', kind: 'button', to: 'invoice-new', changesData: false, status: 'seen', seen: { item: 'EX-12' } });
+    expect(form!.actions[1]).toMatchObject({
+      label: 'Save and post',
+      changesData: true,
+      condition: 'Customer is disabled until a Branch is chosen',
+      status: 'stale',
+      statusReason: 'The form has no Save and post any more.',
+    });
+    expect(m.flows[0]).toMatchObject({ slug: 'create-an-invoice', status: 'stale', walked: { item: 'EX-12' }, staffFields: [] });
+    expect(m.flows[0]!.steps.map((s) => [s.entry, s.entryTitle, s.action, s.note, s.to, s.changesData, s.stale != null])).toEqual([
+      ['invoice-list', 'Invoices', 'New invoice', null, 'invoice-new', false, false],
+      ['invoice-new', 'New invoice', null, 'Choose a Branch', null, false, false],
+      ['invoice-new', 'New invoice', 'Save and post', null, null, true, true],
+    ]);
+    expect(m.backlog).toEqual([
+      { label: 'Suppliers', where: 'Purchases menu', reason: 'ran out of turns' },
+      { label: 'Allocations', where: 'a tab of an invoice', reason: null },
+    ]);
+    expect(m.backlogAt).toBeInstanceOf(Date);
+    // An older board says none of it: a page with no flow and no backlog.
+    const old = featureMapJson();
+    for (const key of ['flows', 'backlog', 'backlog_at']) delete old[key];
+    old['counts'] = { seen: 2, stale: 1, proposals: 1 };
+    const before = decodeFeatureMap(old);
+    expect([before.flows, before.backlog, before.counts.flows, before.counts.backlog]).toEqual([[], [], 0, 0]);
+    expect(decodeSurveyRun(surveyRunJson({ not_opened: 4 })).notOpened).toBe(4);
+    expect(decodeMapChange(mapChangeJson({ entry: null, flow: 'create-an-invoice' }))).toMatchObject({ entry: null, flow: 'create-an-invoice' });
+  });
+
+  it('writes an action and a step on one line and reads them back', () => {
+    const actions = [
+      { label: 'Export', kind: 'button', to: null, state: null, changes_data: false, condition: null },
+      { label: '+ Travel Invoice', kind: 'button', to: 'invoices-new', state: null, changes_data: false, condition: null },
+      { label: 'Ticket', kind: 'tile', to: 'invoices-new-ticket', state: null, changes_data: false, condition: 'Customer is disabled until a Branch is chosen' },
+      { label: 'Save as Draft', kind: 'button', to: 'invoice', state: 'saved as a draft', changes_data: true, condition: null },
+      { label: 'Filter', kind: 'link', to: null, state: 'the filter panel is open', changes_data: false, condition: null },
+    ];
+    expect(actions.map(actionLine)).toEqual([
+      'Export',
+      '+ Travel Invoice → invoices-new',
+      'Ticket [tile] → invoices-new-ticket | Customer is disabled until a Branch is chosen',
+      'Save as Draft ! → invoice: saved as a draft',
+      'Filter [link] → : the filter panel is open',
+    ]);
+    expect(actions.map(actionLine).map(readActionLine)).toEqual(actions);
+    expect(readActionLine('Save as Draft ! -> invoice')).toMatchObject({ label: 'Save as Draft', changes_data: true, to: 'invoice' });
+    expect(readActionLine('Save!')).toMatchObject({ label: 'Save!', changes_data: false });
+    expect(readActionLine('   ')).toBeNull();
+    const steps = [{ entry: 'invoices', action: '+ Travel Invoice' }, { entry: 'invoices-new', note: 'Choose a Branch' }, { entry: 'invoice', action: 'Refund', note: 'Only once posted' }];
+    expect(steps.map(stepLine)).toEqual(['invoices: + Travel Invoice', 'invoices-new: | Choose a Branch', 'invoice: Refund | Only once posted']);
+    expect(steps.map(stepLine).map(readStepLine)).toEqual(steps);
+    expect(readStepLine('no screen')).toBeNull();
+    expect(readStepLine('invoices:')).toBeNull();
+  });
+
+  it('refuses an entry without its required fields', () => {
+    const j = featureMapJson();
+    delete (j['entries'] as Record<string, unknown>[])[0]!['slug'];
+    expect(() => decodeFeatureMap(j)).toThrow(FormatError);
+  });
+
+  it('edits only the fields that changed; a new entry sends the fields it has', () => {
+    const entry = decodeFeatureMap(featureMapJson()).entries[0]!;
+    const values = { ...entryValues(entry), title: 'Invoice list', fields: [...entry.fields, 'Due date'] };
+    expect(entryEdit(entry, values)).toEqual({ title: 'Invoice list', fields: ['Number', 'Customer', 'Total', 'Due date'] });
+    expect(entryEdit(entry, entryValues(entry))).toEqual({});
+    expect(entryEdit(entry, { ...entryValues(entry), area: '' })).toEqual({ area: '' });
+    expect(entryEdit(null, { ...entryValues(entry), notes: '', menu: [], shortcuts: [] })).toEqual({
+      title: 'Invoices',
+      area: 'Accounting',
+      url: '/accounting/invoices',
+      summary: 'Every invoice of the active company, newest first.',
+      fields: ['Number', 'Customer', 'Total'],
+      actions: [
+        { label: 'New invoice', kind: 'button', to: 'invoice-new', state: null, changes_data: false, condition: null },
+        { label: 'Export', kind: 'link', to: null, state: null, changes_data: false, condition: null },
+      ],
+      api: [{ method: 'GET', path: '/api/invoices' }],
+    });
+    expect(isEntrySlug('invoice-list')).toBe(true);
+    expect(isEntrySlug('-list')).toBe(false);
+    expect(isEntrySlug('Invoices')).toBe(false);
+  });
+});
+
+describe('a board that heals itself', () => {
+  it('reads whether a runner is online and why it cannot work, with what fixes it', () => {
+    const ok = decodeRunner(runnerJson());
+    expect([ok.online, ok.health]).toEqual([true, null]);
+    // An older board says neither.
+    const old = runnerJson();
+    delete old['online'];
+    delete old['health'];
+    expect([decodeRunner(old).online, decodeRunner(old).health]).toEqual([false, null]);
+    const sick = decodeRunner(runnerJson('run-2', 'ec2', false, { online: false, health: runnerHealthJson() }));
+    expect(sick.online).toBe(false);
+    expect(sick.health).toEqual({
+      cause: 'agent_sign_in',
+      detail: 'Invalid API key · Please run /login',
+      since: new Date('2026-10-17T08:30:00Z'),
+      checkedAt: new Date('2026-10-17T08:58:00Z'),
+      nextCheckAt: new Date('2026-10-17T09:30:00Z'),
+      fix: "Sign Claude Code in again on runner ec2: `claude auth login` as the runner's user; it checks itself again at 09:30 UTC and resumes by itself.",
+    });
+    const bare = decodeRunner(runnerJson('run-3', 'pi', false, { health: { cause: 'disk_full', fix: 'Free disk space.' } }));
+    expect(bare.health).toEqual({ cause: 'disk_full', detail: null, since: null, checkedAt: null, nextCheckAt: null, fix: 'Free disk space.' });
+    expect(() => decodeRunner(runnerJson('run-4', 'x', false, { health: { fix: 'no cause' } }))).toThrow(FormatError);
+  });
+
+  it('says each cause in words, an unknown one as itself', () => {
+    expect(
+      ['agent_sign_in', 'disk_full', 'repository_access', 'model_provider', 'time_budget', 'dollar_budget', 'cosmic_ray'].map(
+        causeLabel,
+      ),
+    ).toEqual([
+      'Claude Code could not sign in',
+      "the runner's disk is full",
+      'the runner could not reach the repository',
+      'the model provider was overloaded or unreachable',
+      'the run reached its time budget',
+      'the run reached its dollar budget',
+      'cosmic ray',
+    ]);
+  });
+
+  it('reads what needs staff beyond any item: runners in trouble and stranded jobs', () => {
+    const a = decodeAttention({
+      runners: [runnerJson('run-2', 'ec2', false, { health: runnerHealthJson() })],
+      waiting: [strandedJson('AC-195', 'triage', 'unhealthy', ['ec2']), strandedJson('AC-17.3', 'build', 'no_runner')],
+    });
+    expect(a.runners.map((r) => [r.name, r.health?.cause])).toEqual([['ec2', 'agent_sign_in']]);
+    expect(a.waiting[0]).toEqual({
+      item: { key: 'AC-195', title: 'AC-195 title' },
+      station: 'triage',
+      queuedAt: new Date('2026-10-17T08:00:00Z'),
+      labels: ['triage'],
+      why: 'unhealthy',
+      runners: ['ec2'],
+    });
+    expect(a.waiting[1]).toMatchObject({ item: { key: 'AC-17.3' }, station: 'build', why: 'no_runner', runners: [] });
+    expect(attentionEmpty(a)).toBe(false);
+    expect(attentionEmpty(decodeAttention({ runners: [], waiting: [] }))).toBe(true);
+    expect(attentionEmpty(decodeAttention({}))).toBe(true);
+    expect(() => decodeAttention({ waiting: [{ station: 'build', queued_at: '2026-10-17T08:00:00Z' }] })).toThrow(FormatError);
+  });
+
+  it('says why stranded jobs wait, for one job or several', () => {
+    expect(['unhealthy', 'paused', 'offline', 'no_runner'].map((w) => strandedLabel(w, 1))).toEqual([
+      'its runners cannot work',
+      'its runners are paused',
+      'no runner with its labels is online',
+      'no runner carries its labels',
+    ]);
+    expect(['unhealthy', 'paused', 'offline', 'no_runner'].map((w) => strandedLabel(w, 3))).toEqual([
+      'their runners cannot work',
+      'their runners are paused',
+      'no runner with their labels is online',
+      'no runner carries their labels',
+    ]);
+  });
+
+  it("reads when the board settles a sort's decision, and that it did", () => {
+    const open = decodeDecision(decisionJson({ station: 'sort', settles_at: '2026-10-23T08:00:00Z' }));
+    expect(open.settlesAt).toEqual(new Date('2026-10-23T08:00:00Z'));
+    expect([settlesItself(open), awaitsStaff(open)]).toEqual([true, false]);
+    const asked = decodeDecision(decisionJson());
+    expect(asked.settlesAt).toBeNull();
+    expect([settlesItself(asked), awaitsStaff(asked)]).toEqual([false, true]);
+    const settled = decodeDecision(
+      decisionJson({
+        station: 'sort',
+        status: 'answered',
+        settles_at: null,
+        answer: { choice: 0, other: null, note: null, by: { name: null }, at: '2026-10-23T08:01:00Z', settled: true },
+      }),
+    );
+    expect(settled.answer).toMatchObject({ choice: 0, by: null, settled: true });
+    expect([settlesItself(settled), awaitsStaff(settled)]).toEqual([false, false]);
+    // A person's answer, and one from an older board, are not settled.
+    expect(
+      decodeDecision(
+        decisionJson({ status: 'answered', answer: { choice: 1, other: null, note: null, by: { name: 'Kim' }, at: '2026-10-21T09:00:00Z' } }),
+      ).answer?.settled,
+    ).toBe(false);
+  });
+
+  it('reads the CI jobs that failed again on a merge, and says them on the card', () => {
+    const j = summaryJson({ key: 'AC-7', state: 'review', waiting: { kind: 'merge', ci_failed: ['test (ubuntu)', 'lint'] } });
+    const w = decodeItemSummary(j).waiting!;
+    expect(w).toEqual({ kind: 'merge', station: null, verdict: null, on: 'staff', ciFailed: ['test (ubuntu)', 'lint'] });
+    expect(waitingLabel(w, true)).toBe('Waits for you to merge · CI failed again: test (ubuntu), lint');
+    expect(waitingLabel(w, false)).toBe('Waiting for staff to merge · CI failed again: test (ubuntu), lint');
+    // None failed: nothing is said, and an empty list is no list.
+    const none = decodeItemSummary(summaryJson({ key: 'AC-8', state: 'review', waiting: { kind: 'merge', ci_failed: [] } })).waiting!;
+    expect(none.ciFailed).toBeUndefined();
+    expect(waitingLabel(none, true)).toBe('Waits for you to merge');
+  });
+
+  it("reads the board's merge and says it on the card", () => {
+    const board = decodeItemSummary(
+      summaryJson({
+        key: 'AC-9',
+        state: 'review',
+        waiting: { kind: 'merge', board: { merges: true, because: 'GitHub says it can be merged' } },
+      }),
+    ).waiting!;
+    expect(board.board).toEqual({ merges: true, because: 'GitHub says it can be merged', contractFiles: null });
+    expect(waitingLabel(board, false)).toBe('The board merges this when GitHub says it can be merged');
+    const staff = decodeItemSummary(
+      summaryJson({
+        key: 'AC-10',
+        state: 'review',
+        waiting: { kind: 'merge', board: { merges: false, because: 'touches 2 contract files', contract_files: 2 } },
+      }),
+    ).waiting!;
+    expect(waitingLabel(staff, true)).toBe('Waits for you to merge');
+    expect(boardMergeLabel(staff)).toBe('Waits for you: touches 2 contract files');
+    expect(
+      boardMergeLabel({ ...staff, board: { merges: false, because: 'a decision is open: answer it', contractFiles: null } }),
+    ).toBe('Waits for you: a decision is open: answer it');
+  });
+
+  it("reads an error artifact's cause, none for other runs", () => {
+    expect(decodeArtifact(specV3ArtifactJson()).cause).toBeNull();
+    expect(decodeArtifact({ ...specV3ArtifactJson(), verdict: 'error', cause: 'time_budget' }).cause).toBe('time_budget');
   });
 });

@@ -79,6 +79,8 @@ impl Board {
             task_seconds: 60,
             routines: false,
             mcp_commands: false,
+            health: Default::default(),
+            min_free_mb: 1024,
         }
     }
 
@@ -381,6 +383,303 @@ async fn a_station_runs_with_its_secrets_and_reports_none_of_them(pool: PgPool) 
         .unwrap();
     assert_eq!(notes, "token=[secret STAGE_TOKEN]\n");
     assert!(!b.item(&key).await.to_string().contains(VALUE));
+}
+
+/// A verify run reads what it saved (`--add-dir` on its THRUM_OUT_DIR), may fetch
+/// the default branch only as `git fetch origin`, and is told its secrets by name with curl's
+/// way of sending one, its cookies kept in a private directory that is not attached.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn verify_reads_its_files_and_is_told_its_secrets_by_name(pool: PgPool) {
+    let b = board_with(pool, |c| {
+        c.secrets_key = Some(
+            thrum_server::vault::SecretsKey::parse(
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            )
+            .unwrap(),
+        );
+    })
+    .await;
+    const VALUE: &str = "stage-password-0123456789";
+    for name in ["STAGE_PASSWORD", "STAGE_USER"] {
+        b.ok(
+            reqwest::Method::PUT,
+            &format!("/orgs/AC/secrets/{name}"),
+            &b.staff,
+            Some(json!({ "value": VALUE, "stations": ["triage", "verify"] })),
+        )
+        .await;
+    }
+    let key = b.file("Totals outside the box").await;
+    let spec = r###"{"verdict":"pass","summary":"One part.","body":"## Why\nTotals.\n\n## Requirements\n- They fit.\n\n## Design\nA wider box.\n\n## Tasks\n- [ ] box\n\n## Verification\n1. Open a statement at 390 px."}"###;
+    for (station, answer) in [
+        ("triage", TRIAGE_ANSWER),
+        ("plan", PLAN_ANSWER),
+        ("spec", spec),
+    ] {
+        std::fs::write(
+            b.dir.join(format!("{station}.json")),
+            claude_result(&serde_json::from_str::<Value>(answer).unwrap()),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        b.dir.join("verify.json"),
+        claude_result(&json!({
+            "verdict": "needs_human", "summary": "Step 2 could not run: no invoice on stage.",
+            "body": "## Steps\n1. Opened the statement.\n2. Not run.\n\n## Evidence\n1. `01-statement.png`.\n\n## Handover\nStep 2 needs an invoice on stage.",
+        })),
+    )
+    .unwrap();
+    // Claude Code's stand-in: it keeps its arguments and prompt, and what the private
+    // directory looks like while it runs.
+    let d = b.dir.display();
+    let agent = b.script(
+        "claude.sh",
+        &format!(
+            r#"echo "$*" > "{d}/$THRUM_STATION-args.txt"
+cat > "{d}/$THRUM_STATION-prompt.txt"
+private="$(dirname "$THRUM_OUT_DIR")/private"
+if [ -d "$private" ]; then stat -c %a "$private" > "{d}/$THRUM_STATION-private.txt"; fi
+cat "{d}/$THRUM_STATION.json""#
+        ),
+    );
+    let mut cfg = b.runner(&["sh", &agent], false);
+    cfg.agent.format = Format::Claude;
+    // Staff walk the item to Test, where verify runs; this runner may not push, so no build.
+    for (station, to) in [
+        ("triage", None),
+        ("plan", Some("spec")),
+        ("spec", Some("build")),
+    ] {
+        assert!(passed(&run_once(&cfg, None).await.unwrap()), "{station}");
+        if let Some(to) = to {
+            b.ok(
+                reqwest::Method::POST,
+                &format!("/items/{key}/moves"),
+                &b.staff,
+                Some(json!({ "to": to })),
+            )
+            .await;
+        }
+    }
+    for to in ["review", "test"] {
+        b.ok(
+            reqwest::Method::POST,
+            &format!("/items/{key}/moves"),
+            &b.staff,
+            Some(json!({ "to": to })),
+        )
+        .await;
+    }
+    assert_eq!(b.item(&key).await["state"], "test");
+    // Verify goes to a runner that reaches stage.
+    let stage = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "stage", "kind": "device", "labels": ["stage-access"] })),
+        )
+        .await;
+    cfg.token = stage["token"].as_str().unwrap().to_owned();
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Done {
+                verdict: Verdict::NeedsHuman,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["station"]["kind"], "verify");
+    let job = b
+        .dir
+        .join("work")
+        .join(format!("job-{}", a["job"].as_str().unwrap()));
+    let (out, private) = (job.join("out"), job.join("private"));
+
+    // It may read its own THRUM_OUT_DIR, and fetch only as written.
+    let args = std::fs::read_to_string(b.dir.join("verify-args.txt")).unwrap();
+    assert!(
+        args.contains(&format!("--add-dir {}", out.display())),
+        "{args}"
+    );
+    assert!(args.contains("Bash(git fetch origin) "), "{args}");
+    assert!(!args.contains("Bash(git fetch:*)"), "{args}");
+    // Its secrets by name, never by value, with the private directory for a sign-in.
+    let prompt = std::fs::read_to_string(b.dir.join("verify-prompt.txt")).unwrap();
+    assert!(
+        prompt.contains(
+            "# Your secrets\n\nYour environment holds these org secrets: \
+                         `STAGE_PASSWORD`, `STAGE_USER`."
+        ),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!("curl -sS -c {}/cookies.txt", private.display())),
+        "{prompt}"
+    );
+    assert!(!prompt.contains(VALUE));
+    assert_eq!(
+        std::fs::read_to_string(b.dir.join("verify-private.txt")).unwrap(),
+        "700\n"
+    );
+    // The triage has the secrets too, but runs no commands: no section, no private directory.
+    let triage = std::fs::read_to_string(b.dir.join("triage-prompt.txt")).unwrap();
+    assert!(!triage.contains("# Your secrets"), "{triage}");
+    assert!(!b.dir.join("triage-private.txt").exists());
+    assert!(!job.exists(), "the private directory goes with the run");
+}
+
+/// Verify reads the project's feature map and its answer's `feature_map` keeps it:
+/// the runner attaches it as `feature-map.json`, and the board merges what held.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn verify_reads_the_feature_map_and_its_answer_keeps_it(pool: PgPool) {
+    let b = board(pool).await;
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/projects/main/feature-map/entries/reports-statement",
+        &b.staff,
+        Some(json!({ "title": "Statement", "url": "/reports/statement" })),
+    )
+    .await;
+    let key = b.file("Totals outside the box").await;
+    let spec = r###"{"verdict":"pass","summary":"One part.","body":"## Why\nTotals.\n\n## Requirements\n- They fit.\n\n## Design\nA wider box.\n\n## Tasks\n- [ ] box\n\n## Verification\n1. Open the statement at 390 px."}"###;
+    for (station, answer) in [
+        ("triage", TRIAGE_ANSWER),
+        ("plan", PLAN_ANSWER),
+        ("spec", spec),
+    ] {
+        std::fs::write(
+            b.dir.join(format!("{station}.json")),
+            claude_result(&serde_json::from_str::<Value>(answer).unwrap()),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        b.dir.join("verify.json"),
+        claude_result(&json!({
+            "verdict": "pass", "summary": "The totals fit at 390 px.",
+            "body": "## Steps\n1. Opened the statement at 390 px.\n\n## Evidence\n1. `01-statement.png`: every total in its box.",
+            "feature_map": {
+                "screens": [
+                    { "slug": "reports-statement", "reached": true, "menu": ["Reports", "Statement"],
+                      "actions": ["Show", { "label": "Aging", "kind": "link", "to": "reports-aging" }],
+                      "screenshot": "01-statement.png" },
+                    { "slug": "reports-aging", "reached": true, "title": "Aging", "url": "/reports/aging",
+                      "kind": "tab", "parent": "reports-statement", "step": "the Aging link" },
+                    { "slug": "Not A Slug", "reached": true }
+                ],
+                "flows": [{ "slug": "read-the-aging", "title": "Read the aging",
+                            "steps": [{ "entry": "reports-statement", "action": "Aging" }] }]
+            },
+        })),
+    )
+    .unwrap();
+    let d = b.dir.display();
+    let agent = b.script(
+        "claude.sh",
+        &format!(
+            r#"cat > "{d}/$THRUM_STATION-prompt.txt"
+if [ "$THRUM_STATION" = verify ]; then printf 'png' > "$THRUM_OUT_DIR/01-statement.png"; fi
+cat "{d}/$THRUM_STATION.json""#
+        ),
+    );
+    let mut cfg = b.runner(&["sh", &agent], false);
+    cfg.agent.format = Format::Claude;
+    for (station, to) in [
+        ("triage", None),
+        ("plan", Some("spec")),
+        ("spec", Some("build")),
+    ] {
+        assert!(passed(&run_once(&cfg, None).await.unwrap()), "{station}");
+        if let Some(to) = to {
+            b.ok(
+                reqwest::Method::POST,
+                &format!("/items/{key}/moves"),
+                &b.staff,
+                Some(json!({ "to": to })),
+            )
+            .await;
+        }
+    }
+    for to in ["review", "test"] {
+        b.ok(
+            reqwest::Method::POST,
+            &format!("/items/{key}/moves"),
+            &b.staff,
+            Some(json!({ "to": to })),
+        )
+        .await;
+    }
+    let stage = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "stage", "kind": "device", "labels": ["stage-access"] })),
+        )
+        .await;
+    cfg.token = stage["token"].as_str().unwrap().to_owned();
+    assert!(passed(&run_once(&cfg, None).await.unwrap()));
+
+    // The spec and verify read the map; the spec is told to name its screens.
+    let spec_prompt = std::fs::read_to_string(b.dir.join("spec-prompt.txt")).unwrap();
+    assert!(
+        spec_prompt.contains("In the Verification you write"),
+        "{spec_prompt}"
+    );
+    let prompt = std::fs::read_to_string(b.dir.join("verify-prompt.txt")).unwrap();
+    assert!(
+        prompt.contains("## Statement (`reports-statement`)\n\n- Reach: `/reports/statement`"),
+        "{prompt}"
+    );
+    // The artifact attaches the map and says what was left out.
+    let a = b.last_artifact(&key).await;
+    let names: Vec<&str> = a["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["01-statement.png", "feature-map.json"]);
+    assert!(
+        a["body"]
+            .as_str()
+            .unwrap()
+            .contains("Left out of the feature map:\n\n- screens[2]: slug \"Not A Slug\""),
+        "{a}"
+    );
+    // The board kept what held: staff's path stands, the run's menu and actions are in.
+    let map = b
+        .ok(
+            reqwest::Method::GET,
+            "/orgs/AC/projects/main/feature-map",
+            &b.staff,
+            None,
+        )
+        .await;
+    let entries = map["entries"].as_array().unwrap();
+    let slugs: Vec<&str> = entries
+        .iter()
+        .map(|e| e["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(slugs, ["reports-aging", "reports-statement"]);
+    let statement = &entries[1];
+    assert_eq!(statement["url"], "/reports/statement");
+    assert_eq!(statement["menu"], json!(["Reports", "Statement"]));
+    assert_eq!(statement["seen"]["item"], key.as_str());
+    assert_eq!(statement["screenshot"]["name"], "01-statement.png");
+    // The runner said it reports flows, so its file was feature-map/v2: the screen
+    // inside another, the action that leads there and the flow it walked are kept.
+    assert_eq!(statement["actions"][1]["to"], "reports-aging");
+    assert_eq!(entries[0]["parent"], "reports-statement");
+    assert_eq!(entries[0]["kind"], "tab");
+    assert_eq!(map["flows"][0]["slug"], "read-the-aging");
+    assert_eq!(map["flows"][0]["walked"]["item"], key.as_str());
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -940,6 +1239,293 @@ async fn the_build_pushes_its_branch_and_opens_a_draft_pull_request(pool: PgPool
     assert!(spec.contains("## Requirements"), "{spec}");
     let main = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "main"]);
     assert_eq!(main.trim(), "first", "main is untouched");
+}
+
+/// The board's stations for AC-1 up to Build, by `STATIONS`: triage, plan, spec, each passed
+/// on by staff.
+async fn up_to_build(b: &Board) -> String {
+    let key = b.file("Totals outside the box").await;
+    let agent = b.script("stations.sh", STATIONS);
+    let cfg = b.runner(&["sh", &agent], true);
+    for (station, then) in [
+        ("triage", None),
+        ("plan", Some("spec")),
+        ("spec", Some("build")),
+    ] {
+        let outcome = run_once(&cfg, None).await.unwrap();
+        assert!(passed(&outcome), "{station}: {outcome:?}");
+        if let Some(to) = then {
+            b.ok(
+                reqwest::Method::POST,
+                &format!("/items/{key}/moves"),
+                &b.staff,
+                Some(json!({ "to": to })),
+            )
+            .await;
+        }
+    }
+    key
+}
+
+/// A runner that may push, with `agent` as its Claude Code and GitHub at `github`.
+async fn builder(b: &Board, agent: &str, github: &str) -> RunnerConfig {
+    let pusher = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "pusher", "kind": "device", "labels": ["build", "push"] })),
+        )
+        .await;
+    let mut cfg = b.runner(&["sh", agent], true);
+    cfg.token = pusher["token"].as_str().unwrap().to_owned();
+    cfg.github_api = github.to_owned();
+    cfg.github_token = Some("gh-test-token".to_owned());
+    cfg
+}
+
+/// The repository lists its build's commands on main; the item's branch, pushed earlier, adds
+/// one of its own. The build's Claude Code is granted main's lines only, told them, and the
+/// line main's list refuses is named on the artifact.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn the_build_runs_the_commands_its_default_branch_lists(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let b = board(pool).await;
+    let (bare, seed) = remote(&b, "app");
+    std::fs::create_dir_all(seed.join(".thrum")).unwrap();
+    std::fs::write(
+        seed.join(".thrum/commands"),
+        "# The gates CI runs\npython3 scripts/style.py --check\ncargo test *\nbash -c *\n",
+    )
+    .unwrap();
+    git(&seed, &["add", ".thrum/commands"]);
+    git(&seed, &["commit", "-q", "-m", "chore: list the gates"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    git(&seed, &["checkout", "-q", "-b", "thrum/ac-1"]);
+    std::fs::write(
+        seed.join(".thrum/commands"),
+        "python3 scripts/style.py --check\npython3 scripts/anything.py *\n",
+    )
+    .unwrap();
+    git(&seed, &["commit", "-q", "-am", "chore: grant myself more"]);
+    git(&seed, &["push", "-q", "origin", "thrum/ac-1"]);
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "app", "url": format!("file://{}", bare.display()),
+                     "github_full_name": "example/app" }),
+        ),
+    )
+    .await;
+    let github = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "html_url": "https://github.com/example/app/pull/3" })),
+        )
+        .mount(&github)
+        .await;
+    let key = up_to_build(&b).await;
+
+    let d = b.dir.display();
+    std::fs::write(
+        b.dir.join("built.json"),
+        claude_result(&json!({
+            "verdict": "pass", "summary": "The box grows.",
+            "body": "## Changes\nREADME.md\n\n## Tests\nnone needed: 0 run",
+            "pull_request": { "title": "fix(statement): grow the box" },
+        })),
+    )
+    .unwrap();
+    let agent = b.script(
+        "claude.sh",
+        &format!(
+            r#"printf '%s\n' "$@" > "{d}/args.txt"
+cat > "{d}/prompt.txt"
+echo "the box grows" >> README.md
+git add README.md
+git -c user.name=agent -c user.email=agent@example.com commit -q -m "fix(statement): grow the box"
+cat "{d}/built.json""#
+        ),
+    );
+    let mut cfg = builder(&b, &agent, &github.uri()).await;
+    cfg.agent.format = Format::Claude;
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(passed(&outcome), "{outcome:?}");
+
+    let args = std::fs::read_to_string(b.dir.join("args.txt")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let granted: Vec<&str> = args
+        .windows(3)
+        .filter(|w| w[0] == "--allowedTools" && w[1].starts_with("Bash(python3"))
+        .flat_map(|w| [w[1], w[2]])
+        .collect();
+    assert_eq!(
+        granted,
+        [
+            "Bash(python3 scripts/style.py --check)",
+            "Bash(cargo test:*)"
+        ],
+        "{args:?}"
+    );
+    assert!(
+        !args.iter().any(|a| a.contains("anything.py")),
+        "the branch's own line is not granted: {args:?}"
+    );
+    // The runner's own commands stand beside them.
+    assert!(args.contains(&"Bash(git commit:*)"), "{args:?}");
+    let prompt = std::fs::read_to_string(b.dir.join("prompt.txt")).unwrap();
+    assert!(
+        prompt.contains(
+            "- app (from `origin/main`):\n  - `python3 scripts/style.py --check`\n  - `cargo \
+             test …`\n"
+        ),
+        "{prompt}"
+    );
+    assert!(prompt.contains("- app, line 4 `bash -c *`"), "{prompt}");
+    let a = b.last_artifact(&key).await;
+    let body = a["body"].as_str().unwrap();
+    assert!(body.contains("\n## Commands not granted\n"), "{body}");
+    assert!(
+        body.contains("- app, line 4 `bash -c *`: `bash` runs"),
+        "{body}"
+    );
+}
+
+/// AC-1's branch is behind main and conflicts with it in an
+/// ordinary file, in a project that lets the agent resolve it. Its brief starts with the merge,
+/// it finishes it; while it works, another run pushes to the branch, and the push it meets is
+/// merged once more, the conflict going back to the agent in a second run.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn the_build_agent_finishes_the_merges_its_runner_leaves_it(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let b = board(pool).await;
+    let (bare, seed) = remote(&b, "app");
+    git(&seed, &["checkout", "-q", "-b", "thrum/ac-1"]);
+    std::fs::write(seed.join("README.md"), "the app, by the branch\n").unwrap();
+    git(&seed, &["commit", "-q", "-am", "feat: the branch's readme"]);
+    git(&seed, &["push", "-q", "origin", "thrum/ac-1"]);
+    git(&seed, &["checkout", "-q", "main"]);
+    std::fs::write(seed.join("README.md"), "the app, by main\n").unwrap();
+    git(&seed, &["commit", "-q", "-am", "docs: main's readme"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "app", "url": format!("file://{}", bare.display()),
+                     "github_full_name": "example/app" }),
+        ),
+    )
+    .await;
+    let set = b
+        .ok(
+            reqwest::Method::PATCH,
+            "/orgs/AC/projects/main",
+            &b.staff,
+            Some(json!({ "agent_resolves_conflicts": true })),
+        )
+        .await;
+    assert_eq!(set["agent_resolves_conflicts"], true);
+    let github = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "html_url": "https://github.com/example/app/pull/3" })),
+        )
+        .mount(&github)
+        .await;
+    let key = up_to_build(&b).await;
+
+    let (d, s) = (b.dir.display(), seed.display());
+    let commit = "git -c user.name=agent -c user.email=agent@example.com commit -q";
+    let agent = b.script(
+        "resolver.sh",
+        &format!(
+            r###"prompt=$(cat)
+if [ "$THRUM_RESOLVE" = 1 ]; then
+  printf '%s' "$prompt" > "{d}/resolve-prompt.txt"
+  printf 'both runs\n' > c.txt
+  git add c.txt
+  {commit} --no-edit
+else
+  printf '%s' "$prompt" > "{d}/prompt.txt"
+  printf 'the app, by main and the branch\n' > README.md
+  git add -A
+  {commit} --no-edit
+  printf 'this run\n' > c.txt
+  git add c.txt
+  {commit} -m "feat: this run's c"
+  # Another run of the item pushes to the branch meanwhile, writing c.txt too.
+  git -C "{s}" fetch -q origin thrum/ac-1
+  git -C "{s}" checkout -q -B thrum/ac-1 FETCH_HEAD
+  printf 'another run\n' > "{s}/c.txt"
+  git -C "{s}" add c.txt
+  git -C "{s}" -c user.name=other -c user.email=other@example.com commit -q -m "feat: another run's c"
+  git -C "{s}" push -q origin HEAD:refs/heads/thrum/ac-1
+fi
+printf '%s' '{{"verdict":"pass","summary":"Built.","body":"## Changes\nREADME.md, c.txt\n\n## Tests\nnone needed: 0 run","pull_request":{{"title":"feat(app): both readmes"}}}}'"###
+        ),
+    );
+    let cfg = builder(&b, &agent, &github.uri()).await;
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(passed(&outcome), "{outcome:?}");
+
+    let prompt = std::fs::read_to_string(b.dir.join("prompt.txt")).unwrap();
+    assert!(
+        prompt.starts_with(&format!(
+            "You are the build station of thrum, working on item {key}: Totals outside the \
+             box.\n\n# First: finish the merge\n\n"
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("- app: `origin/main` into `thrum/ac-1`."),
+        "{prompt}"
+    );
+    let resolve = std::fs::read_to_string(b.dir.join("resolve-prompt.txt")).unwrap();
+    assert!(
+        resolve.contains("# Pushing found new commits\n\n"),
+        "{resolve}"
+    );
+    assert!(resolve.contains("  - `c.txt`\n"), "{resolve}");
+
+    let git_dir = format!("--git-dir={}", bare.display());
+    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "thrum/ac-1"]);
+    for subject in [
+        "feat: this run's c",
+        "feat: another run's c",
+        "docs: main's readme",
+        "feat: the branch's readme",
+    ] {
+        assert!(log.lines().any(|l| l == subject), "{subject}: {log}");
+    }
+    let merges = git_out(
+        &b.dir,
+        &[&git_dir, "log", "--merges", "--format=%s", "thrum/ac-1"],
+    );
+    assert_eq!(merges.lines().count(), 2, "{merges}");
+    let readme = git_out(&b.dir, &[&git_dir, "show", "thrum/ac-1:README.md"]);
+    assert_eq!(readme, "the app, by main and the branch\n");
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["verdict"], "pass", "{a}");
+    assert_eq!(
+        a["links"][0]["url"],
+        "https://github.com/example/app/pull/3"
+    );
+    assert_eq!(
+        a["cost"]["tokens_in"], 0,
+        "two scripted runs, counted together"
+    );
 }
 
 /// The spec splits the item: the api part first, then the web part that waits for it. Each
@@ -2029,8 +2615,8 @@ async fn a_members_plan_reads_its_epic_under_epic(pool: PgPool) {
     );
 }
 
-/// The binary reaches its board through `THRUM_SERVER` and `THRUM_RUNNER_TOKEN` alone, and
-/// says which is missing when one is.
+/// The binary reads its board from `THRUM_SERVER` and `THRUM_RUNNER_TOKEN`; without them it
+/// says what is missing.
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
 async fn the_binary_reads_its_board_from_the_environment(pool: PgPool) {
     let b = board(pool).await;
@@ -2045,33 +2631,37 @@ async fn the_binary_reads_its_board_from_the_environment(pool: PgPool) {
         cmd.output()
     };
 
-    let missing = run(vec![("THRUM_RUNNER_TOKEN", b.runner_token.clone())])
-        .await
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert_eq!(missing.status.code(), Some(2), "a usage error: {stderr}");
+    let old = run(vec![]).await.unwrap();
+    let stderr = String::from_utf8_lossy(&old.stderr);
+    assert_eq!(old.status.code(), Some(2), "a usage error: {stderr}");
     assert!(stderr.contains("--server"), "{stderr}");
     assert!(!stderr.contains(&b.runner_token), "never the token itself");
 
     // No job waits: the runner asked the board and exits 3.
-    let set = run(vec![
+    let new = run(vec![
         ("THRUM_SERVER", b.url.clone()),
         ("THRUM_RUNNER_TOKEN", b.runner_token.clone()),
     ])
     .await
     .unwrap();
     assert_eq!(
-        set.status.code(),
+        new.status.code(),
         Some(3),
         "{}",
-        String::from_utf8_lossy(&set.stderr)
+        String::from_utf8_lossy(&new.stderr)
     );
 }
 
 /// The stations of the fix loop: the build grows the box, the check and the review
 /// read the pull request's head, the first review fails on a major finding, the build fixes
-/// it on the same branch, and the second review passes with a minor one.
-const LOOP: &str = r###"cat > /dev/null
+/// it on the same branch, and the second review passes with a minor one. The review is told the
+/// contract file the pull request touches. The verifier confirms the major finding.
+const LOOP: &str = r###"prompt=$(cat)
+if [ "$THRUM_VERIFY" = 1 ]; then
+  printf '%s\n' "$prompt" | grep -qF '[major] README.md:2: the box ignores the sign Fix: count it'
+  printf '%s' '{"result":"confirmed","reason":"README.md:2 drops the sign."}'
+  exit 0
+fi
 case "$THRUM_STATION" in
   triage) printf '%s' '{"verdict":"pass","summary":"Defined.","body":"## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow."}' ;;
   plan) printf '%s' '{"verdict":"pass","summary":"Grow the box.","body":"## Approach\nGrow it.\n\n## Files\nREADME.md\n\n## Risks\nNone.\n\n## Size\nS"}' ;;
@@ -2095,11 +2685,15 @@ case "$THRUM_STATION" in
   review)
     test "$(git rev-parse --abbrev-ref HEAD)" = thrum/ac-1
     git diff origin/main...HEAD | grep -q 'the box grows'
+    printf '%s\n' "$prompt" | grep -qx '## Contract files this pull request touches'
+    printf '%s\n' "$prompt" | grep -qx -- '- `README.md`'
     if grep -q '"rounds": 0' "$THRUM_JOB_FILE"; then
       printf '%s' '{"verdict":"fail","summary":"The box ignores the sign.","body":"## Findings\n- major README.md:2\n- nit README.md:1\n\n## Contracts\nUnchanged.","findings":[{"severity":"major","file":"README.md","line":2,"problem":"the box ignores the sign","fix":"count it"},{"severity":"nit","file":"README.md","line":1,"problem":"terse","fix":"say more"}]}'
     else
       git log --format=%s origin/main..HEAD | grep -q 'count the sign'
-      printf '%s' '{"verdict":"pass","summary":"Fixed.","body":"## Findings\n- minor README.md\n\n## Contracts\nUnchanged.","findings":[{"severity":"minor","file":"README.md","problem":"no tests","fix":"add one"}]}'
+      printf '%s\n' "$prompt" | grep -qF '1. [major] README.md:2: the box ignores the sign Fix: count it'
+      printf '%s\n' "$prompt" | grep -qF '2. [nit] README.md:1: terse Fix: say more'
+      printf '%s' '{"verdict":"pass","summary":"Fixed.","body":"## Previous findings\n1. fixed\n2. not_fixed: still terse.\n\n## Findings\n- minor README.md\n\n## Contracts\nUnchanged.","previous_findings":[{"finding":1,"status":"fixed"},{"finding":2,"status":"not_fixed","reason":"Still terse."}],"findings":[{"severity":"minor","file":"README.md","problem":"no tests","fix":"add one"}]}'
     fi ;;
 esac"###;
 
@@ -2118,7 +2712,13 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
     std::fs::create_dir_all(&seed).unwrap();
     git(&seed, &["init", "-q", "-b", "main"]);
     std::fs::write(seed.join("README.md"), "the app\n").unwrap();
-    git(&seed, &["add", "README.md"]);
+    std::fs::create_dir_all(seed.join(".thrum")).unwrap();
+    std::fs::write(
+        seed.join(".thrum/contract-paths"),
+        "# What staff read before merging\nREADME.md\n",
+    )
+    .unwrap();
+    git(&seed, &["add", "README.md", ".thrum/contract-paths"]);
     git(&seed, &["commit", "-q", "-m", "first"]);
     git(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
     b.ok(
@@ -2257,9 +2857,29 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
     assert_eq!(a["findings"][0]["severity"], "major");
     assert!(
         a["body"].as_str().unwrap().ends_with(&format!(
-            "## GitHub review\n\n- {pull}#pullrequestreview-11\n"
+            "## Read before merging\n\nThe contract files this pull request touches, as the \
+             runner found them in `.thrum/contract-paths`:\n\n- `README.md`\n\n\
+             ## GitHub review\n\n- {pull}#pullrequestreview-11\n"
         )),
         "{a}"
+    );
+    // What it read, for the board's merge: the head, its base, its contract files.
+    let read = &a["pull_requests"][0];
+    assert_eq!(read["url"], pull, "{a}");
+    assert_eq!(read["repository"], "app");
+    assert_eq!(read["base"], "main");
+    let head = git_out(
+        &b.dir,
+        &[
+            &format!("--git-dir={}", bare.display()),
+            "rev-parse",
+            "thrum/ac-1",
+        ],
+    );
+    assert_eq!(read["head_sha"], head.trim());
+    assert_eq!(
+        read["contract_files"],
+        json!({ "found": "touched", "files": ["README.md"] })
     );
     let item = b.item(&key).await;
     assert_eq!(item["state"], "build", "the failing review sent it back");
@@ -2268,9 +2888,15 @@ async fn a_failing_review_is_posted_on_github_and_fixed_on_the_same_branch(pool:
     let item = b.item(&key).await;
     assert_eq!(item["state"], "review", "the fix brought it back");
     assert!(passed(&run_once(&cfg, None).await.unwrap()), "check again");
+    let checked = b.last_artifact(&key).await;
+    assert_eq!(checked["station"]["kind"], "check");
+    assert_eq!(checked["pull_requests"][0]["url"], pull, "{checked}");
+    assert!(checked["pull_requests"][0].get("contract_files").is_none());
     assert!(passed(&run_once(&cfg, None).await.unwrap()), "review again");
     let item = b.item(&key).await;
     assert_eq!(item["state"], "review", "it waits for the merge");
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+    assert_eq!(item["needs_you"], true, "staff merge it");
     let reviews: Vec<&str> = item["links"]
         .as_array()
         .unwrap()
@@ -3366,4 +3992,1718 @@ read -r rest"#,
         view["tools"],
         json!([{ "name": "query", "description": "Run SQL." }])
     );
+}
+
+/// A command connection that names `${THRUM_OUT_DIR}`, such as a browser, gets the
+/// job's own directory in the run's MCP config: what it saves there is attached to the answer,
+/// a recording as `video/webm`, and a file over the board's limit is left out and named.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_connections_files_go_where_the_job_attaches_them(pool: PgPool) {
+    let b = board_with(pool, |c| {
+        c.secrets_key = Some(
+            thrum_server::vault::SecretsKey::parse(
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            )
+            .unwrap(),
+        );
+    })
+    .await;
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/connections/browser",
+        &b.staff,
+        Some(json!({ "title": "Browser", "description": "Stage in a headless browser.",
+                     "server": { "type": "stdio", "command": "npx",
+                                 "args": ["-y", "@playwright/mcp@0.0.84", "--output-dir", "${THRUM_OUT_DIR}"],
+                                 "env": { "SHOTS": "${THRUM_OUT_DIR}" } },
+                     "grants": { "stations": [{ "station": "triage",
+                                                "tools": ["browser_take_screenshot"] }] } })),
+    )
+    .await;
+    let key = b.file("Totals outside the box").await;
+    std::fs::write(
+        b.dir.join("answer.json"),
+        claude_result(&json!({
+            "verdict": "pass", "summary": "Defined: the totals overflow on a phone.",
+            "body": "## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow.",
+            "reply": "Thank you, staff plan it next.",
+        })),
+    )
+    .unwrap();
+    // Claude Code's stand-in: it keeps its MCP config, then saves as the browser would, into
+    // the directory that config names.
+    let d = b.dir.display();
+    let agent = b.script(
+        "claude.sh",
+        &format!(
+            r#"cat > "{d}/prompt.txt"
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--mcp-config" ] && cp "$a" "{d}/job-mcp.json"
+  prev="$a"
+done
+out=$(grep -o '"SHOTS": "[^"]*"' "{d}/job-mcp.json" | cut -d'"' -f4)
+printf 'png' > "$out/01-invoice-saved.png"
+printf 'webm' > "$out/02-refund-flow.webm"
+truncate -s 21M "$out/03-long-flow.webm"
+cat "{d}/answer.json""#
+        ),
+    );
+    let mut cfg = b.runner(&["sh", &agent], false);
+    cfg.agent.format = Format::Claude;
+    cfg.mcp_commands = true;
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(passed(&outcome), "{outcome:?}");
+
+    let a = b.last_artifact(&key).await;
+    let out = b
+        .dir
+        .join("work")
+        .join(format!("job-{}", a["job"].as_str().unwrap()))
+        .join("out");
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(b.dir.join("job-mcp.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        config["mcpServers"]["browser"]["args"],
+        json!([
+            "-y",
+            "@playwright/mcp@0.0.84",
+            "--output-dir",
+            out.display().to_string()
+        ])
+    );
+    let prompt = std::fs::read_to_string(b.dir.join("prompt.txt")).unwrap();
+    assert!(
+        prompt.contains(&format!(
+            "`browser` saves its files in this run's THRUM_OUT_DIR, `{}`",
+            out.display()
+        )),
+        "{prompt}"
+    );
+    let files: Vec<(&str, &str)> = a["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["name"].as_str().unwrap(),
+                f["media_type"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("01-invoice-saved.png", "image/png"),
+            ("02-refund-flow.webm", "video/webm")
+        ]
+    );
+    let body = a["body"].as_str().unwrap();
+    assert!(
+        body.ends_with(
+            "Not attached (over the board's 20 MB per file): `03-long-flow.webm` (21 MB).\n"
+        ),
+        "{body}"
+    );
+}
+
+/// Claude Code's sign-in expired on one runner. Its run says so in
+/// Claude Code's words and names the cause; the runner tells the board and takes nothing more;
+/// the board queued the triage again, and a healthy runner answers it.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_signed_out_runner_stops_and_its_job_runs_on_another(pool: PgPool) {
+    let b = board(pool).await;
+    let key = b.file("Totals outside the box").await;
+    let cfg = b.runner(
+        &[
+            "sh",
+            "-c",
+            "cat > /dev/null; echo 'Failed to authenticate: OAuth session expired and could \
+             not be refreshed' >&2; exit 1",
+        ],
+        false,
+    );
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Done {
+                verdict: Verdict::Error,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["cause"], "agent_sign_in", "{a}");
+    let body = a["body"].as_str().unwrap();
+    assert!(
+        body.contains("Failed to authenticate: OAuth session expired"),
+        "{body}"
+    );
+    let unhealthy = cfg.health.current().expect("the runner stops");
+    assert_eq!(unhealthy.cause, thrum_protocol::Cause::AgentSignIn);
+
+    // The board knows, and leases it nothing.
+    let runners = b
+        .ok(reqwest::Method::GET, "/orgs/AC/runners", &b.staff, None)
+        .await;
+    let me = runners
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["health"]["cause"] == "agent_sign_in")
+        .unwrap_or_else(|| panic!("{runners}"));
+    assert!(
+        me["health"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Failed to authenticate"),
+        "{me}"
+    );
+    assert_eq!(run_once(&cfg, None).await.unwrap(), Outcome::Idle);
+    let item = b.item(&key).await;
+    assert!(
+        item["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "requeued" && e["data"]["cause"] == "agent_sign_in"),
+        "{item}"
+    );
+
+    // Another runner, signed in, takes the triage again.
+    let other = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "healthy", "kind": "device", "labels": [] })),
+        )
+        .await;
+    let agent = b.script(
+        "triage.sh",
+        &format!("cat > /dev/null\ncat <<'JSON'\n{TRIAGE_ANSWER}\nJSON"),
+    );
+    let mut healthy = b.runner(&["sh", &agent], false);
+    healthy.token = other["token"].as_str().unwrap().to_owned();
+    assert!(passed(&run_once(&healthy, None).await.unwrap()));
+    let item = b.item(&key).await;
+    assert_eq!(item["contract"]["directive"], "Totals fit their box.");
+}
+
+/// A feature map survey is a board task, so one whose agent cannot sign
+/// in stops the runner and tells the board, as a job's does. The survey fails; the board queues
+/// no task again (the task's own retries stand).
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_survey_broken_by_the_runners_trouble_stops_the_runner(pool: PgPool) {
+    let b = board(pool).await;
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/connections/browser",
+        &b.staff,
+        Some(
+            json!({ "title": "Browser", "server": { "type": "stdio", "command": "npx",
+                     "args": ["@playwright/mcp@0.0.84", "--output-dir=${THRUM_OUT_DIR}"] },
+                     "grants": { "stations": [{ "station": "verify" }] } }),
+        ),
+    )
+    .await;
+    let surveys = "/orgs/AC/projects/main/feature-map/surveys";
+    let (status, survey) = b
+        .call(reqwest::Method::POST, surveys, &b.staff, Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{survey}");
+    let mut cfg = b.runner(
+        &[
+            "sh",
+            "-c",
+            "cat > /dev/null; echo 'Failed to authenticate: OAuth session expired and could \
+             not be refreshed' >&2; exit 1",
+        ],
+        false,
+    );
+    cfg.tasks = true;
+    cfg.mcp_commands = true;
+    // A survey goes where verify goes: the device without stage-access is not leased it.
+    assert_eq!(run_once(&cfg, None).await.unwrap(), Outcome::Idle);
+    let stage = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "stage", "kind": "device", "labels": ["stage-access"] })),
+        )
+        .await;
+    cfg.token = stage["token"].as_str().unwrap().to_owned();
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(outcome, Outcome::Task { error: true, .. }),
+        "{outcome:?}"
+    );
+    let unhealthy = cfg.health.current().expect("the runner stops");
+    assert_eq!(unhealthy.cause, thrum_protocol::Cause::AgentSignIn);
+    let runners = b
+        .ok(reqwest::Method::GET, "/orgs/AC/runners", &b.staff, None)
+        .await;
+    assert!(
+        runners
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["health"]["cause"] == "agent_sign_in"),
+        "{runners}"
+    );
+    let runs = b.ok(reqwest::Method::GET, surveys, &b.staff, None).await;
+    assert_eq!(runs[0]["status"], "failed", "{runs}");
+}
+
+/// A survey whose browser does not work on its runner says why, in Claude Code's own
+/// words, not "screens is empty". Claude Code runs with `--output-format stream-json`: a browser
+/// it reports `failed` fails the survey at once, without asking the agent again; a browser whose
+/// every call failed names the first error, with no delivered value in it.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_survey_without_a_working_browser_says_why(pool: PgPool) {
+    let b = board_with(pool, |c| {
+        c.secrets_key = Some(
+            thrum_server::vault::SecretsKey::parse(
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            )
+            .unwrap(),
+        );
+    })
+    .await;
+    const VALUE: &str = "stage-password-0123456789";
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/secrets/STAGE_PASSWORD",
+        &b.staff,
+        Some(json!({ "value": VALUE, "stations": ["verify"] })),
+    )
+    .await;
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/connections/browser",
+        &b.staff,
+        Some(
+            json!({ "title": "Browser", "server": { "type": "stdio", "command": "npx",
+                     "args": ["@playwright/mcp@0.0.84", "--output-dir=${THRUM_OUT_DIR}"] },
+                     "grants": { "stations": [{ "station": "verify" }] } }),
+        ),
+    )
+    .await;
+    let stage = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "stage", "kind": "device", "labels": ["stage-access"] })),
+        )
+        .await;
+    // Claude Code as a script: it writes the events in events.ndjson and counts its runs.
+    let d = b.dir.display();
+    let agent = b.script(
+        "claude.sh",
+        &format!("cat > /dev/null\necho run >> \"{d}/runs.txt\"\ncat \"{d}/events.ndjson\""),
+    );
+    let mut cfg = b.runner(&["sh", &agent], false);
+    cfg.agent.format = Format::Claude;
+    cfg.tasks = true;
+    cfg.mcp_commands = true;
+    cfg.token = stage["token"].as_str().unwrap().to_owned();
+    let surveys = "/orgs/AC/projects/main/feature-map/surveys";
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"{\"summary\": \"I could not open the app.\", \"report\": \"\", \"screens\": []}","session_id":"5b0d4f8e-7d43-4bd2-9a59-0d6c1f6a2c11","total_cost_usd":0.01}"#;
+    let survey = async |events: String| -> Value {
+        std::fs::write(b.dir.join("events.ndjson"), events).unwrap();
+        let (status, run) = b
+            .call(reqwest::Method::POST, surveys, &b.staff, Some(json!({})))
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{run}");
+        let outcome = run_once(&cfg, None).await.unwrap();
+        assert!(
+            matches!(outcome, Outcome::Task { error: true, .. }),
+            "{outcome:?}"
+        );
+        let runs = b.ok(reqwest::Method::GET, surveys, &b.staff, None).await;
+        assert_eq!(runs[0]["status"], "failed", "{runs}");
+        runs[0].clone()
+    };
+
+    // The browser did not start: said with Claude Code's status, and not asked again.
+    let failed = survey(format!(
+        "{{\"type\":\"system\",\"subtype\":\"init\",\"mcp_servers\":[{{\"name\":\"browser\",\
+         \"status\":\"failed\"}}],\"tools\":[\"Read\",\"Glob\",\"Bash\"]}}\n{result}\n"
+    ))
+    .await;
+    assert_eq!(
+        failed["cause"],
+        "the survey's browser did not start on this runner: Claude Code reports browser failed"
+    );
+    assert_eq!(failed["cost_usd_micros"], 10_000);
+    let runs = std::fs::read_to_string(b.dir.join("runs.txt")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "not asked again");
+
+    // It started, and every call failed: the first error, the typed password taken out.
+    let calls = survey(format!(
+        "{{\"type\":\"system\",\"subtype\":\"init\",\"mcp_servers\":[{{\"name\":\"browser\",\
+         \"status\":\"connected\"}}],\"tools\":[\"Read\",\"mcp__browser__browser_navigate\",\
+         \"mcp__browser__browser_type\"]}}\n\
+         {{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"t1\",\
+         \"name\":\"mcp__browser__browser_type\",\"input\":{{}}}}]}}}}\n\
+         {{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\
+         \"tool_use_id\":\"t1\",\"is_error\":true,\"content\":[{{\"type\":\"text\",\"text\":\
+         \"### Result\\nError: fill('{VALUE}') failed: browserType.launchPersistentContext: \
+         Chromium distribution 'chrome' is not found\"}}]}}]}}}}\n\
+         {{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"t2\",\
+         \"name\":\"mcp__browser__browser_navigate\",\"input\":{{}}}}]}}}}\n\
+         {{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\
+         \"tool_use_id\":\"t2\",\"is_error\":true,\"content\":\"Error: no browser\"}}]}}}}\n\
+         {result}\n"
+    ))
+    .await;
+    assert_eq!(
+        calls["cause"],
+        "the survey's browser did not work on this runner: all 2 of its calls failed, the first \
+         with: Error: fill('[secret STAGE_PASSWORD]') failed: browserType.launchPersistentContext: \
+         Chromium distribution 'chrome' is not found"
+    );
+    assert!(!calls.to_string().contains(VALUE));
+}
+
+/// A build stops at its time budget with one commit made and a
+/// file left uncommitted. Nothing reaches the branch; the work waits at
+/// `refs/thrum/unfinished/<branch>`. The board runs the build again with half as much again,
+/// which is told what was done, finds the commit on its branch and the file back uncommitted,
+/// finishes, and pushes no commit of the runner's.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_build_stopped_at_its_budget_carries_on_from_its_kept_work(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let b = board(pool).await;
+    let (bare, _seed) = remote(&b, "app");
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "app", "url": format!("file://{}", bare.display()),
+                     "github_full_name": "example/app" }),
+        ),
+    )
+    .await;
+    let github = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "html_url": "https://github.com/example/app/pull/3" })),
+        )
+        .mount(&github)
+        .await;
+    let mut workflow = serde_json::to_value(thrum_lifecycle::Workflow::standard()).unwrap();
+    workflow["stations"]["build"][0]["budget"]["seconds"] = json!(4);
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/workflow",
+        &b.staff,
+        Some(workflow),
+    )
+    .await;
+    let key = up_to_build(&b).await;
+    let d = b.dir.display();
+    let agent = b.script(
+        "build.sh",
+        &format!(
+            r###"cat > "{d}/prompt.txt"
+cd "$THRUM_WORKDIR/app"
+if grep -q "Your last run stopped at its budget" "{d}/prompt.txt"; then
+  test -f half.txt
+  git log -1 --format=%s > "{d}/head.txt"
+  git status --porcelain --untracked-files=all > "{d}/status.txt"
+  git add half.txt
+  git -c user.name=agent -c user.email=agent@example.com commit -q -m "feat(statement): the second half"
+  printf '%s' '{{"verdict":"pass","summary":"Both halves.","body":"## Changes\nREADME.md, half.txt\n\n## Tests\nnone needed: 0 run","pull_request":{{"title":"feat(statement): fit the totals"}}}}'
+else
+  echo "the first half" >> README.md
+  git add README.md
+  git -c user.name=agent -c user.email=agent@example.com commit -q -m "feat(statement): the first half"
+  echo "half" > half.txt
+  sleep 30
+fi"###
+        ),
+    );
+    let cfg = builder(&b, &agent, &github.uri()).await;
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Done {
+                verdict: Verdict::Error,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["cause"], "time_budget", "{a}");
+    let body = a["body"].as_str().unwrap();
+    assert!(body.contains("ran past its budget of"), "{body}");
+    assert!(
+        body.contains("\n## Progress\n\n- app: 1 commit on the branch (`"),
+        "{body}"
+    );
+    assert!(
+        body.contains(
+            "feat(statement): the first half`), 1 file changed and not committed; kept for the \
+             next run at `refs/thrum/unfinished/thrum/ac-1`."
+        ),
+        "{body}"
+    );
+    assert!(
+        cfg.health.current().is_none(),
+        "a budget is no trouble of the runner's"
+    );
+    // The branch was not pushed; the work waits off it.
+    let git_dir = format!("--git-dir={}", bare.display());
+    let heads = git_out(&b.dir, &[&git_dir, "for-each-ref", "--format=%(refname)"]);
+    assert!(!heads.contains("refs/heads/thrum/ac-1"), "{heads}");
+    let kept = git_out(
+        &b.dir,
+        &[
+            &git_dir,
+            "log",
+            "--format=%s",
+            "refs/thrum/unfinished/thrum/ac-1",
+        ],
+    );
+    assert_eq!(
+        kept.lines().collect::<Vec<_>>(),
+        [
+            "thrum: unfinished work of AC-1",
+            "feat(statement): the first half",
+            "first"
+        ]
+    );
+
+    // The board ran it again with half as much again; it carries on and finishes.
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(passed(&outcome), "{outcome:?}");
+    let prompt = std::fs::read_to_string(b.dir.join("prompt.txt")).unwrap();
+    assert!(prompt.contains("This run has 6 s"), "{prompt}");
+    assert!(
+        prompt.contains("the changes it left uncommitted are back in your working tree"),
+        "{prompt}"
+    );
+    let head = std::fs::read_to_string(b.dir.join("head.txt")).unwrap();
+    assert_eq!(head.trim(), "feat(statement): the first half");
+    let status = std::fs::read_to_string(b.dir.join("status.txt")).unwrap();
+    assert!(status.contains("?? half.txt"), "{status}");
+    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "thrum/ac-1"]);
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        [
+            "docs(specs): record the spec of AC-1",
+            "feat(statement): the second half",
+            "feat(statement): the first half",
+            "first"
+        ]
+    );
+    let refs = git_out(&b.dir, &[&git_dir, "for-each-ref", "--format=%(refname)"]);
+    assert!(
+        !refs.contains("refs/thrum/"),
+        "the kept work is gone: {refs}"
+    );
+}
+
+/// A pull request built in a person's session, as GitHub's REST API returns it, open.
+fn session_pull(head: &str) -> Value {
+    json!({
+        "state": "open", "draft": false, "merged": false, "node_id": "PR_node3",
+        "title": "fix(statement): keep the totals inside their box",
+        "head": { "ref": head, "repo": { "full_name": "example/app" } },
+        "base": { "ref": "main", "repo": { "default_branch": "main" } },
+    })
+}
+
+/// A board that reads GitHub at `github`, its `app` repository (`example/app`) holding the
+/// branch `fix/totals` a person pushed from a session of their own, with pull request #3. The
+/// bare repository, a clone to push from, and the branch's head.
+async fn built_in_a_session(
+    pool: PgPool,
+    github: &wiremock::MockServer,
+) -> (Board, PathBuf, PathBuf, String) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let uri = github.uri();
+    let b = board_with(pool, move |c| {
+        c.github_api = uri;
+        c.vars
+            .insert("THRUM_GITHUB_WRITE_TOKEN".to_owned(), "gh-write".to_owned());
+    })
+    .await;
+    let (bare, seed) = remote(&b, "app");
+    git(&seed, &["checkout", "-q", "-b", "fix/totals"]);
+    std::fs::write(seed.join("README.md"), "the app\nthe box grows\n").unwrap();
+    git(&seed, &["add", "README.md"]);
+    git(
+        &seed,
+        &["commit", "-q", "-m", "fix(statement): grow the totals box"],
+    );
+    git(&seed, &["push", "-q", "origin", "fix/totals"]);
+    let head = git_out(&seed, &["rev-parse", "HEAD"]).trim().to_owned();
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "app", "url": format!("file://{}", bare.display()),
+                     "github_full_name": "example/app" }),
+        ),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/pulls/3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(session_pull("fix/totals")))
+        .mount(github)
+        .await;
+    (b, bare, seed, head)
+}
+
+/// The check of work built elsewhere: its brief holds what CI said on the head, the failed
+/// job's log is a file it reads, and it answers with what failed.
+const CI_CHECK: &str = r###"prompt=$(cat)
+case "$THRUM_STATION" in
+  triage) printf '%s' '{"verdict":"pass","summary":"Defined.","body":"## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow."}' ;;
+  plan) printf '%s' '{"verdict":"pass","summary":"Grow the box.","body":"## Approach\nGrow it.\n\n## Files\nREADME.md\n\n## Risks\nNone.\n\n## Size\nS"}' ;;
+  check)
+    test "$(git rev-parse --abbrev-ref HEAD)" = fix/totals
+    printf '%s\n' "$prompt" | grep -qx "# CI on the pull request's head"
+    printf '%s\n' "$prompt" | grep -qF -- '- Failed: **Boundaries, tests and build** / job `test`, step `Run cargo test` (failure; run 44, attempt 2): https://github.com/example/app/actions/runs/44/job/7'
+    printf '%s\n' "$prompt" | grep -qx -- '- Still running: Deploy preview'
+    printf '%s\n' "$prompt" | grep -qx -- '- Passed: 1 other run(s).'
+    printf '%s\n' "$prompt" | grep -qF "  thread 'boundaries::no_web_in_accounting' panicked at tests/boundaries.rs:41:5:"
+    log=$(printf '%s\n' "$prompt" | sed -n 's/^  The whole log ([0-9]* lines): //p')
+    grep -qx 'test boundaries::no_web_in_accounting ... FAILED' "$log"
+    if grep -q '2026-11-19T' "$log"; then exit 1; fi
+    printf '%s' '{"verdict":"fail","summary":"CI failed: job test, step Run cargo test, test boundaries::no_web_in_accounting (egret-accounting depends on egret-web).","body":"## Gates\n- CI, Boundaries, tests and build / test / Run cargo test: 1 passed, 1 failed (boundaries::no_web_in_accounting panicked at tests/boundaries.rs:41:5: egret-accounting depends on egret-web).\n\n## Diff summary\nREADME.md","links":[{"kind":"pull_request","url":"https://github.com/example/app/pull/3"}]}' ;;
+esac"###;
+
+const CI_LOG: &str = "\u{feff}2026-11-19T09:12:40.0000000Z ##[group]Run actions/checkout@v4\n\
+2026-11-19T09:12:41.0000000Z ##[endgroup]\n\
+2026-11-19T09:12:44.1000000Z ##[group]Run cargo test --workspace\n\
+2026-11-19T09:12:44.3000000Z ##[endgroup]\n\
+2026-11-19T09:13:01.0000000Z test boundaries::crates_depend_downwards ... ok\n\
+2026-11-19T09:13:02.0000000Z test boundaries::no_web_in_accounting ... FAILED\n\
+2026-11-19T09:13:02.3000000Z thread 'boundaries::no_web_in_accounting' panicked at tests/boundaries.rs:41:5:\n\
+2026-11-19T09:13:02.4000000Z egret-accounting depends on egret-web\n\
+2026-11-19T09:13:02.5000000Z test result: FAILED. 1 passed; 1 failed; 0 ignored\n\
+2026-11-19T09:13:02.7000000Z ##[error]Process completed with exit code 101.\n\
+2026-11-19T09:13:03.1000000Z Post job cleanup.\n";
+
+/// AC's checks on 2026-11-19 said a required CI check failed and that they could not read its
+/// log. The runner reads GitHub Actions for the head it checked out, with its own token here,
+/// and the check's brief and artifact name the job, the step, the test and the error.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_check_is_told_what_failed_in_ci_on_its_pull_requests_head(pool: PgPool) {
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let github = MockServer::start().await;
+    let (b, _bare, _seed, head) = built_in_a_session(pool, &github).await;
+    let run = |id: u64, name: &str, status: &str, conclusion: Value, attempt: u64| {
+        json!({
+            "id": id, "name": name, "workflow_id": id, "event": "pull_request",
+            "status": status, "conclusion": conclusion, "run_attempt": attempt, "run_number": 5,
+            "head_sha": head, "html_url": format!("https://github.com/example/app/actions/runs/{id}"),
+        })
+    };
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/actions/runs"))
+        .and(query_param("head_sha", head.as_str()))
+        .and(header("authorization", "Bearer gh-test-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "total_count": 3,
+            "workflow_runs": [
+                run(44, "Boundaries, tests and build", "completed", json!("failure"), 2),
+                run(45, "Lint", "completed", json!("success"), 1),
+                run(46, "Deploy preview", "in_progress", Value::Null, 1),
+            ],
+        })))
+        .expect(1)
+        .mount(&github)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/actions/runs/44/jobs"))
+        .and(query_param("filter", "latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jobs": [
+                { "id": 7, "name": "test", "status": "completed", "conclusion": "failure",
+                  "html_url": "https://github.com/example/app/actions/runs/44/job/7",
+                  "steps": [
+                      { "name": "Set up job", "number": 1, "conclusion": "success" },
+                      { "name": "Run cargo test", "number": 4, "conclusion": "failure" },
+                      { "name": "Post Run actions/cache", "number": 9, "conclusion": "skipped" },
+                  ] },
+                { "id": 8, "name": "fmt", "status": "completed", "conclusion": "success",
+                  "html_url": "https://github.com/example/app/actions/runs/44/job/8", "steps": [] },
+            ],
+        })))
+        .expect(1)
+        .mount(&github)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/actions/jobs/7/logs"))
+        .and(header("authorization", "Bearer gh-test-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(CI_LOG))
+        .expect(1)
+        .mount(&github)
+        .await;
+
+    let key = b.file("Totals outside the box").await;
+    let agent = b.script("ci-check.sh", CI_CHECK);
+    let cfg = builder(&b, &agent, &github.uri()).await;
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "triage");
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "plan");
+    let item = b
+        .ok(
+            reqwest::Method::POST,
+            &format!("/items/{key}/moves"),
+            &b.staff,
+            Some(json!({ "to": "review", "reason": "built in my session: app#3" })),
+        )
+        .await;
+    assert_eq!(item["state"], "review", "{item}");
+    assert_eq!(item["branch"], "fix/totals");
+
+    let outcome = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Done {
+                verdict: Verdict::Fail,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["station"]["kind"], "check");
+    assert_eq!(a["station"]["version"], "3");
+    let body = a["body"].as_str().unwrap();
+    let said = format!(
+        "\n\n## Failed CI runs\n\nGitHub Actions on the pull request's head, as the runner read \
+         it before the check:\n\nexample/app#3 at `{}`:\n\n- **Boundaries, tests and \
+         build** / job `test`, step `Run cargo test` (failure; run 44, attempt 2): \
+         https://github.com/example/app/actions/runs/44/job/7\n\n  ```\n",
+        &head[..7]
+    );
+    assert!(body.starts_with("## Gates\n- CI, Boundaries"), "{body}");
+    assert!(body.contains(&said), "{body}");
+    assert!(
+        body.ends_with(
+            "  test result: FAILED. 1 passed; 1 failed; 0 ignored\n  ##[error]Process completed \
+             with exit code 101.\n  ```\n"
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("Post job cleanup"), "{body}");
+    // The log is the agent's to read, not a file of the artifact.
+    assert_eq!(a["files"], Value::Null, "{a}");
+    let item = b.item(&key).await;
+    assert_eq!(item["state"], "review", "a failed check holds it for staff");
+}
+
+/// The fix loop on work built elsewhere: the first review fails, the build has no
+/// spec and fixes the finding on the session's own branch, and the second review passes.
+const SESSION_LOOP: &str = r###"prompt=$(cat)
+if [ "$THRUM_VERIFY" = 1 ]; then
+  printf '%s' '{"result":"confirmed","reason":"README.md:2 drops the sign."}'
+  exit 0
+fi
+case "$THRUM_STATION" in
+  triage) printf '%s' '{"verdict":"pass","summary":"Defined.","body":"## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow."}' ;;
+  plan) printf '%s' '{"verdict":"pass","summary":"Grow the box.","body":"## Approach\nGrow it.\n\n## Files\nREADME.md\n\n## Risks\nNone.\n\n## Size\nS"}' ;;
+  build)
+    test "$THRUM_BRANCH" = fix/totals
+    test "$(git rev-parse --abbrev-ref HEAD)" = fix/totals
+    grep -q 'the box grows' README.md
+    if [ -e "specs/$THRUM_ITEM_KEY/spec.md" ]; then exit 1; fi
+    grep -q '"fix_without_spec": true' "$THRUM_JOB_FILE"
+    printf '%s\n' "$prompt" | grep -q 'This item was built outside the board and has no approved spec'
+    printf '%s\n' "$prompt" | grep -q 'fix round 1 of 3'
+    printf '%s\n' "$prompt" | grep -qF -- '- [major] README.md:2: the box ignores the sign Fix: count it'
+    echo "the sign counts" >> README.md
+    git add README.md
+    git -c user.name=agent -c user.email=agent@example.com commit -q -m "fix(statement): count the sign"
+    printf '%s' '{"verdict":"pass","summary":"The sign counts.","body":"## Changes\nREADME.md: the sign counts.\n\n## Tests\nnone needed: 0 run","pull_request":{"title":"fix(statement): keep the totals inside their box","body":"Counts the sign."}}' ;;
+  check)
+    test "$(git rev-parse --abbrev-ref HEAD)" = fix/totals
+    printf '%s' '{"verdict":"pass","summary":"Gates pass.","body":"## Gates\nnone: 0 run\n\n## Diff summary\nREADME.md","links":[{"kind":"pull_request","url":"https://github.com/example/app/pull/3"}]}' ;;
+  review)
+    test "$(git rev-parse --abbrev-ref HEAD)" = fix/totals
+    if grep -q '"rounds": 0' "$THRUM_JOB_FILE"; then
+      printf '%s' '{"verdict":"fail","summary":"The box ignores the sign.","body":"## Findings\n- major README.md:2\n\n## Contracts\nUnchanged.","findings":[{"severity":"major","file":"README.md","line":2,"problem":"the box ignores the sign","fix":"count it"}]}'
+    else
+      git log --format=%s origin/main..HEAD | grep -q 'count the sign'
+      printf '%s\n' "$prompt" | grep -qF '1. [major] README.md:2: the box ignores the sign Fix: count it'
+      printf '%s' '{"verdict":"pass","summary":"Fixed.","body":"## Previous findings\n1. fixed\n\n## Findings\nNone.\n\n## Contracts\nUnchanged.","previous_findings":[{"finding":1,"status":"fixed"}]}'
+    fi ;;
+esac"###;
+
+/// AC-99.1 was built in a session, sent to Review, failed its review and went back to Build,
+/// where the runner answered "the build has no approved spec". The board now marks that build
+/// `fix_without_spec`, and the runner fixes the findings on the pull request's branch; a build
+/// nobody said what to fix in is still refused.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn work_built_elsewhere_goes_through_the_fix_loop_without_a_spec(pool: PgPool) {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let github = MockServer::start().await;
+    let (b, bare, _seed, _head) = built_in_a_session(pool, &github).await;
+    b.ok(
+        reqwest::Method::PATCH,
+        "/orgs/AC/projects/main",
+        &b.staff,
+        Some(json!({ "auto_fix": true })),
+    )
+    .await;
+    let pull = "https://github.com/example/app/pull/3";
+    // The branch has its pull request: the runner finds it again, and opens no other.
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({ "message": "exists" })))
+        .expect(1)
+        .mount(&github)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/example/app/pulls"))
+        .and(query_param("head", "example:fix/totals"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "html_url": pull }])))
+        .expect(1)
+        .mount(&github)
+        .await;
+    for n in [11, 12] {
+        Mock::given(method("POST"))
+            .and(path("/repos/example/app/pulls/3/reviews"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "html_url": format!("{pull}#pullrequestreview-{n}") })),
+            )
+            .up_to_n_times(1)
+            .mount(&github)
+            .await;
+    }
+
+    let key = b.file("Totals outside the box").await;
+    let agent = b.script("session-loop.sh", SESSION_LOOP);
+    let cfg = builder(&b, &agent, &github.uri()).await;
+    let mv = |body: Value| {
+        let b = &b;
+        let key = key.clone();
+        async move {
+            b.ok(
+                reqwest::Method::POST,
+                &format!("/items/{key}/moves"),
+                &b.staff,
+                Some(body),
+            )
+            .await
+        }
+    };
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "triage");
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "plan");
+    let item = mv(json!({ "to": "review", "reason": "built in my session: app#3" })).await;
+    assert_eq!(
+        (&item["state"], &item["branch"]),
+        (&json!("review"), &json!("fix/totals"))
+    );
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "check");
+    let failed = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(
+            failed,
+            Outcome::Done {
+                verdict: Verdict::Fail,
+                ..
+            }
+        ),
+        "{failed:?}"
+    );
+    let item = b.item(&key).await;
+    assert_eq!(item["state"], "build", "the failing review sent it back");
+
+    // The fix: no spec, the finding, the session's branch.
+    let fixed = run_once(&cfg, None).await.unwrap();
+    assert!(passed(&fixed), "{fixed:?}: {}", b.last_artifact(&key).await);
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["station"]["kind"], "build");
+    assert_eq!(a["station"]["version"], "7");
+    assert_eq!(a["links"][0]["url"], pull);
+    let body = a["body"].as_str().unwrap();
+    assert!(
+        body.contains(&format!("## Pull requests\n\n- {pull}\n")),
+        "{body}"
+    );
+    let item = b.item(&key).await;
+    assert_eq!(item["state"], "review", "the fix brought it back");
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "check again");
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "review again");
+    let item = b.item(&key).await;
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+
+    // The fix is one commit on top of the session's; no spec was written or committed.
+    let git_dir = format!("--git-dir={}", bare.display());
+    let log = git_out(&b.dir, &[&git_dir, "log", "--format=%s", "fix/totals"]);
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        [
+            "fix(statement): count the sign",
+            "fix(statement): grow the totals box",
+            "first"
+        ]
+    );
+    let tree = git_out(
+        &b.dir,
+        &[&git_dir, "ls-tree", "-r", "--name-only", "fix/totals"],
+    );
+    assert_eq!(tree.lines().collect::<Vec<_>>(), ["README.md"]);
+
+    // Sent back with nothing said, there is nothing to build from: refused, as a first build
+    // without a spec is.
+    mv(json!({ "to": "build" })).await;
+    let refused = run_once(&cfg, None).await.unwrap();
+    assert!(
+        matches!(
+            refused,
+            Outcome::Done {
+                verdict: Verdict::Error,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["body"], "## Error\n\nthe build has no approved spec\n");
+}
+
+/// A review whose one major finding the verifier rejects: the verifier sees only the
+/// code and the finding, never the finder's summary.
+const REJECTED: &str = r###"prompt=$(cat)
+if [ "$THRUM_VERIFY" = 1 ]; then
+  if printf '%s\n' "$prompt" | grep -q 'SUMMARY-OF-THE-FINDER'; then exit 1; fi
+  test "$(git rev-parse --abbrev-ref HEAD)" = fix/totals
+  printf '%s' '{"result":"rejected","reason":"README.md:2 has no sign to drop: it holds text."}'
+  exit 0
+fi
+case "$THRUM_STATION" in
+  triage) printf '%s' '{"verdict":"pass","summary":"Defined.","body":"## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow."}' ;;
+  plan) printf '%s' '{"verdict":"pass","summary":"Grow the box.","body":"## Approach\nGrow it.\n\n## Files\nREADME.md\n\n## Risks\nNone.\n\n## Size\nS"}' ;;
+  check) printf '%s' '{"verdict":"pass","summary":"Gates pass.","body":"## Gates\nnone: 0 run\n\n## Diff summary\nREADME.md","links":[{"kind":"pull_request","url":"https://github.com/example/app/pull/3"}]}' ;;
+  review) printf '%s' '{"verdict":"fail","summary":"SUMMARY-OF-THE-FINDER: the box ignores the sign.","body":"## Findings\n- major README.md:2\n\n## Contracts\nUnchanged.","findings":[{"severity":"major","file":"README.md","line":2,"problem":"the box ignores the sign","fix":"count it","verification":{"result":"confirmed","reason":"I am sure."}}]}' ;;
+esac"###;
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_review_whose_only_major_finding_is_rejected_passes(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    let github = MockServer::start().await;
+    let (b, _bare, _seed, _head) = built_in_a_session(pool, &github).await;
+    b.ok(
+        reqwest::Method::PATCH,
+        "/orgs/AC/projects/main",
+        &b.staff,
+        Some(json!({ "auto_fix": true })),
+    )
+    .await;
+    let pull = "https://github.com/example/app/pull/3";
+    // The rejected finding is left off GitHub, inline and in the body.
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls/3/reviews"))
+        .and(|r: &Request| {
+            let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+            v["comments"] == json!([])
+                && v["body"].as_str().is_some_and(|b| {
+                    b.starts_with("**thrum review** of AC-1 · pass")
+                        && b.contains("No findings.")
+                        && !b.contains("**Fix:**")
+                        && !b.contains("SUMMARY-OF-THE-FINDER")
+                })
+        })
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "html_url": format!("{pull}#pullrequestreview-21") })),
+        )
+        .expect(1)
+        .mount(&github)
+        .await;
+
+    let key = b.file("Totals outside the box").await;
+    let agent = b.script("rejected.sh", REJECTED);
+    let cfg = builder(&b, &agent, &github.uri()).await;
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "triage");
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "plan");
+    b.ok(
+        reqwest::Method::POST,
+        &format!("/items/{key}/moves"),
+        &b.staff,
+        Some(json!({ "to": "review", "reason": "built in my session: app#3" })),
+    )
+    .await;
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "check");
+    let reviewed = run_once(&cfg, None).await.unwrap();
+    assert!(
+        passed(&reviewed),
+        "{reviewed:?}: {}",
+        b.last_artifact(&key).await
+    );
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["station"]["kind"], "review");
+    assert_eq!(a["verdict"], "pass");
+    assert_eq!(
+        a["findings"][0]["verification"],
+        json!({ "result": "rejected",
+                "reason": "README.md:2 has no sign to drop: it holds text." }),
+        "the runner's verification replaced the finder's own"
+    );
+    assert!(
+        a["summary"]
+            .as_str()
+            .unwrap()
+            .ends_with("The verifier confirmed none of its 1 blocking or major findings."),
+        "{a}"
+    );
+    let body = a["body"].as_str().unwrap();
+    assert!(
+        body.contains(
+            "## Verification\n\nBlocking and major findings are checked by a verifier that saw \
+             only the code and that finding. Only confirmed and unverified ones fail \
+             the review.\n\n- [major] README.md:2: rejected: README.md:2 has no sign to drop: it \
+             holds text.\n"
+        ),
+        "{body}"
+    );
+    let item = b.item(&key).await;
+    assert_eq!(item["state"], "review", "nothing sent it back");
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+}
+
+/// A check and a review a person claimed and runs in fresh sessions leave what a
+/// runner's leave: the verifier's result, the heads they read and the review on GitHub.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_claimed_review_in_a_fresh_session_is_reviewed_as_a_runner_does(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let github = MockServer::start().await;
+    let (b, _bare, _seed, head) = built_in_a_session(pool, &github).await;
+    let pull = "https://github.com/example/app/pull/3";
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls/3/reviews"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "html_url": format!("{pull}#pullrequestreview-22") })),
+        )
+        .expect(1)
+        .mount(&github)
+        .await;
+
+    let key = b.file("Totals outside the box").await;
+    let agent = b.script("rejected.sh", REJECTED);
+    let runner = builder(&b, &agent, &github.uri()).await;
+    assert!(passed(&run_once(&runner, None).await.unwrap()), "triage");
+    assert!(passed(&run_once(&runner, None).await.unwrap()), "plan");
+    b.ok(
+        reqwest::Method::POST,
+        &format!("/items/{key}/drive"),
+        &b.staff,
+        Some(json!({})),
+    )
+    .await;
+    b.ok(
+        reqwest::Method::POST,
+        &format!("/items/{key}/moves"),
+        &b.staff,
+        Some(json!({ "to": "review", "reason": "built in my session: app#3" })),
+    )
+    .await;
+    let mut session = runner.clone();
+    session.token = b.staff.clone();
+    session.kind = RunnerKind::Session;
+    session.name = "sam@example.com".to_owned();
+    for station in ["check", "review"] {
+        let claimed = b
+            .ok(
+                reqwest::Method::POST,
+                &format!("/items/{key}/claim"),
+                &b.staff,
+                Some(json!({ "station": station })),
+            )
+            .await;
+        let leased = serde_json::from_value(claimed).unwrap();
+        let outcome = thrum_runner::run_leased(&session, leased).await.unwrap();
+        let a = b.last_artifact(&key).await;
+        assert!(passed(&outcome), "{station}: {outcome:?}: {a}");
+        assert_eq!(a["station"]["kind"], station);
+        assert_eq!(
+            a["runner"],
+            json!({ "kind": "session", "id": "sam@example.com", "fresh": true })
+        );
+        assert_eq!(a["pull_requests"][0]["head_sha"], json!(head), "{a}");
+    }
+    let a = b.last_artifact(&key).await;
+    assert_eq!(a["findings"][0]["verification"]["result"], "rejected");
+    assert!(
+        a["links"].to_string().contains("pullrequestreview-22"),
+        "{a}"
+    );
+    let item = b.item(&key).await;
+    assert_eq!(item["waiting"], json!({ "kind": "merge", "on": "staff" }));
+}
+
+/// Two items: AC-1 adds an endpoint, AC-2 extends it. AC-2's plan says so in `waits_for`, as its
+/// answer format asks; its spec reads the wait, and its build runs only once
+/// nothing holds it.
+const WAITING: &str = r###"prompt=$(cat)
+case "$THRUM_STATION" in
+  triage) printf '%s' '{"verdict":"pass","summary":"Defined.","body":"## Directive\nTotals fit.\n\n## Context\nThe header.\n\n## Verification\nOpen it at 390 px.\n\n## Severity\nLow."}' ;;
+  plan)
+    printf '%s\n' "$prompt" | grep -qF '"waits_for": [{"key": "AC-40", "until": "merged" | "verified" | "released"'
+    if [ "$THRUM_ITEM_KEY" = AC-2 ]; then
+      printf '%s' '{"verdict":"pass","summary":"Extend the list endpoint AC-1 adds.","body":"## Approach\nExtend it.\n\n## Files\nREADME.md\n\n## Risks\nNone.\n\n## Size\nS","waits_for":[{"key":"AC-1","until":"merged","reason":"It extends the list endpoint AC-1 adds."}]}'
+    else
+      printf '%s' '{"verdict":"pass","summary":"Add the list endpoint.","body":"## Approach\nAdd it.\n\n## Files\nREADME.md\n\n## Risks\nNone.\n\n## Size\nS"}'
+    fi ;;
+  spec)
+    printf '%s\n' "$prompt" | grep -qx -- '- AC-1 to be merged: it is plan'
+    printf '%s' '{"verdict":"pass","summary":"One requirement.","body":"## Why\nFilters.\n\n## Requirements\n- Given a list, when it is filtered, then it is shorter.\n\n## Design\nA filter.\n\n## Tasks\n- [ ] Add the filter\n\n## Verification\nOpen it."}' ;;
+  build)
+    if printf '%s\n' "$prompt" | grep -q '^## Waits for$'; then exit 1; fi
+    cd "$THRUM_WORKDIR/app"
+    echo "the filter" >> README.md
+    git add README.md
+    git -c user.name=agent -c user.email=agent@example.com commit -q -m "feat(list): filter it"
+    printf '%s' '{"verdict":"pass","summary":"Filtered.","body":"## Changes\nREADME.md\n\n## Tests\nnone needed: 0 run","pull_request":{"title":"feat(list): filter it","body":"Filters."}}' ;;
+esac"###;
+
+/// AC-56.1 and AC-56.2 were built while AC-40, whose endpoint they extend, was not merged, and
+/// each run was paid for. A plan now says what its item waits for, in its answer; the board
+/// holds the build, with the agent's reason, and no runner is handed it until staff drop the
+/// link or the other item gets there.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_plan_that_says_what_it_waits_for_holds_its_items_build(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let b = board(pool).await;
+    let (bare, _seed) = remote(&b, "app");
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "app", "url": format!("file://{}", bare.display()),
+                     "github_full_name": "example/app" }),
+        ),
+    )
+    .await;
+    let github = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "html_url": "https://github.com/example/app/pull/8" })),
+        )
+        .expect(1)
+        .mount(&github)
+        .await;
+    let first = b.file("The hotel list").await;
+    let second = b.file("Filters on the hotel list").await;
+    assert_eq!((first.as_str(), second.as_str()), ("AC-1", "AC-2"));
+    let agent = b.script("waiting.sh", WAITING);
+    let cfg = builder(&b, &agent, &github.uri()).await;
+    for run in ["AC-1 triage", "AC-2 triage", "AC-1 plan", "AC-2 plan"] {
+        let outcome = run_once(&cfg, None).await.unwrap();
+        assert!(passed(&outcome), "{run}: {outcome:?}");
+    }
+    let a = b.last_artifact("AC-2").await;
+    assert_eq!(a["station"]["version"], "5");
+    assert_eq!(
+        a["waits_for"],
+        json!([{ "key": "AC-1", "until": "merged",
+                 "reason": "It extends the list endpoint AC-1 adds." }])
+    );
+    let item = b.item("AC-2").await;
+    assert_eq!(
+        item["blocked_by"][0]["set_by"],
+        json!({ "kind": "agent", "station": "plan" })
+    );
+    assert_eq!(
+        item["blocked_by"][0]["reason"],
+        "It extends the list endpoint AC-1 adds."
+    );
+
+    // The spec reads the wait and is approved: the build is held, and no runner gets a job.
+    let mv = |to: &'static str| {
+        let b = &b;
+        async move {
+            b.ok(
+                reqwest::Method::POST,
+                "/items/AC-2/moves",
+                &b.staff,
+                Some(json!({ "to": to })),
+            )
+            .await
+        }
+    };
+    mv("spec").await;
+    assert!(passed(&run_once(&cfg, None).await.unwrap()), "spec");
+    let item = mv("build").await;
+    assert_eq!(item["waiting"], json!({ "kind": "blocked", "on": null }));
+    assert_eq!(run_once(&cfg, None).await.unwrap(), Outcome::Idle);
+
+    // Staff drop the link, as any: the build starts.
+    b.ok(
+        reqwest::Method::POST,
+        "/items/AC-2/unblock",
+        &b.staff,
+        Some(json!({ "blocker": "AC-1", "reason": "The endpoint is on main already." })),
+    )
+    .await;
+    let built = run_once(&cfg, None).await.unwrap();
+    assert!(
+        passed(&built),
+        "{built:?}: {}",
+        b.last_artifact("AC-2").await
+    );
+}
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn verify_waits_without_its_agent_until_stage_runs_the_merge(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let b = board(pool).await;
+    // The api's history: what stage runs, then the item's merge.
+    let repo = b.dir.join("api-src");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("README.md"), "the api\n").unwrap();
+    git(&repo, &["add", "README.md"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    let deployed = git_out(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    std::fs::write(repo.join("README.md"), "the api, fixed\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "fix: AC-1"]);
+    let merge = git_out(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "api", "url": format!("file://{}", repo.display()),
+                     "github_full_name": "example/api" }),
+        ),
+    )
+    .await;
+    let stage = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "git_sha": deployed })))
+        .mount(&stage)
+        .await;
+    b.ok(
+        reqwest::Method::PATCH,
+        "/orgs/AC/projects/main",
+        &b.staff,
+        Some(json!({ "doctor": { "api": {
+            "url": format!("{}/version", stage.uri()), "pointer": "/git_sha" } } })),
+    )
+    .await;
+
+    let key = b.file("Totals outside the box").await;
+    let spec = r###"{"verdict":"pass","summary":"One part.","body":"## Why\nTotals.\n\n## Requirements\n- They fit.\n\n## Design\nA wider box.\n\n## Tasks\n- [ ] box\n\n## Verification\n1. Open the statement at 390 px."}"###;
+    for (station, answer) in [
+        ("triage", TRIAGE_ANSWER),
+        ("plan", PLAN_ANSWER),
+        ("spec", spec),
+    ] {
+        std::fs::write(b.dir.join(format!("{station}.json")), answer).unwrap();
+    }
+    let d = b.dir.display();
+    let agent = b.script(
+        "agent.sh",
+        &format!("cat > \"{d}/$THRUM_STATION-prompt.txt\"\ncat \"{d}/$THRUM_STATION.json\""),
+    );
+    let cfg = b.runner(&["sh", &agent], false);
+    for (station, to) in [
+        ("triage", None),
+        ("plan", Some("spec")),
+        ("spec", Some("build")),
+    ] {
+        assert!(passed(&run_once(&cfg, None).await.unwrap()), "{station}");
+        if let Some(to) = to {
+            b.ok(
+                reqwest::Method::POST,
+                &format!("/items/{key}/moves"),
+                &b.staff,
+                Some(json!({ "to": to })),
+            )
+            .await;
+        }
+    }
+    b.ok(
+        reqwest::Method::POST,
+        &format!("/items/{key}/moves"),
+        &b.staff,
+        Some(json!({ "to": "review" })),
+    )
+    .await;
+    // GitHub says the pull request merged as `merge`: the item goes to Test.
+    let event = json!({ "action": "closed", "pull_request": {
+        "html_url": "https://github.com/example/api/pull/5", "title": "fix: AC-1",
+        "draft": false, "merged": true, "merge_commit_sha": merge,
+        "head": { "ref": "thrum/ac-1" } } });
+    let bytes = serde_json::to_vec(&event).unwrap();
+    let res = b
+        .http
+        .post(format!("{}/api/v1/forge/github/AC", b.url))
+        .header("x-github-event", "pull_request")
+        .header(
+            "x-hub-signature-256",
+            thrum_server::identity::secrets::sign(&b.webhook_secret, &bytes),
+        )
+        .body(bytes)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(b.item(&key).await["state"], "test");
+
+    let stage_runner = b
+        .ok(
+            reqwest::Method::POST,
+            "/orgs/AC/runners",
+            &b.staff,
+            Some(json!({ "name": "stage", "kind": "device", "labels": ["stage-access"] })),
+        )
+        .await;
+    let mut verify = b.runner(&["sh", &agent], true);
+    verify.token = stage_runner["token"].as_str().unwrap().to_owned();
+    let outcome = run_once(&verify, None).await.unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Done {
+                verdict: Verdict::Error,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    // No agent ran; the artifact says what waits, and the runner keeps working.
+    let a = b.last_artifact(&key).await;
+    assert!(!b.dir.join("verify-prompt.txt").exists(), "{a}");
+    assert_eq!(a["cause"], "not_deployed");
+    assert_eq!(
+        a["summary"],
+        format!(
+            "Waiting for deploy of api#5 (stage runs {}).",
+            &deployed[..7]
+        )
+    );
+    assert_eq!(a["files"][0]["name"], "doctor.json");
+    assert_eq!(a["cost"]["usd_micros"], 0);
+    assert!(verify.health.current().is_none());
+    // The board queued verify again for later: nothing to lease now.
+    assert!(matches!(
+        run_once(&verify, None).await.unwrap(),
+        Outcome::Idle
+    ));
+}
+
+const UPKEEP_FEATURE: &str = "---
+id: read-readme
+title: Read the readme
+area: Docs
+---
+
+# Read the readme
+
+A user reads the project's readme.
+
+## Sub-features
+
+- `open` opens the readme.
+
+## How to get to it (user POV)
+
+- The repository's front page.
+
+## Driving it
+
+Preconditions:
+
+- None.
+
+- **Open it.** Open the front page. Handle: route `/`. Expect: the readme's first line.
+
+## Proof
+
+- End state: the readme shows.
+- Side effects: None.
+
+## Gotchas
+
+- None known.
+";
+
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn an_upkeep_pushes_corrected_feature_files_as_a_draft_and_never_product_code(pool: PgPool) {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let b = board(pool).await;
+    let (bare, _seed) = remote(&b, "api");
+    b.ok(
+        reqwest::Method::POST,
+        "/orgs/AC/projects/main/repositories",
+        &b.staff,
+        Some(
+            json!({ "name": "api", "url": format!("file://{}", bare.display()),
+                     "github_full_name": "example/api" }),
+        ),
+    )
+    .await;
+    let github = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/example/api/pulls"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({ "html_url": "https://github.com/example/api/pull/9" })),
+        )
+        .expect(1)
+        .mount(&github)
+        .await;
+    let feature = b.dir.join("read-readme.md");
+    std::fs::write(&feature, UPKEEP_FEATURE).unwrap();
+    // The agent adds a feature file; in the second run it also edits product code.
+    let agent = b.script(
+        "upkeep.sh",
+        &format!(
+            r#"cat > /dev/null
+mkdir -p "$THRUM_WORKDIR/api/.thrum/features"
+cp "{}" "$THRUM_WORKDIR/api/.thrum/features/read-readme.md"
+if [ -f "{d}/second" ]; then echo hacked > "$THRUM_WORKDIR/api/README.md"; fi
+printf '{{"outcome":"changed","summary":"The readme had no feature.","report":"Added read-readme.","findings":[{{"text":"The readme lists no licence.","source":"README.md"}}]}}'"#,
+            feature.display(),
+            d = b.dir.display()
+        ),
+    );
+    // Any runner that takes tasks may run it.
+    b.ok(
+        reqwest::Method::PUT,
+        "/orgs/AC/projects/main/feature-map/upkeep",
+        &b.staff,
+        Some(json!({ "runner_labels": [] })),
+    )
+    .await;
+    let mut cfg = b.runner(&["sh", &agent], false);
+    cfg.tasks = true;
+    cfg.github_api = github.uri();
+    cfg.github_token = Some("gh-test-token".to_owned());
+    for round in 0..2 {
+        if round == 1 {
+            std::fs::write(b.dir.join("second"), "").unwrap();
+        }
+        let started = b
+            .http
+            .post(format!(
+                "{}/api/v1/orgs/AC/projects/main/feature-map/upkeeps",
+                b.url
+            ))
+            .bearer_auth(&b.staff)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(started.status(), StatusCode::ACCEPTED);
+        let outcome = run_once(&cfg, None).await.unwrap();
+        assert!(
+            matches!(outcome, Outcome::Task { error: false, .. }),
+            "{outcome:?}"
+        );
+    }
+    let runs = b
+        .ok(
+            reqwest::Method::GET,
+            "/orgs/AC/projects/main/feature-map/upkeeps",
+            &b.staff,
+            None,
+        )
+        .await;
+    // The second: product code changed, so it is blocked and pushed nothing.
+    assert_eq!(runs[0]["outcome"], "blocked", "{runs}");
+    assert_eq!(runs[0]["pull_requests"], json!([]));
+    // The first: the new file pushed on the day's branch, a draft opened and linked.
+    let first = &runs[1];
+    assert_eq!(first["outcome"], "changed", "{first}");
+    assert_eq!(first["status"], "done");
+    let branch = first["pull_requests"][0]["branch"].as_str().unwrap();
+    assert!(branch.starts_with("thrum/features-upkeep-"), "{branch}");
+    assert_eq!(
+        first["pull_requests"][0]["url"],
+        "https://github.com/example/api/pull/9"
+    );
+    assert_eq!(first["findings"][0]["source"], "README.md");
+    let pushed = git_out(
+        &bare,
+        &["show", &format!("{branch}:.thrum/features/read-readme.md")],
+    );
+    assert_eq!(pushed, UPKEEP_FEATURE);
+    let files = git_out(&bare, &["diff", "--name-only", "main", branch]);
+    assert_eq!(files.trim(), ".thrum/features/read-readme.md");
+    let one = b
+        .ok(
+            reqwest::Method::GET,
+            &format!("/feature-upkeeps/{}", runs[0]["id"].as_str().unwrap()),
+            &b.staff,
+            None,
+        )
+        .await;
+    assert!(
+        one["report"]
+            .as_str()
+            .unwrap()
+            .contains("changed files outside .thrum/features: README.md"),
+        "{one}"
+    );
+}
+
+/// A review of fix round 2: the job carries the last review, whose head the runner
+/// reads the scoped diff from. The prompt holds the numbered findings and `git diff
+/// <head>..HEAD`; the agent gives each previous finding a status and one new finding at three
+/// places, two inside the pull request's diff (inline comments) and one outside it (the body).
+const ROUND_TWO: &str = r###"prompt=$(cat)
+if [ "$THRUM_VERIFY" = 1 ]; then
+  printf '%s\n' "$prompt" | grep -qF 'The finding: [major] a.rs:2: the total drops its sign Fix: keep it'
+  if printf '%s\n' "$prompt" | grep -qF 'Also at'; then exit 1; fi
+  printf '%s' '{"result":"confirmed","reason":"a.rs:2 drops the sign."}'
+  exit 0
+fi
+printf '%s\n' "$prompt" | grep -qx '# The last review'
+printf '%s\n' "$prompt" | grep -qF '1. [major] a.rs:1: the box is too narrow Fix: grow it'
+printf '%s\n' "$prompt" | grep -qF '2. [minor] a.rs:3: terse Fix: say more'
+printf '%s\n' "$prompt" | grep -qF "git diff $LAST_HEAD..HEAD -- b.rs\`"
+printf '%s\n' "$prompt" | grep -qF 'search the codebase (Grep) for the same pattern'
+printf '%s' '{"verdict":"fail","summary":"The total drops its sign in three places.","body":"## Previous findings\n1. fixed\n2. not_fixed: still terse.\n\n## Findings\n- major a.rs:2, also b.rs:3 and c.rs:5\n\n## Contracts\nUnchanged.","previous_findings":[{"finding":1,"status":"fixed"},{"finding":2,"status":"not_fixed","reason":"Still terse."}],"findings":[{"severity":"major","file":"a.rs","line":2,"locations":[{"file":"b.rs","line":3},{"file":"c.rs","line":5}],"problem":"the total drops its sign","fix":"keep it"}]}'
+"###;
+
+#[tokio::test]
+async fn a_fix_round_reviews_the_diff_since_the_last_head_and_posts_each_place() {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    let dir = std::env::temp_dir().join(format!("thrum-round-two-{}", Uuid::new_v4()));
+    let (bare, seed) = (dir.join("app.git"), dir.join("seed"));
+    std::fs::create_dir_all(&seed).unwrap();
+    git(
+        &dir,
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
+    git(&seed, &["init", "-q", "-b", "main"]);
+    let lines = |tag: &str| (1..=8).map(|n| format!("{tag} {n}\n")).collect::<String>();
+    for f in ["a.rs", "b.rs", "c.rs"] {
+        std::fs::write(seed.join(f), lines(f)).unwrap();
+    }
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-q", "-m", "first"]);
+    git(&seed, &["checkout", "-q", "-b", "thrum/ac-1"]);
+    std::fs::write(
+        seed.join("a.rs"),
+        lines("a.rs").replace("a.rs 2", "total 2"),
+    )
+    .unwrap();
+    git(&seed, &["commit", "-q", "-am", "round 1"]);
+    let last_head = git_out(&seed, &["rev-parse", "HEAD"]).trim().to_owned();
+    std::fs::write(
+        seed.join("b.rs"),
+        lines("b.rs").replace("b.rs 3", "total 3"),
+    )
+    .unwrap();
+    git(&seed, &["commit", "-q", "-am", "round 2"]);
+    git(
+        &seed,
+        &["push", "-q", bare.to_str().unwrap(), "main", "thrum/ac-1"],
+    );
+
+    let pull = "https://github.com/example/app/pull/3";
+    let finding = |severity: &str, line: u32, problem: &str, fix: &str| {
+        json!({ "severity": severity, "file": "a.rs", "line": line, "problem": problem,
+                "fix": fix })
+    };
+    let now = chrono::Utc::now();
+    let mut job: Value = serde_json::from_str(include_str!(
+        "../../../schemas/examples/job.v3.review-round.json"
+    ))
+    .unwrap();
+    for field in [
+        "readable_artifacts",
+        "approved",
+        "conversation",
+        "decisions",
+        "epic",
+    ] {
+        job.as_object_mut().unwrap().remove(field);
+    }
+    let item = job["item"].as_object_mut().unwrap();
+    item.remove("part_of");
+    item.insert("key".to_owned(), json!("AC-1"));
+    item.insert("branch".to_owned(), json!("thrum/ac-1"));
+    item.insert(
+        "links".to_owned(),
+        json!([{ "kind": "pull_request", "url": pull }]),
+    );
+    item.insert(
+        "repositories".to_owned(),
+        json!([{ "name": "app", "url": format!("file://{}", bare.display()),
+                 "github": "example/app", "base": "main" }]),
+    );
+    job["issued_at"] = json!(now - chrono::Duration::seconds(5));
+    job["deadline"] = json!(now + chrono::Duration::hours(1));
+    job["last_review"] = json!({
+        "artifact_id": Uuid::new_v4(),
+        "findings": [
+            finding("major", 1, "the box is too narrow", "grow it"),
+            finding("minor", 3, "terse", "say more"),
+        ],
+        "heads": [{ "url": pull, "repository": "app", "head_sha": last_head }],
+    });
+    let job_id = job["id"].as_str().unwrap().to_owned();
+
+    let board = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/runner/lease"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({ "job": job, "job_token": "job-token", "lease_seconds": 600 }),
+            ),
+        )
+        .up_to_n_times(1)
+        .mount(&board)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("^/api/v1/runner/jobs/.*/heartbeat$"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&board)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/v1/runner/jobs/{job_id}/artifact")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "flags": [] })))
+        .expect(1)
+        .mount(&board)
+        .await;
+    let github = MockServer::start().await;
+    let review = |r: &Request| serde_json::from_slice::<Value>(&r.body).unwrap_or(Value::Null);
+    Mock::given(method("POST"))
+        .and(path("/repos/example/app/pulls/3/reviews"))
+        .and(move |r: &Request| {
+            let v = review(r);
+            v["comments"]
+                == json!([
+                    { "path": "a.rs", "line": 2, "side": "RIGHT",
+                      "body": "**major**: the total drops its sign\n\n**Fix:** keep it" },
+                    { "path": "b.rs", "line": 3, "side": "RIGHT",
+                      "body": "**major** · the same problem as at `a.rs:2`: the total drops its \
+                               sign\n\n**Fix:** keep it" },
+                ])
+                && v["body"].as_str().is_some_and(|b| {
+                    b.contains("- **major** `c.rs:5`: the total drops its sign **Fix:** keep it")
+                })
+        })
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "html_url": format!("{pull}#pullrequestreview-21") })),
+        )
+        .expect(1)
+        .mount(&github)
+        .await;
+
+    let agent = dir.join("round-two.sh");
+    std::fs::write(
+        &agent,
+        format!("#!/bin/sh\nset -e\nLAST_HEAD={last_head}\n{ROUND_TWO}\n"),
+    )
+    .unwrap();
+    let agent = agent.display().to_string();
+    let cfg = RunnerConfig {
+        server: board.uri(),
+        token: "runner".to_owned(),
+        name: "test-device".to_owned(),
+        kind: RunnerKind::Device,
+        agent: AgentSpec {
+            argv: vec!["sh".to_owned(), agent],
+            format: Format::Plain,
+            model: Some("scripted".to_owned()),
+        },
+        checkout: true,
+        work_dir: dir.join("work"),
+        run_url: None,
+        parallel: 1,
+        wait_seconds: 0,
+        allowed: Vec::new(),
+        github_api: github.uri(),
+        github_token: Some("gh-test-token".to_owned()),
+        chat: false,
+        chat_seconds: 60,
+        tasks: false,
+        task_seconds: 60,
+        routines: false,
+        mcp_commands: false,
+        health: Default::default(),
+        min_free_mb: 1024,
+    };
+    let outcome = run_once(&cfg, None).await.unwrap();
+    let requests = board.received_requests().await.unwrap();
+    let submitted: Value = requests
+        .iter()
+        .rev()
+        .find(|r| r.url.path().ends_with("/artifact"))
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Done {
+                verdict: Verdict::Fail,
+                ..
+            }
+        ),
+        "{outcome:?}: {submitted}"
+    );
+    assert_eq!(
+        submitted["previous_findings"],
+        json!([{ "finding": 1, "status": "fixed" },
+               { "finding": 2, "status": "not_fixed", "reason": "Still terse." }])
+    );
+    assert_eq!(submitted["findings"][0]["locations"][1]["file"], "c.rs");
+    assert_eq!(
+        submitted["findings"][0]["verification"]["result"],
+        "confirmed"
+    );
+    assert_eq!(
+        submitted["pull_requests"][0]["head_sha"]
+            .as_str()
+            .unwrap()
+            .len(),
+        40
+    );
+    assert!(
+        submitted["body"].as_str().unwrap().contains(&format!(
+            "## GitHub review\n\n- {pull}#pullrequestreview-21"
+        )),
+        "{submitted}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -1,12 +1,13 @@
 // Connections, staff only: the org's MCP servers (a Grafana, a GitHub, a Sentry),
 // saved once and granted to station kinds, the board chat and routines. The list with the
-// presets to start from (`#/connections`), and one connection as a form (`#/connections/:name`,
-// `#/connections/new?template=grafana`): how to reach it, what it offers once checked, and who
+// presets to start from (`#/settings/connections`, a page of the settings), and one
+// connection as a form (`#/settings/connections/:name`, `#/settings/connections/new?template=grafana`): how to reach it, what it offers once checked, and who
 // may use which of its tools. Its token is an org secret it names as ${NAME}.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  AppWindow,
   Bug,
   CircleAlert,
   CircleCheck,
@@ -37,16 +38,19 @@ import {
   type StationGrant,
 } from '../../api/models';
 import { formatTime } from '../../shared/lib/format';
-import { AccountMenu } from '../account/account';
 import { BackButton } from '../../shared/ui/back';
-import { EmptyState, IconButton, PageTitle, QueryView, Readable, Tag, TopBar } from '../../shared/ui/common';
+import { EmptyState, IconButton, QueryView, Readable, Tag } from '../../shared/ui/common';
 import { ConfirmDialog, Field } from '../../shared/ui/dialogs';
 import { FormGrid, FormSection, JsonFileBar, KeyValueList, MultiChips, StringList, Toggle } from '../../shared/ui/forms';
 import { useBusy, useDialog, useSession, useToast } from '../../shared/providers';
+import { ScreenFrame } from '../account/screen-frame';
 
 export const connectionsKey = (orgKey: string) => ['connections', orgKey];
 
 /** The org's connections, for the pages that pick one (a routine's form). */
+/** Where the connections live: a page of the settings. */
+export const connectionsPath = '/settings/connections';
+
 export function useConnections(orgKey: string) {
   const session = useSession();
   return useQuery({
@@ -63,6 +67,48 @@ interface Template {
   blurb: string;
   body: ConnectionBody;
 }
+
+/**
+ * The browser preset's command: Playwright's MCP server at a pinned version, a
+ * fresh in-memory profile each run, snapshots only when asked (so no page files pile up
+ * among the evidence), and its files in the job's THRUM_OUT_DIR, which the runner fills in.
+ */
+export const browserArgs = [
+  '-y',
+  '@playwright/mcp@0.0.84',
+  '--browser=chromium',
+  '--headless',
+  '--isolated',
+  '--caps=devtools',
+  '--snapshot-mode=none',
+  '--output-dir=${THRUM_OUT_DIR}',
+];
+
+/** What verify may do with the browser: look, act, screenshot and record; never run code. */
+export const browserTools = [
+  'browser_navigate',
+  'browser_navigate_back',
+  'browser_snapshot',
+  'browser_find',
+  'browser_click',
+  'browser_hover',
+  'browser_type',
+  'browser_fill_form',
+  'browser_select_option',
+  'browser_press_key',
+  'browser_handle_dialog',
+  'browser_wait_for',
+  'browser_tabs',
+  'browser_resize',
+  'browser_close',
+  'browser_console_messages',
+  'browser_network_requests',
+  'browser_network_request',
+  'browser_take_screenshot',
+  'browser_start_video',
+  'browser_stop_video',
+  'browser_video_chapter',
+];
 
 /** What a new connection can start from; every field stays editable. */
 export const templates: Template[] = [
@@ -111,6 +157,20 @@ export const templates: Template[] = [
     },
   },
   {
+    key: 'browser',
+    name: 'browser',
+    icon: AppWindow,
+    blurb: 'A headless browser on the runner (Playwright’s MCP server), for the verify station to prove a change in the web app with screenshots and recordings.',
+    body: {
+      title: 'Browser',
+      description:
+        'A headless Chromium on the runner, to use stage’s web app as a person would. Screenshots and recordings saved by their full path in THRUM_OUT_DIR are attached to your answer.',
+      template: 'browser',
+      server: { type: 'stdio', command: 'npx', args: browserArgs, env: {} },
+      grants: { stations: [{ station: 'verify', tools: browserTools }] },
+    },
+  },
+  {
     key: 'http',
     name: '',
     icon: Globe,
@@ -155,24 +215,22 @@ export function HealthTag({ c }: { c: Pick<Connection, 'health' | 'healthMessage
   );
 }
 
-export function ConnectionsScreen() {
+export function ConnectionsScreen({ embedded = false }: { embedded?: boolean }) {
   const session = useSession();
   const navigate = useNavigate();
   const org = session.org!;
   const list = useConnections(org.key);
   return (
-    <div className="page">
-      <TopBar
-        title={<PageTitle title="Connections" />}
-        actions={
-          <>
-            <IconButton icon={Plus} label="New connection" onClick={() => navigate('/connections/new')} testId="connections.new" />
-            <IconButton icon={RefreshCw} label="Refresh" onClick={() => void list.refetch()} />
-            <AccountMenu />
-          </>
-        }
-      />
-      <div className="page-body">
+    <ScreenFrame
+      embedded={embedded}
+      title="Connections"
+      actions={
+        <>
+          <IconButton icon={Plus} label="New connection" onClick={() => navigate(`${connectionsPath}/new`)} testId="connections.new" />
+          <IconButton icon={RefreshCw} label="Refresh" onClick={() => void list.refetch()} />
+        </>
+      }
+    >
         <Readable width={980}>
           <p className="muted lead">
             A connection is an MCP server the board’s agents may use: a Grafana for logs, a GitHub, a Sentry. Save it
@@ -189,7 +247,7 @@ export function ConnectionsScreen() {
                       return (
                         <Link
                           key={c.name}
-                          to={`/connections/${encodeURIComponent(c.name)}`}
+                          to={`${connectionsPath}/${encodeURIComponent(c.name)}`}
                           className="tile"
                           data-testid={`connection.${c.name}`}
                         >
@@ -223,7 +281,7 @@ export function ConnectionsScreen() {
                   {templates.map((t) => (
                     <Link
                       key={t.key}
-                      to={`/connections/new?template=${t.key}`}
+                      to={`${connectionsPath}/new?template=${t.key}`}
                       className="tile tile-add"
                       data-testid={`template.${t.key}`}
                     >
@@ -241,15 +299,15 @@ export function ConnectionsScreen() {
             )}
           </QueryView>
         </Readable>
-      </div>
-    </div>
+    </ScreenFrame>
   );
 }
 
-export function ConnectionScreen() {
+export function ConnectionScreen({ embedded = false, name: given }: { embedded?: boolean; name?: string }) {
   const session = useSession();
   const org = session.org!;
-  const { name = 'new' } = useParams();
+  const params = useParams();
+  const name = given ?? params.name ?? 'new';
   const creating = name === 'new';
   const one = useQuery({
     queryKey: ['connection', org.key, name],
@@ -257,13 +315,11 @@ export function ConnectionScreen() {
     enabled: !creating,
   });
   return (
-    <div className="page">
-      <TopBar
-        leading={<BackButton fallback="/connections" />}
-        title={<PageTitle title={creating ? 'New connection' : (one.data?.title ?? name)} />}
-        actions={<AccountMenu />}
-      />
-      <div className="page-body">
+    <ScreenFrame
+      embedded={embedded}
+      leading={<BackButton fallback={connectionsPath} />}
+      title={creating ? 'New connection' : (one.data?.title ?? name)}
+    >
         <Readable width={900}>
           {creating ? (
             <ConnectionForm orgKey={org.key} existing={null} />
@@ -271,8 +327,7 @@ export function ConnectionScreen() {
             <QueryView query={one}>{(c) => <ConnectionForm key={c.updatedAt.getTime()} orgKey={org.key} existing={c} />}</QueryView>
           )}
         </Readable>
-      </div>
-    </div>
+    </ScreenFrame>
   );
 }
 
@@ -359,7 +414,7 @@ function ConnectionForm({ orgKey, existing }: { orgKey: string; existing: Connec
       await session.request((api) => api.putConnection(orgKey, target, body));
       refresh();
       toast('Saved.');
-      if (!existing) navigate(`/connections/${encodeURIComponent(target)}`, { replace: true });
+      if (!existing) navigate(`${connectionsPath}/${encodeURIComponent(target)}`, { replace: true });
     });
   };
 
@@ -385,7 +440,7 @@ function ConnectionForm({ orgKey, existing }: { orgKey: string; existing: Connec
     await run(async () => {
       await session.request((api) => api.deleteConnection(orgKey, existing!.name));
       refresh();
-      navigate('/connections', { replace: true });
+      navigate(connectionsPath, { replace: true });
     });
   };
 
@@ -543,7 +598,7 @@ function ConnectionForm({ orgKey, existing }: { orgKey: string; existing: Connec
             ) : (
               <span className="small muted">No secret is marked for connections yet.</span>
             )}
-            <Link to="/secrets" className="small">
+            <Link to="/settings/secrets" className="small">
               Open Secrets
             </Link>
           </div>
@@ -779,7 +834,7 @@ export function StationConnections({ orgKey, station }: { orgKey: string; statio
       {(rows) =>
         rows.length === 0 ? (
           <p className="small muted" data-testid="station.connections.empty">
-            The org has no connections yet. <Link to="/connections">Add one</Link> (a Grafana, a GitHub, a Sentry), then
+            The org has no connections yet. <Link to={connectionsPath}>Add one</Link> (a Grafana, a GitHub, a Sentry), then
             grant it here.
           </p>
         ) : (

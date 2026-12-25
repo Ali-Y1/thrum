@@ -213,8 +213,9 @@ fn the_board_query_carries_only_the_filters_given_encoded() {
         label: Some(" ".to_owned()),
         kind: None,
         sort: Some("updated".to_owned()),
-        // Filtered here: `epic=` is staff only.
+        // Filtered here: `epic=` is staff only, and so is what is finished.
         epic: EpicFilter::parse("AC-25"),
+        closed: true,
     };
     assert_eq!(
         find.items_path("AC"),
@@ -274,10 +275,15 @@ fn epic_items(ac4: Option<bool>, ac6: Option<bool>) -> Vec<serde_json::Value> {
 
 #[test]
 fn members_of_an_epic_in_the_columns_stand_in_them_tagged() {
-    // No choice sent (a board from before the choice) reads as in the columns.
+    // No choice sent (an older board) reads as in the columns.
     for (ac4, ac6) in [(None, None), (Some(true), Some(true))] {
         assert_eq!(
-            super::board_text(epic_items(ac4, ac6), false, &EpicFilter::All),
+            super::board_text(
+                epic_items(ac4, ac6),
+                false,
+                &EpicFilter::All,
+                &super::View::default()
+            ),
             "## Epics (2)\n\
                  - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
                  \x20 2 cards in the columns\n\
@@ -300,7 +306,12 @@ fn members_of_an_epic_in_the_columns_stand_in_them_tagged() {
 #[test]
 fn members_of_a_grouped_epic_are_its_rows_and_absent_from_the_columns() {
     assert_eq!(
-        super::board_text(epic_items(Some(false), None), false, &EpicFilter::All),
+        super::board_text(
+            epic_items(Some(false), None),
+            false,
+            &EpicFilter::All,
+            &super::View::default()
+        ),
         "## Epics (2)\n\
              - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
              \x20 - AC-2 Filter by date [task · main] · Plan\n\
@@ -324,7 +335,8 @@ fn one_epic_shows_its_card_and_its_members_in_their_columns_untagged() {
             super::board_text(
                 epic_items(choice, Some(false)),
                 false,
-                &EpicFilter::parse("ac4")
+                &EpicFilter::parse("ac4"),
+                &super::View::default()
             ),
             "## Epics (1)\n\
                  - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
@@ -339,7 +351,12 @@ fn one_epic_shows_its_card_and_its_members_in_their_columns_untagged() {
     }
     // A key that is not an epic is not an epic's board.
     assert_eq!(
-        super::board_text(epic_items(None, None), false, &EpicFilter::parse("AC-3")),
+        super::board_text(
+            epic_items(None, None),
+            false,
+            &EpicFilter::parse("AC-3"),
+            &super::View::default()
+        ),
         "No items in AC-3.\n\n"
     );
 }
@@ -348,8 +365,108 @@ fn one_epic_shows_its_card_and_its_members_in_their_columns_untagged() {
 fn no_epic_shows_the_items_in_none_and_no_epic_cards() {
     assert_eq!(EpicFilter::parse(" None "), EpicFilter::None);
     assert_eq!(
-        super::board_text(epic_items(Some(false), None), false, &EpicFilter::None),
+        super::board_text(
+            epic_items(Some(false), None),
+            false,
+            &EpicFilter::None,
+            &super::View::default()
+        ),
         "## Plan (1)\n- AC-3 Loose one [task · main]\n\n"
+    );
+}
+
+#[test]
+fn finished_epics_and_old_closed_items_are_left_out_unless_asked() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-09T12:00:00Z")
+        .unwrap()
+        .to_utc();
+    let shown_hiding = super::View {
+        hide: Some(super::Window { days: 14, now }),
+        flat: false,
+    };
+    let mut items = epic_items(Some(false), None);
+    // AC-4 is done; its members closed 3 and 20 days ago. AC-3 closed at a time unknown.
+    items[0]["state"] = json!("done");
+    for (n, at) in [(1, "2026-11-06T12:00:00Z"), (2, "2026-10-20T12:00:00Z")] {
+        items[n]["state"] = json!("close");
+        items[n]["outcome"] = json!("done");
+        items[n]["closed_at"] = json!(at);
+    }
+    items[3]["state"] = json!("close");
+    let shown = super::board_text(items.clone(), false, &EpicFilter::All, &shown_hiding);
+    assert_eq!(
+        shown,
+        "## Epics (1)\n\
+         - AC-6 Reports [epic · main] · Open · 0 of 1 closed\n\
+         \x20 1 card in the columns\n\
+         \n\
+         ## Review (1)\n\
+         - AC-5 [AC-6] Totals [task · main]\n\
+         \n\
+         ## Close (1)\n\
+         - AC-1 [AC-4] Paginate lists [task · main]\n\
+         \n\
+         Not shown: 1 finished epic and 2 items closed over 14 days ago; --closed shows \
+         them.\n\n"
+    );
+    // The epic chosen stays, with what of it is recent.
+    let one = super::board_text(
+        items.clone(),
+        false,
+        &EpicFilter::parse("AC-4"),
+        &shown_hiding,
+    );
+    assert!(
+        one.starts_with("## Epics (1)\n- AC-4 ERP integration"),
+        "{one}"
+    );
+    assert!(one.contains("## Close (1)\n- AC-1 Paginate lists"), "{one}");
+    assert!(one.ends_with("Not shown: 1 item closed over 14 days ago; --closed shows them.\n\n"));
+    // Without a window, everything, as before.
+    assert!(
+        !super::board_text(items, false, &EpicFilter::All, &super::View::default())
+            .contains("Not shown")
+    );
+}
+
+#[test]
+fn a_flat_board_has_no_epic_cards_and_every_member_in_its_column() {
+    let flat = super::View {
+        hide: None,
+        flat: true,
+    };
+    // Whatever the reader chose per epic.
+    assert_eq!(
+        super::board_text(
+            epic_items(Some(false), None),
+            false,
+            &EpicFilter::All,
+            &flat
+        ),
+        "## Plan (2)\n\
+         - AC-2 [AC-4] Filter by date [task · main]\n\
+         - AC-3 Loose one [task · main]\n\
+         \n\
+         ## Build (1)\n\
+         - AC-1 [AC-4] Paginate lists [task · main]\n\
+         \n\
+         ## Review (1)\n\
+         - AC-5 [AC-6] Totals [task · main]\n\n"
+    );
+    // One epic chosen still shows its card.
+    let one = super::board_text(
+        epic_items(None, None),
+        false,
+        &EpicFilter::parse("AC-4"),
+        &flat,
+    );
+    assert!(
+        one.starts_with("## Epics (1)\n- AC-4 ERP integration"),
+        "{one}"
+    );
+    assert_eq!(
+        super::board_view_text(true),
+        "Flat: every member stands in its column; reach an epic with --epic.\n"
     );
 }
 
@@ -359,7 +476,7 @@ fn needs_you_keeps_the_epic_of_a_member_that_waits_and_its_place() {
     items[1]["needs_you"] = json!(true);
     items[5]["needs_you"] = json!(true);
     assert_eq!(
-        super::board_text(items, true, &EpicFilter::All),
+        super::board_text(items, true, &EpicFilter::All, &super::View::default()),
         "## Epics (2)\n\
              - AC-4 ERP integration [epic · main] · Open · 0 of 2 closed\n\
              \x20 1 card in the columns\n\
@@ -448,24 +565,27 @@ async fn all_puts_every_epic_of_the_org_in_one_request() {
 use super::*;
 
 #[test]
-fn a_chosen_file_is_the_only_place_looked_at() {
+fn the_sign_in_is_read_from_the_chosen_file_else_the_thrum_one() {
     let home = std::env::temp_dir().join(format!("thrumctl-home-{}", Uuid::new_v4()));
-    let default = Config::path_from(None, &home);
-    assert_eq!(default, home.join(".config/thrum/cli.json"));
-    std::fs::create_dir_all(default.parent().unwrap()).unwrap();
+    let own = home.join(".config/thrum/cli.json");
+    assert_eq!(Config::path_from(None, &home), own);
+    // Not signed in: it says how to.
+    let err = Config::load_from(None, &home, None).unwrap_err();
+    assert!(err.to_string().contains("run `thrumctl login`"), "{err}");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     std::fs::write(
-        &default,
+        &own,
         r#"{"server": "https://board.example", "token": "t", "email": "a@b.example"}"#,
     )
     .unwrap();
-
-    let chosen = home.join("elsewhere.json").display().to_string();
-    let err = Config::load_from(Some(chosen), &home, None).unwrap_err();
-    assert!(err.to_string().contains("run `thrumctl login`"), "{err}");
     assert_eq!(
         Config::load_from(None, &home, None).unwrap().server,
         "https://board.example"
     );
+    // A chosen file is the only place looked at.
+    let chosen = home.join("elsewhere.json").display().to_string();
+    let err = Config::load_from(Some(chosen), &home, None).unwrap_err();
+    assert!(err.to_string().contains("run `thrumctl login`"), "{err}");
     std::fs::remove_dir_all(&home).unwrap();
 }
 
@@ -532,6 +652,74 @@ fn links_and_media_types() {
         waiting_text(&reporter, false),
         Some("waits for the reporter".to_owned())
     );
+    // What needs staff outside the items, first on the board.
+    let attention = json!({
+        "runners": [{ "name": "ec2", "health": {
+            "cause": "agent_sign_in", "since": "2026-11-18T13:00:00Z",
+            "fix": "Sign Claude Code in again on runner ec2: `claude auth login` as the \
+                    runner's user; it resumes by itself." } }],
+        "waiting": [
+            { "item": { "key": "AC-195", "title": "t" }, "station": "triage", "why": "unhealthy" },
+            { "item": { "key": "AC-17.3", "title": "t" }, "station": "build", "why": "unhealthy" },
+            { "item": { "key": "AC-9", "title": "t" }, "station": "verify", "why": "no_runner" },
+        ],
+    });
+    assert_eq!(
+        attention_text(&attention),
+        "▶ runner ec2 cannot work since 2026-11-18 13:00 UTC: Claude Code could not sign in. \
+         Sign Claude Code in again on runner ec2: `claude auth login` as the runner's user; it \
+         resumes by itself.\n\
+         ▶ 2 jobs wait with no runner that may take them (their runners cannot work): AC-195 \
+         triage, AC-17.3 build\n\
+         ▶ 1 job waits with no runner that may take it (no runner carries their labels): AC-9 \
+         verify\n"
+    );
+    assert_eq!(attention_text(&json!({ "runners": [], "waiting": [] })), "");
+    // A decision the board settles says when; one it settled says so.
+    let mut d = json!({ "id": "0123456789", "station": "sort", "key": "module",
+        "question": "Which module label fits AC-1?", "status": "open", "blocking": false,
+        "other": true, "settles_at": "2026-11-21T09:00:00Z",
+        "options": [{ "label": "mod-billing", "recommended": true }, { "label": "mod-payments" }] });
+    assert!(
+        decision_line(&d).ends_with(
+            "open (the board takes the recommended option at 2026-11-21 09:00 UTC unless you \
+             answer)"
+        ),
+        "{}",
+        decision_line(&d)
+    );
+    d["status"] = json!("answered");
+    d["settles_at"] = Value::Null;
+    d["answer"] = json!({ "choice": 0, "by": { "name": null }, "settled": true });
+    assert!(
+        decision_line(&d).ends_with("answered: mod-billing, settled by the board"),
+        "{}",
+        decision_line(&d)
+    );
+    // The jobs that failed again after the board's rerun.
+    let merge = json!({ "kind": "merge", "ci_failed": ["test (ubuntu)", "lint"], "on": "staff" });
+    assert_eq!(
+        waiting_text(&merge, true),
+        Some("waits for you to merge; CI failed again: test (ubuntu), lint".to_owned())
+    );
+    assert_eq!(
+        waiting_text(&json!({ "kind": "merge", "on": "staff" }), false),
+        Some("waits for staff to merge".to_owned())
+    );
+    // The board's merge, or why it is staff's.
+    let board = json!({ "kind": "merge", "on": "staff",
+                        "board": { "merges": true, "because": "GitHub says it can be merged" } });
+    assert_eq!(
+        waiting_text(&board, true),
+        Some("the board merges this when GitHub says it can be merged".to_owned())
+    );
+    let staff = json!({ "kind": "merge", "on": "staff",
+                        "board": { "merges": false, "because": "touches 2 contract files",
+                                   "contract_files": 2 } });
+    assert_eq!(
+        waiting_text(&staff, true),
+        Some("waits for you to merge: touches 2 contract files".to_owned())
+    );
     let tester = json!({ "kind": "tester", "on": "tester" });
     assert_eq!(
         waiting_text(&tester, true),
@@ -541,6 +729,15 @@ fn links_and_media_types() {
         waiting_text(&tester, false),
         Some("waits for a tester".to_owned())
     );
+    let merge = json!({ "kind": "merge", "on": "staff" });
+    assert_eq!(
+        waiting_text(&merge, true),
+        Some("waits for you to merge".to_owned())
+    );
+    assert_eq!(
+        waiting_text(&merge, false),
+        Some("waits for staff to merge".to_owned())
+    );
     assert_eq!(
         waiting_text(&json!({ "kind": "blocked", "on": null }), true),
         None
@@ -548,4 +745,209 @@ fn links_and_media_types() {
     assert_eq!(waiting_text(&Value::Null, false), None);
     assert_eq!(needs_you_mark(&json!({ "needs_you": true })), "▶ ");
     assert_eq!(needs_you_mark(&json!({ "needs_you": false })), "");
+}
+
+#[test]
+fn a_budget_reads_as_dollars_time_and_tokens() {
+    let budget = |tokens: u64, seconds: u64, usd_micros: u64| {
+        budget_text(&json!({ "tokens": tokens, "seconds": seconds, "usd_micros": usd_micros }))
+    };
+    assert_eq!(
+        budget(4_000_000, 1_800, 3_000_000),
+        "$3.00 · 30 min · 4 000 000 tokens"
+    );
+    assert_eq!(budget(100_000, 20, 10_000), "$0.01 · 20 s · 100 000 tokens");
+    assert_eq!(
+        budget(999, 90, 0),
+        "no dollar ceiling · 1 min 30 s · 999 tokens"
+    );
+    assert_eq!(
+        budget(30_000_000, 7_200, 20_500_000),
+        "$20.50 · 120 min · 30 000 000 tokens"
+    );
+}
+
+#[test]
+fn budget_amounts_parse_or_say_why_not() {
+    assert_eq!(parse_budget_usd("10"), Ok(10_000_000));
+    assert_eq!(parse_budget_usd("$2.50"), Ok(2_500_000));
+    assert_eq!(parse_budget_usd("0"), Ok(0));
+    assert!(parse_budget_usd("default").is_err());
+    assert!(parse_budget_usd("-1").is_err());
+    assert_eq!(parse_budget_minutes("30"), Ok(30));
+    assert!(parse_budget_minutes("0").is_err());
+    assert!(parse_budget_minutes("1.5").is_err());
+    assert!(parse_budget_minutes(&u64::MAX.to_string()).is_err());
+    assert_eq!(parse_budget_tokens("4000000"), Ok(4_000_000));
+    assert_eq!(parse_budget_tokens("4_000_000"), Ok(4_000_000));
+    assert_eq!(parse_budget_tokens("4,000,000"), Ok(4_000_000));
+    assert!(parse_budget_tokens("0").is_err());
+    assert!(parse_budget_tokens("many").is_err());
+}
+
+#[test]
+fn budgets_list_every_step_and_a_change_reads_before_and_after() {
+    let step = |station: &str, usd: u64| {
+        json!({ "station": station,
+                "budget": { "tokens": 4_000_000, "seconds": 1_800, "usd_micros": usd } })
+    };
+    let workflow = json!({ "stations": {
+        "test": [step("verify", 3_000_000)],
+        "plan": [step("triage", 4_000_000), step("plan", 3_000_000)],
+    } });
+    assert_eq!(
+        budgets_text("AC", &workflow),
+        "AC's budgets, for one run of each station:\n\
+         - triage (in plan): $4.00 · 30 min · 4 000 000 tokens\n\
+         - plan (in plan): $3.00 · 30 min · 4 000 000 tokens\n\
+         - verify (in test): $3.00 · 30 min · 4 000 000 tokens\n"
+    );
+    assert_eq!(step_of("AC", &workflow, "verify").unwrap(), ("test", 0));
+    assert_eq!(step_of("AC", &workflow, "plan").unwrap(), ("plan", 1));
+    assert_eq!(
+        step_of("AC", &workflow, "sort").unwrap_err().to_string(),
+        "no column of AC's workflow runs a \"sort\" station: its stations are triage, plan, \
+         verify"
+    );
+
+    let before = step("verify", 3_000_000)["budget"].clone();
+    let after = step("verify", 10_000_000)["budget"].clone();
+    let changed = BudgetChanged {
+        column: "test".to_owned(),
+        before: before.clone(),
+        after,
+    };
+    assert_eq!(
+        budget_changed_text("AC", " Verify ", &changed),
+        "AC's verify (in test), for one run:\n\
+         - before: $3.00 · 30 min · 4 000 000 tokens\n\
+         - after: $10.00 · 30 min · 4 000 000 tokens\n"
+    );
+    let same = BudgetChanged {
+        column: "test".to_owned(),
+        before: before.clone(),
+        after: before,
+    };
+    assert_eq!(
+        budget_changed_text("AC", "verify", &same),
+        "AC's verify (in test) already has that budget; nothing changed.\n\
+         - $3.00 · 30 min · 4 000 000 tokens\n"
+    );
+}
+
+fn asked(id: &str, question: &str, status: &str, options: serde_json::Value) -> Value {
+    json!({ "id": id, "key": id, "station": "triage", "question": question,
+            "options": options, "other": true, "blocking": true, "status": status })
+}
+
+#[test]
+fn the_recommended_option_of_each_open_decision_is_found() {
+    let item = json!({ "decisions": [
+        asked("d-1", " Is it a bug? ", "open", json!([
+            { "label": "A bug", "effect": " Goes to Plan as a bug. ", "recommended": true },
+            { "label": "A feature", "effect": null, "recommended": false },
+        ])),
+        asked("d-2", "Which space?", "open", json!([
+            { "label": "Skyla" }, { "label": "Internal", "recommended": false },
+        ])),
+        asked("d-3", "Which module?", "open", json!([
+            { "label": "Invoices" }, { "label": "Reports", "effect": "", "recommended": true },
+        ])),
+        asked("d-4", "Already settled?", "answered", json!([
+            { "label": "Yes", "recommended": true },
+        ])),
+        asked("d-5", "Dropped?", "dropped", json!([{ "label": "Yes", "recommended": true }])),
+    ] });
+    let (with, without) = recommended_of(&item);
+    assert_eq!(
+        with,
+        vec![
+            RecommendedAnswer {
+                id: "d-1".to_owned(),
+                question: "Is it a bug?".to_owned(),
+                choice: 0,
+                label: "A bug".to_owned(),
+                effect: Some("Goes to Plan as a bug.".to_owned()),
+            },
+            RecommendedAnswer {
+                id: "d-3".to_owned(),
+                question: "Which module?".to_owned(),
+                choice: 1,
+                label: "Reports".to_owned(),
+                effect: None,
+            },
+        ]
+    );
+    assert_eq!(without.len(), 1);
+    assert_eq!(without[0]["id"], "d-2");
+    assert_eq!(recommended_of(&json!({})), (vec![], vec![]));
+}
+
+#[test]
+fn taking_the_recommended_reads_as_each_question_and_its_option() {
+    let taken = vec![
+        RecommendedAnswer {
+            id: "d-1".to_owned(),
+            question: "Is it a bug?".to_owned(),
+            choice: 0,
+            label: "A bug".to_owned(),
+            effect: Some("Goes to Plan as a bug.".to_owned()),
+        },
+        RecommendedAnswer {
+            id: "d-3".to_owned(),
+            question: "Which module?".to_owned(),
+            choice: 1,
+            label: "Reports".to_owned(),
+            effect: None,
+        },
+    ];
+    let left = vec![asked(
+        "d-2",
+        "Which space?",
+        "open",
+        json!([{ "label": "Skyla" }, { "label": "Internal" }]),
+    )];
+    let dry = Recommended {
+        taken: taken.clone(),
+        left: left.clone(),
+        gone: Vec::new(),
+        item: json!({}),
+    };
+    assert_eq!(
+        recommended_text("AC-7", &dry, true),
+        "AC-7: would take the recommended option of 2 decisions (a dry run: nothing \
+         answered):\n\
+         - Is it a bug? → A bug\n  Goes to Plan as a bug.\n\
+         - Which module? → Reports\n\
+         Left open, no option is recommended:\n\
+         - triage [d-2 · d-2] Which space? — 1. Skyla · 2. Internal · or your own · open \
+         (holds the item)\n"
+    );
+    let done = Recommended {
+        taken: taken[..1].to_vec(),
+        left,
+        gone: taken[1..].to_vec(),
+        item: json!({ "decisions_open": 1, "jobs": [{ "station": "triage" }] }),
+    };
+    assert_eq!(
+        recommended_text("AC-7", &done, false),
+        "AC-7: took the recommended option of 1 decision:\n\
+         - Is it a bug? → A bug\n  Goes to Plan as a bug.\n\
+         No longer open when their turn came, not answered:\n\
+         - Which module?\n\
+         Left open, no option is recommended:\n\
+         - triage [d-2 · d-2] Which space? — 1. Skyla · 2. Internal · or your own · open \
+         (holds the item)\n\
+         AC-7 has 1 open decision(s) left.\n\
+         Queued: triage.\n"
+    );
+    let none = Recommended::default();
+    assert_eq!(
+        recommended_text("AC-7", &none, false),
+        "AC-7 has no open decision with a recommended option; nothing answered.\n"
+    );
+    assert_eq!(
+        recommended_text("AC-7", &none, true),
+        "AC-7 has no open decision with a recommended option; nothing to answer.\n"
+    );
 }

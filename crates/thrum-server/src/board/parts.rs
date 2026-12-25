@@ -82,8 +82,17 @@ pub struct WaitRow {
     pub branch: Option<String>,
     /// Both are parts of one item that change one repository.
     pub same_repository: bool,
-    /// The blocker's build passed.
+    /// The blocker's build passed, or it was filed with its pull request built elsewhere.
     pub built: bool,
+    /// Who made the link: `staff` or `agent`; `None` for one the board made when a
+    /// spec's parts were filed.
+    pub set_by: Option<String>,
+    /// The person's name, for a link staff made.
+    pub set_by_name: Option<String>,
+    /// The station whose passing artifact declared it, for a link an agent made.
+    pub station: Option<String>,
+    /// Why, in the station's words.
+    pub reason: Option<String>,
 }
 
 impl WaitRow {
@@ -125,8 +134,12 @@ const WAIT_COLUMNS: &str = "b.blocker_id, i.key, i.title, i.state, i.outcome, b.
      i.parent_id AS blocker_parent, i.branch, \
      (i.parent_id IS NOT NULL AND i.parent_id = w.parent_id \
       AND i.part ->> 'repository' = w.part ->> 'repository') AS same_repository, \
-     EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id AND a.station = 'build' \
-             AND a.verdict = 'pass') AS built";
+     (EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id AND a.station = 'build' \
+              AND a.verdict = 'pass') \
+      OR EXISTS (SELECT 1 FROM events e WHERE e.item_id = i.id AND e.kind = 'filed' \
+                 AND e.data ? 'pull_request')) AS built, \
+     b.set_by, (SELECT u.name FROM users u WHERE u.id = b.set_by_user) AS set_by_name, \
+     b.station, b.reason";
 
 /// What `item_id` waits for, in the order the links were made.
 pub async fn waits(conn: &mut PgConnection, item_id: Uuid) -> AppResult<Vec<WaitRow>> {
@@ -138,7 +151,26 @@ pub async fn waits(conn: &mut PgConnection, item_id: Uuid) -> AppResult<Vec<Wait
     Ok(sqlx::query_as(&sql).bind(item_id).fetch_all(conn).await?)
 }
 
-/// Why `item_id`'s build may not start yet, or `None` when nothing holds it.
+/// What `item_id`'s item waits for, when it is a part: the build of a split item runs on its
+/// parts, so a link on the item holds each part's build too. With the item's key.
+pub async fn inherited_waits(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+) -> AppResult<Option<(String, Vec<WaitRow>)>> {
+    let parent: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.key FROM items i JOIN items p ON p.id = i.parent_id WHERE i.id = $1",
+    )
+    .bind(item_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match parent {
+        Some((parent_id, key)) => Ok(Some((key, waits(conn, parent_id).await?))),
+        None => Ok(None),
+    }
+}
+
+/// Why `item_id`'s build may not start yet, or `None` when nothing holds it: its own links,
+/// and for a part those of its item.
 pub async fn held_by(conn: &mut PgConnection, item_id: Uuid) -> AppResult<Option<String>> {
     let mut open = Vec::new();
     for w in waits(conn, item_id).await? {
@@ -146,6 +178,16 @@ pub async fn held_by(conn: &mut PgConnection, item_id: Uuid) -> AppResult<Option
             match w.until()? {
                 WaitFor::Stack => open.push(format!("{}'s build (it is {})", w.key, w.state)),
                 until => open.push(format!("{} to be {until} (it is {})", w.key, w.state)),
+            }
+        }
+    }
+    if let Some((parent, inherited)) = inherited_waits(conn, item_id).await? {
+        for w in inherited {
+            if !w.reached()? {
+                open.push(format!(
+                    "{} to be {} (it is {}), as its item {parent} does",
+                    w.key, w.until, w.state
+                ));
             }
         }
     }
@@ -199,10 +241,20 @@ async fn reaches(conn: &mut PgConnection, from: Uuid, target: Uuid) -> AppResult
     Ok(found)
 }
 
-/// Staff link two items: `item` waits until `blocker` gets to `until`, or builds on it (a
-/// `stack`, between parts of one item). A link already there takes the new kind. A queued
-/// build of `item` that no one took yet is cancelled while the link holds it; one already
-/// running finishes. A link that no longer holds it lets its build start.
+/// A station's passing artifact that declared a link: which station, which artifact,
+/// and why in its words.
+#[derive(Debug, Clone, Copy)]
+pub struct Declared<'a> {
+    pub station: StationKind,
+    pub artifact_id: Uuid,
+    pub reason: &'a str,
+}
+
+/// Staff link two items, or a plan or spec declares the link (`declared`): `item`
+/// waits until `blocker` gets to `until`, or builds on it (a `stack`, between parts of one
+/// item). A link already there takes the new kind, and whoever sets it now. A queued build of
+/// `item`, or of one of its parts, that no one took yet is cancelled while the link holds it;
+/// one already running finishes. A link that no longer holds it lets its build start.
 pub async fn block(
     conn: &mut PgConnection,
     org: &OrgRow,
@@ -210,6 +262,7 @@ pub async fn block(
     blocker: &ItemRow,
     until: WaitFor,
     actor: Actor,
+    declared: Option<Declared<'_>>,
 ) -> AppResult<()> {
     let refuse = |why: String| Err(AppError::invalid(why, Vec::new()));
     // Blockers order an epic's members; an epic itself builds nothing.
@@ -263,34 +316,54 @@ pub async fn block(
             blocker.key, item.key
         ));
     }
+    // Who set it: a person, or the agent of the station that declared it.
+    let set_by = match (actor.kind, declared) {
+        (_, Some(_)) => Some("agent"),
+        (kind, None) if kind.is_person() => Some("staff"),
+        _ => None,
+    };
     sqlx::query(
-        "INSERT INTO item_blockers (item_id, blocker_id, until) VALUES ($1, $2, $3) \
-         ON CONFLICT (item_id, blocker_id) DO UPDATE SET until = EXCLUDED.until",
+        "INSERT INTO item_blockers \
+             (item_id, blocker_id, until, set_by, set_by_user, station, artifact_id, reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+         ON CONFLICT (item_id, blocker_id) DO UPDATE SET until = EXCLUDED.until, \
+             set_by = EXCLUDED.set_by, set_by_user = EXCLUDED.set_by_user, \
+             station = EXCLUDED.station, artifact_id = EXCLUDED.artifact_id, \
+             reason = EXCLUDED.reason",
     )
     .bind(item.id)
     .bind(blocker.id)
     .bind(until.as_str())
+    .bind(set_by)
+    .bind(actor.user_id)
+    .bind(declared.map(|d| d.station.as_str()))
+    .bind(declared.map(|d| d.artifact_id))
+    .bind(declared.map(|d| d.reason.trim()))
     .execute(&mut *conn)
     .await?;
-    engine::event(
-        conn,
-        item.id,
-        "blocked",
-        actor,
-        json!({ "by": blocker.key, "until": until }),
-    )
-    .await?;
-    if held_by(conn, item.id).await?.is_some() {
-        sqlx::query(
-            "UPDATE jobs SET status = 'cancelled', token_hash = NULL, finished_at = now() \
-             WHERE item_id = $1 AND station = $2 AND status = 'queued'",
-        )
-        .bind(item.id)
-        .bind(StationKind::Build.as_str())
-        .execute(&mut *conn)
-        .await?;
-    } else {
-        start_if_ready(conn, org, item.id).await?;
+    let mut data = json!({ "by": blocker.key, "until": until });
+    if let Some(d) = declared {
+        data["station"] = json!(d.station);
+        data["artifact_id"] = json!(d.artifact_id);
+        data["reason"] = json!(d.reason.trim());
+    }
+    engine::event(conn, item.id, "blocked", actor, data).await?;
+    // The build runs on the item, or on its parts when it is split.
+    let mut builds = vec![item.id];
+    builds.extend(parts_of(conn, item.id).await?.iter().map(|p| p.id));
+    for id in builds {
+        if held_by(conn, id).await?.is_some() {
+            sqlx::query(
+                "UPDATE jobs SET status = 'cancelled', token_hash = NULL, finished_at = now() \
+                 WHERE item_id = $1 AND station = $2 AND status = 'queued'",
+            )
+            .bind(id)
+            .bind(StationKind::Build.as_str())
+            .execute(&mut *conn)
+            .await?;
+        } else {
+            start_if_ready(conn, org, id).await?;
+        }
     }
     Ok(())
 }
@@ -337,7 +410,111 @@ pub async fn unblock(
         json!({ "by": blocker.key, "reason": reason }),
     )
     .await?;
-    start_if_ready(conn, org, item.id).await?;
+    start_waiting(conn, org, item.id).await?;
+    Ok(())
+}
+
+/// A link that held `item_id` is gone or met: its build starts when nothing else holds it, and
+/// so do the builds of its parts, which waited with it.
+async fn start_waiting(conn: &mut PgConnection, org: &OrgRow, item_id: Uuid) -> AppResult<()> {
+    start_if_ready(conn, org, item_id).await?;
+    for part in parts_of(conn, item_id).await? {
+        start_if_ready(conn, org, part.id).await?;
+    }
+    Ok(())
+}
+
+/// A passing plan or spec says what its item's build waits for: the board applies
+/// each wait as a link the agent set, in the artifact's transaction. One it cannot apply (no
+/// such item in the org, an epic, the item's own part or parent, two items that would wait for
+/// each other) is said on the timeline (`wait_refused`) and never refuses the artifact. The
+/// station's waits are its own: one an earlier run of it declared and this run no longer names
+/// is dropped; a link staff made or changed is never touched.
+pub async fn declare_waits(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    item: &ItemRow,
+    artifact: &Artifact,
+) -> AppResult<()> {
+    if !artifact.may_declare_waits() {
+        return Ok(());
+    }
+    let station = artifact.station.kind;
+    let mut named = Vec::new();
+    for w in &artifact.waits_for {
+        let key = w.key.to_string();
+        let until = WaitFor::from(w.until);
+        let blocker = db::item_by_key(conn, &key, false)
+            .await?
+            .filter(|b| b.org_id == item.org_id);
+        let refused = match blocker {
+            None => Some(format!("no item {key} in this org")),
+            Some(blocker) => {
+                named.push(blocker.id);
+                let declared = Declared {
+                    station,
+                    artifact_id: artifact.id,
+                    reason: &w.reason,
+                };
+                let applied = block(
+                    conn,
+                    org,
+                    item,
+                    &blocker,
+                    until,
+                    Actor::agent(),
+                    Some(declared),
+                )
+                .await;
+                match applied {
+                    Ok(()) => None,
+                    // What `block` refuses of a link, it refuses before it writes anything.
+                    Err(e) if e.kind == crate::error::ErrorKind::Invalid => Some(e.message),
+                    Err(e) => return Err(e),
+                }
+            }
+        };
+        if let Some(why) = refused {
+            engine::system_event(
+                conn,
+                item.id,
+                "wait_refused",
+                json!({
+                    "by": key, "until": until, "station": station,
+                    "artifact_id": artifact.id, "reason": w.reason.trim(), "why": why,
+                }),
+            )
+            .await?;
+        }
+    }
+    // What this station declared before and no longer names.
+    let stale: Vec<(Uuid, String)> = sqlx::query_as(
+        "DELETE FROM item_blockers b USING items i \
+         WHERE b.item_id = $1 AND b.set_by = 'agent' AND b.station = $2 \
+           AND NOT (b.blocker_id = ANY($3)) AND i.id = b.blocker_id \
+         RETURNING b.blocker_id, i.key",
+    )
+    .bind(item.id)
+    .bind(station.as_str())
+    .bind(&named)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (_, key) in &stale {
+        engine::event(
+            conn,
+            item.id,
+            "unblocked",
+            Actor::agent(),
+            json!({
+                "by": key, "station": station, "artifact_id": artifact.id,
+                "reason": format!("the {station} no longer names it"),
+            }),
+        )
+        .await?;
+    }
+    if !stale.is_empty() {
+        start_waiting(conn, org, item.id).await?;
+    }
     Ok(())
 }
 
@@ -390,7 +567,7 @@ pub async fn built(conn: &mut PgConnection, org: &OrgRow, item_id: Uuid) -> AppR
             .fetch_all(&mut *conn)
             .await?;
     for d in dependents {
-        start_if_ready(conn, org, d).await?;
+        start_waiting(conn, org, d).await?;
     }
     Ok(())
 }
@@ -525,6 +702,7 @@ impl NewPart {
 /// File `plans` as parts of `parent`, numbered after the `existing` parts it has and keyed
 /// by it (`AC-11.1`), and link each to the parts it waits for. Each part's build starts from
 /// the thinking `spec_id` asked for it. Starts nothing.
+#[allow(clippy::too_many_arguments)]
 async fn file_parts(
     conn: &mut PgConnection,
     org: &OrgRow,
@@ -533,6 +711,7 @@ async fn file_parts(
     existing: &[ItemRow],
     spec_id: Option<Uuid>,
     actor: Actor,
+    built: &[BuiltElsewhere],
 ) -> AppResult<Vec<ItemRow>> {
     if parent.is_part() {
         return Err(AppError::invalid(
@@ -614,6 +793,7 @@ async fn file_parts(
     for (i, plan) in plans.iter().enumerate() {
         let number = first + i as u32 + 1;
         let id = Uuid::new_v4();
+        let elsewhere = built.get(i);
         let key = parse_key(&parent.key)?
             .part_key(number)
             .map_err(|e| AppError::internal(format!("part key: {e}")))?
@@ -623,6 +803,14 @@ async fn file_parts(
             repository: plan.repository.trim().to_owned(),
             tasks: plan.tasks.trim().to_owned(),
         };
+        // A part built elsewhere stands in Review with its pull request, on its branch.
+        let state = match elsewhere {
+            Some(_) => State::Review,
+            None => State::Build,
+        };
+        let branch = elsewhere
+            .and_then(|b| b.head.clone())
+            .unwrap_or_else(|| branch_of_key(&key));
         sqlx::query(
             "INSERT INTO items (id, org_id, number, key, project_id, space_id, reporter_id, kind, title, body, \
                                 state, contract, approved, parent_id, part, branch) \
@@ -642,24 +830,25 @@ async fn file_parts(
             part.repository,
             part.tasks
         ))
-        .bind(State::Build.as_str())
+        .bind(state.as_str())
         .bind(parent.contract.as_ref())
         .bind(&parent.approved)
         .bind(parent.id)
         .bind(Json(&part))
-        .bind(branch_of_key(&key))
+        .bind(branch)
         .execute(&mut *conn)
         .await?;
         crate::board::thinking::inherit_build(conn, parent, id, plan.thinking.as_ref(), spec_id)
             .await?;
-        engine::event(
-            conn,
-            id,
-            "filed",
-            actor,
-            json!({ "state": State::Build, "part_of": parent.key, "number": number }),
-        )
-        .await?;
+        let mut data = json!({ "state": state, "part_of": parent.key, "number": number });
+        if let Some(b) = elsewhere {
+            engine::link(conn, id, LinkKind::PullRequest, &b.url, None).await?;
+            data["pull_request"] = json!(b.url);
+            if b.draft {
+                data["drafts"] = json!([b.url]);
+            }
+        }
+        engine::event(conn, id, "filed", actor, data).await?;
         by_number.insert(number, (id, key, part.repository.clone()));
         filed.push(id);
     }
@@ -744,7 +933,17 @@ pub async fn split_from_spec(
     if spec.parts.is_empty() || spec.verdict != Verdict::Pass {
         return Ok(false);
     }
-    let parts = file_parts(conn, org, &item, &spec.parts, &[], Some(spec.id), actor).await?;
+    let parts = file_parts(
+        conn,
+        org,
+        &item,
+        &spec.parts,
+        &[],
+        Some(spec.id),
+        actor,
+        &[],
+    )
+    .await?;
     cancel_parent_runs(conn, item.id).await?;
     for p in &parts {
         start_if_ready(conn, org, p.id).await?;
@@ -794,7 +993,7 @@ pub async fn split_by_hand(
     }
     let existing = parts_of(conn, item.id).await?;
     let plans: Vec<PartPlan> = parts.iter().map(NewPart::plan).collect();
-    let filed = file_parts(conn, org, item, &plans, &existing, None, actor).await?;
+    let filed = file_parts(conn, org, item, &plans, &existing, None, actor, &[]).await?;
     cancel_parent_runs(conn, item.id).await?;
     for (new, row) in parts.iter().zip(&filed) {
         let Some(url) = new.pull_request.as_deref().map(str::trim) else {
@@ -820,6 +1019,39 @@ pub async fn split_by_hand(
     Ok(rows)
 }
 
+/// A part's pull request, built outside the board.
+#[derive(Debug, Clone)]
+pub struct BuiltElsewhere {
+    pub url: String,
+    /// Its branch, when the board read it on GitHub.
+    pub head: Option<String>,
+    /// GitHub said it is a draft: it holds the part's check until it is ready.
+    pub draft: bool,
+}
+
+/// Staff moved `parent`, whose work was built in a session of their own, into Review naming
+/// several pull requests: file one part per pull request, `plans[i]` taking
+/// `built[i]`, each standing in Review on its pull request's branch. Starts nothing; the move
+/// takes the parent to Build and starts the parts' checks.
+pub async fn split_built_elsewhere(
+    conn: &mut PgConnection,
+    org: &OrgRow,
+    parent: &ItemRow,
+    plans: &[PartPlan],
+    built: &[BuiltElsewhere],
+    actor: Actor,
+) -> AppResult<Vec<ItemRow>> {
+    if has_parts(conn, parent.id).await? {
+        return Err(AppError::invalid(
+            format!("{} has parts already", parent.key),
+            Vec::new(),
+        ));
+    }
+    let filed = file_parts(conn, org, parent, plans, &[], None, actor, built).await?;
+    cancel_parent_runs(conn, parent.id).await?;
+    Ok(filed)
+}
+
 // ---------------------------------------------------------------------------------------
 // Following
 
@@ -839,7 +1071,7 @@ pub async fn settle(conn: &mut PgConnection, org: &OrgRow, moved: Uuid) -> AppRe
                 .fetch_all(&mut *conn)
                 .await?;
         for d in dependents {
-            start_if_ready(conn, org, d).await?;
+            start_waiting(conn, org, d).await?;
         }
         let item = db::item_by_id(conn, id, false).await?;
         if let Some(parent_id) = item.parent_id {
@@ -881,6 +1113,7 @@ async fn follow(
     let from: State = item.column()?;
     sqlx::query(
         "UPDATE items SET state = $2, outcome = $3, updated_at = now(), \
+         closed_at = CASE WHEN $2 = 'close' THEN coalesce(closed_at, now()) END, \
          behind = behind AND $2 NOT IN ('test', 'ship', 'close') WHERE id = $1",
     )
     .bind(item.id)
@@ -889,6 +1122,7 @@ async fn follow(
     .execute(&mut *conn)
     .await?;
     engine::cancel_column_runs(conn, item.id, from).await?;
+    crate::board::decisions::left_column(conn, org, item.id, from, to.state).await?;
     if to.is_done() {
         crate::triage::examples::confirm(conn, item.id).await?;
         sqlx::query(

@@ -1,4 +1,4 @@
-import { type Json, bool, int, intOrNull, list, missing, obj, objOrNull, str, strOrNull, strings, time, timeOrNull } from './decode';
+import { type Json, bool, int, intOrNull, list, missing, obj, objOrNull, str, strings, strOrNull, time, timeOrNull } from './decode';
 import { humanize, stateLabel } from './lifecycle';
 
 // ---- Board chat ------------------------------------------------------
@@ -161,7 +161,7 @@ const decodeBefore = (j: Json | null): ChatProposalBefore | null =>
       };
 
 /** Ids are opaque: a number on the wire is read as its digits. */
-const idOf = (j: Json, key: string, type: string): string => {
+export const idOf = (j: Json, key: string, type: string): string => {
   const v = j[key];
   if (typeof v === 'string' && v) return v;
   if (typeof v === 'number') return String(v);

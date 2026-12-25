@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "feature-results/v1",
+  "description": "What a verify run proved (`feature-results/v1`).",
+  "type": "object",
+  "properties": {
+    "features": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FeatureResult"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FeatureNote"
+      }
+    },
+    "schema": {
+      "$ref": "#/$defs/FeatureResultsSchema"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "features"
+  ],
+  "$defs": {
+    "FeatureNote": {
+      "description": "A gotcha or a drift a run proposes for a feature's file.",
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NoteKind"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "feature",
+        "kind",
+        "text"
+      ]
+    },
+    "FeatureResult": {
+      "description": "One feature's results.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The feature's slug.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "Its repository's name, as the job names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sub_features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SubFeatureResult"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sub_features"
+      ]
+    },
+    "FeatureResultsSchema": {
+      "description": "The format: `feature-results/v1`.",
+      "type": "string",
+      "enum": [
+        "feature-results/v1"
+      ]
+    },
+    "NoteKind": {
+      "description": "What a note proposes.",
+      "oneOf": [
+        {
+          "description": "A trap that can waste or invalidate a run, for the file's `Gotchas`.",
+          "type": "string",
+          "const": "gotcha"
+        },
+        {
+          "description": "The file no longer says what the app does: a label, a route, a step.",
+          "type": "string",
+          "const": "drift"
+        }
+      ]
+    },
+    "SubFeatureResult": {
+      "description": "One sub-feature's result.",
+      "type": "object",
+      "properties": {
+        "entry_points": {
+          "description": "The entry points it was driven through, as the feature's file names them. A proof\nthrough one does not count for another.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "description": "The run's files that show it: screenshots, recordings, snapshots, by file name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why: what failed, or the unmet precondition and the route tried, or why it was not run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requests": {
+          "description": "The request ids of the calls that show it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "second_view": {
+          "description": "The read-only second view of what it changed: where, and what it showed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/SubFeatureStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status"
+      ]
+    },
+    "SubFeatureStatus": {
+      "description": "What a run found of one sub-feature.",
+      "oneOf": [
+        {
+          "description": "Driven through every entry point, with evidence that it works.",
+          "type": "string",
+          "const": "proved"
+        },
+        {
+          "description": "Driven, and it does not work: what a person saw.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "It could not be reached: the unmet precondition and the route tried.",
+          "type": "string",
+          "const": "unreachable"
+        },
+        {
+          "description": "Not driven.",
+          "type": "string",
+          "const": "not_run"
+        }
+      ]
+    }
+  }
+}

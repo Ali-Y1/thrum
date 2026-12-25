@@ -133,17 +133,27 @@ export function Toggle({
   checked,
   onChange,
   helper,
+  disabled,
   testId,
 }: {
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   helper?: string;
+  /** While its change is being saved. */
+  disabled?: boolean;
   testId?: string;
 }) {
   return (
     <label className="toggle">
-      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        data-testid={testId}
+      />
       <span className="toggle-track" aria-hidden />
       <span className="toggle-text">
         <span>{label}</span>

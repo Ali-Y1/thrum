@@ -21,6 +21,8 @@ function part(key: string, number: number, o: { after?: string[]; waits?: PartWa
     base: null,
     behind: false,
     pullRequest: null,
+    waiting: null,
+    needsYou: false,
   };
 }
 
@@ -92,7 +94,7 @@ describe("a part's tag and title", () => {
     expect(repoShortName(api, [api, web])).toBe('api');
     expect(repoShortName(web, [api, web])).toBe('web');
     expect(repoShortName(api, [api])).toBe('acme-api');
-    expect(repoShortName({ title: 'x', repository: 'thrum' }, [{ repository: 'thrum' }, { repository: 'homelab' }])).toBe('thrum');
+    expect(repoShortName({ title: 'x', repository: 'thrum' }, [{ repository: 'thrum' }, { repository: 'infra' }])).toBe('thrum');
   });
 
   it('puts the stack place before the name', () => {

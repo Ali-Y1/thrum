@@ -59,13 +59,13 @@ pub(crate) async fn run(
         Ok(p) => p,
         Err(e) => return (Some(format!("the routine's payload does not read: {e}")), 0),
     };
-    let config = match mcp_config(&leased.connections) {
-        Ok(c) => c,
-        Err(e) => return (Some(e), 0),
-    };
     let dir = match std::path::absolute(&cfg.work_dir) {
         Ok(work) => work.join(format!("routine-{}", task.id)),
         Err(e) => return (Some(format!("no work directory: {e}")), 0),
+    };
+    let config = match mcp_config(&leased.connections, &dir) {
+        Ok(c) => c,
+        Err(e) => return (Some(e), 0),
     };
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         return (Some(format!("could not make the run's directory: {e}")), 0);
@@ -100,12 +100,15 @@ async fn answer(
     });
     let session = Uuid::new_v4().to_string();
     let first = Turn {
-        prompt: format!("{}{}", prompt(payload), leased.connections.prompt()),
+        prompt: format!("{}{}", prompt(payload), leased.connections.prompt(None)),
         max_turns: payload.max_turns.max(1),
         budget,
         start: Start::Fresh(&session),
     };
     let (text, mut cost, session) = run_once(cfg, leased, dir, mcp, &first, timeout).await;
+    if let Err(e) = &text {
+        crate::run::note_trouble(cfg, e, &leased.connections.env).await;
+    }
     let mut parsed = text.and_then(|t| parse(&t));
     // Asked once more, in the same session, for the JSON only.
     if let (Err(why), Some(session)) = (&parsed, &session) {
@@ -119,6 +122,9 @@ async fn answer(
                 start: Start::Resume(session),
             };
             let (text, spent, _) = run_once(cfg, leased, dir, mcp, &again, timeout).await;
+            if let Err(e) = &text {
+                crate::run::note_trouble(cfg, e, &leased.connections.env).await;
+            }
             cost += spent;
             parsed = text.and_then(|t| parse(&t));
         }
@@ -186,7 +192,7 @@ async fn run_once(
     .await;
     let f = match finished {
         Ok(f) => f,
-        Err(reason) => return (Err(reason), 0, None),
+        Err(e) => return (Err(e.reason), 0, None),
     };
     match cfg.agent.format {
         // A run stopped at its budget or step limit still reports its cost.
@@ -260,12 +266,13 @@ fn claude_args(
     args
 }
 
-/// The run's MCP config: the connections the lease brought, every `${NAME}` filled.
-fn mcp_config(connections: &Connections) -> Result<Value, String> {
+/// The run's MCP config: the connections the lease brought, every `${NAME}` filled; a
+/// routine attaches no file, so `${THRUM_OUT_DIR}` is its own directory, removed with it.
+fn mcp_config(connections: &Connections, dir: &Path) -> Result<Value, String> {
     if connections.is_empty() {
         return Err("the lease brought no connection".to_owned());
     }
-    connections.config(None)
+    connections.config(None, dir)
 }
 
 /// The prompt: the routine's instructions, what it found before, and the answer it ends with.
@@ -423,7 +430,7 @@ mod tests {
     #[test]
     fn a_run_needs_its_connections() {
         assert_eq!(
-            mcp_config(&Connections::default()),
+            mcp_config(&Connections::default(), Path::new("/work/routine-1")),
             Err("the lease brought no connection".to_owned())
         );
     }

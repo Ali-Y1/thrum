@@ -26,16 +26,18 @@ pub async fn project_of_job(
     .await
 }
 
+/// Extend a job's lease; the seconds it now holds, its item and the session that claimed it.
 pub async fn extend_lease(
     conn: impl sqlx::PgExecutor<'_>,
     job_id: Uuid,
     lease_seconds: f64,
     claim_seconds: f64,
-) -> sqlx::Result<f64> {
-    sqlx::query_scalar(
+) -> sqlx::Result<(f64, Uuid, Option<Uuid>)> {
+    sqlx::query_as(
         "UPDATE jobs SET lease_expires_at = now() + make_interval(secs => \
            CASE WHEN claimed_by IS NULL THEN $2 ELSE $3 END) \
-         WHERE id = $1 RETURNING CASE WHEN claimed_by IS NULL THEN $2 ELSE $3 END",
+         WHERE id = $1 RETURNING CASE WHEN claimed_by IS NULL THEN $2 ELSE $3 END, item_id, \
+           claimed_by",
     )
     .bind(job_id)
     .bind(lease_seconds)

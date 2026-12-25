@@ -1,7 +1,7 @@
 {
   "name": "thrum",
-  "version": "0.25.0",
-  "description": "Drive the thrum board from Claude Code: /board, /item, /build AC-1 (the build station, here, without a runner), /station AC-1 plan, /approve, /sendback, /decide, /epic, /new (file an item), /say, /followup (report a problem with a shipped item). Needs thrumctl on PATH and `thrumctl login` once.",
+  "version": "0.42.2",
+  "description": "Drive the thrum board from Claude Code: /board, /item, /build AC-1 (the build station, here, without a runner), /station AC-1 plan, /approve, /sendback, /decide, /epic, /new (file an item), /say, /followup (report a problem with a shipped item), /local (work here while the board follows: the item driven from this session, its stations answered here). Needs thrumctl on PATH and `thrumctl login` once.",
   "author": { "name": "Ali Youssef" },
   "license": "Apache-2.0"
 }

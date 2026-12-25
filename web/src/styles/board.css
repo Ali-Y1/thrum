@@ -35,6 +35,8 @@
 .column {
   flex: 1 0 264px;
   max-width: 400px;
+  /* Every column the same width: a long text on one card (an epic's title) does not widen it. */
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -111,7 +113,9 @@
   color: var(--on-surface-variant);
   cursor: default;
 }
-.epic-tag {
+/* Named with `.label-button`, whose `all: unset` further down would otherwise drop these: a
+   long epic title then ran past its card, and the column scrolled sideways. */
+.label-button.epic-tag {
   align-self: flex-start;
   max-width: 100%;
 }

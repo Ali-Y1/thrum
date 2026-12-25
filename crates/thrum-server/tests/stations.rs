@@ -402,7 +402,7 @@ async fn runners_take_only_jobs_their_labels_cover(pool: PgPool) {
         .iter()
         .map(|m| m["to"].as_str().unwrap())
         .collect();
-    assert_eq!(moves, ["build", "test", "close"]);
+    assert_eq!(moves, ["build", "test", "close", "ship"]);
 
     assert!(
         lease(&app, &p.runner).await.is_none(),

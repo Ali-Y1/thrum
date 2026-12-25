@@ -26,7 +26,9 @@ pub(super) fn label(state: &str) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn working(jobs: &Value) -> Option<String> {
+/// What runs on an item, from its `jobs`; a queued job of an item `driven` from a person's
+/// session waits for that session, not for a runner.
+pub(super) fn working(jobs: &Value, driven: Option<&str>) -> Option<String> {
     let jobs = jobs.as_array()?;
     let job = jobs
         .iter()
@@ -40,6 +42,8 @@ pub(super) fn working(jobs: &Value) -> Option<String> {
             (_, Some(who)) => format!("{station} running on {who}"),
             _ => format!("{station} running"),
         }
+    } else if let Some(who) = driven {
+        format!("{station} waiting for {who}'s session")
     } else {
         format!("{station} waiting for a runner")
     })
@@ -56,9 +60,20 @@ pub struct Find {
     pub kind: Option<String>,
     pub sort: Option<String>,
     pub epic: EpicFilter,
+    /// Every finished epic and every closed item, however long ago it closed.
+    pub closed: bool,
 }
 
 impl Find {
+    /// Whether it narrows the board to some of its items: an epic, words, a priority, a label
+    /// or a kind. The org's own lines are left out then.
+    fn narrows(&self) -> bool {
+        self.epic != EpicFilter::All
+            || [&self.q, &self.priority, &self.label, &self.kind]
+                .iter()
+                .any(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()))
+    }
+
     /// `/orgs/{key}/items` with the filters as an encoded query.
     pub(super) fn items_path(&self, key: &str) -> String {
         let mut url = reqwest::Url::parse("http://board/").expect("a fixed URL");
@@ -109,7 +124,9 @@ impl EpicFilter {
 /// The board as text: every org you belong to (or one), its items by state. An item that
 /// waits for you is marked `▶`; with `needs_you` only those are listed, under their
 /// epic when they have one. `find` searches, filters and orders the list; its
-/// `epic` names the org when none is given.
+/// `epic` names the org when none is given. Finished epics and items closed longer ago than
+/// the org's `closed_days` are left out unless `find.closed`. A reader who flattened
+/// the board sees no epic cards: every member stands in its column, tagged.
 pub async fn board(
     api: &Api,
     org: Option<&str>,
@@ -121,6 +138,7 @@ pub async fn board(
         _ => None,
     });
     let orgs = api.get("/orgs").await?;
+    let flat = board_flat(api).await?;
     let mut out = String::new();
     for p in orgs.as_array().into_iter().flatten() {
         let key = p["key"].as_str().unwrap_or_default();
@@ -133,9 +151,21 @@ pub async fn board(
             p["name"].as_str().unwrap_or(""),
             p["role"].as_str().unwrap_or("")
         );
+        // What needs staff outside the items comes first, on the whole board.
+        if p["role"] == "staff" && !find.narrows() {
+            let first = attention(api, key).await?;
+            if !first.is_empty() {
+                let _ = writeln!(out, "{first}");
+            }
+        }
         let items = api.get(&find.items_path(key)).await?;
         let items = items.as_array().cloned().unwrap_or_default();
-        out.push_str(&board_text(items, needs_you, &find.epic));
+        let hide = (!find.closed).then(|| Window {
+            days: p["closed_days"].as_i64().unwrap_or(14),
+            now: chrono::Utc::now(),
+        });
+        let view = View { hide, flat };
+        out.push_str(&board_text(items, needs_you, &find.epic, &view));
     }
     if out.is_empty() {
         bail!("no such org, or you are not a member");
@@ -143,16 +173,111 @@ pub async fn board(
     Ok(out)
 }
 
+/// Whether the caller flattened the board. A board from before it, which has no
+/// `/me/board`, reads as not flat.
+pub async fn board_flat(api: &Api) -> anyhow::Result<bool> {
+    match api.get("/me/board").await {
+        Ok(view) => Ok(view["flat"].as_bool().unwrap_or(false)),
+        Err(e)
+            if e.downcast_ref::<Refused>()
+                .is_some_and(|r| r.status == reqwest::StatusCode::NOT_FOUND) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Set whether the caller flattens the board; what the board stored.
+pub async fn set_board_flat(api: &Api, flat: bool) -> anyhow::Result<bool> {
+    let view = api.put("/me/board", json!({ "flat": flat })).await?;
+    Ok(view["flat"].as_bool().unwrap_or(flat))
+}
+
+/// The line `thrumctl view` prints.
+pub fn board_view_text(flat: bool) -> &'static str {
+    if flat {
+        "Flat: every member stands in its column; reach an epic with --epic.\n"
+    } else {
+        "Epics: the epic cards first, each epic's members as you chose.\n"
+    }
+}
+
+/// How the reader sees the board: what it leaves out, and whether it is flat.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct View {
+    pub hide: Option<Window>,
+    pub flat: bool,
+}
+
+/// What the board leaves out of its Close column: items closed more than `days`
+/// before `now`.
+#[derive(Debug, Clone, Copy)]
+pub struct Window {
+    pub days: i64,
+    pub now: chrono::DateTime<chrono::Utc>,
+}
+
+impl Window {
+    /// An epic that is done or won't do, or an item that closed before the window; one closed
+    /// at a time the board does not say reads as long ago.
+    fn hides(&self, i: &Value) -> bool {
+        if i["kind"] == "epic" {
+            return matches!(i["state"].as_str(), Some("done" | "wont_do"));
+        }
+        if i["state"] != "close" {
+            return false;
+        }
+        let closed = i["closed_at"]
+            .as_str()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        closed.is_none_or(|t| t < self.now - chrono::Duration::days(self.days))
+    }
+}
+
 /// One org's items under its heading: the epics first, then the columns. A member of an epic
 /// the reader keeps in the columns (the default) is a card of its column tagged with its epic;
 /// a member of an epic they grouped is a row of its epic's card and not listed again. One epic chosen: its card, and its members in their columns untagged.
-pub(super) fn board_text(mut items: Vec<Value>, needs_you: bool, epic: &EpicFilter) -> String {
+/// With `view.hide`, finished epics and old closed items are left out (the epic chosen stays),
+/// and a finished epic's members stand in their columns; a last line says what was left out.
+/// `view.flat` with every item: no epic cards, every member in its column, tagged.
+pub(super) fn board_text(
+    mut items: Vec<Value>,
+    needs_you: bool,
+    epic: &EpicFilter,
+    view: &View,
+) -> String {
+    let hide = view.hide.as_ref();
+    let flat = view.flat && *epic == EpicFilter::All;
     match epic {
         EpicFilter::All => {}
         EpicFilter::None => items.retain(|i| i["kind"] != "epic" && !i["epic"].is_object()),
         EpicFilter::One(key) => items.retain(|i| {
             (i["kind"] == "epic" && i["key"] == key.as_str()) || i["epic"]["key"] == key.as_str()
         }),
+    }
+    let (mut epics_hidden, mut closed_hidden) = (0, 0);
+    if let Some(w) = hide {
+        items.retain(|i| {
+            let chosen =
+                i["kind"] == "epic" && matches!(epic, EpicFilter::One(k) if i["key"] == k.as_str());
+            if chosen || !w.hides(i) {
+                return true;
+            }
+            if i["kind"] == "epic" {
+                // A flat board shows no epic cards; leaving one out is no news.
+                if !flat {
+                    epics_hidden += 1;
+                }
+            } else {
+                closed_hidden += 1;
+            }
+            false
+        });
+    }
+    let hidden = hidden_line(epics_hidden, closed_hidden, hide.map_or(0, |w| w.days));
+    if flat {
+        items.retain(|i| i["kind"] != "epic");
     }
     if needs_you {
         // An epic waits for nobody itself: it stays for its members that wait for you.
@@ -166,11 +291,12 @@ pub(super) fn board_text(mut items: Vec<Value>, needs_you: bool, epic: &EpicFilt
         });
     }
     if items.is_empty() {
-        return match (needs_you, epic) {
+        let empty = match (needs_you, epic) {
             (true, _) => "Nothing waits for you.\n\n".to_owned(),
             (false, EpicFilter::One(key)) => format!("No items in {key}.\n\n"),
             (false, _) => "No items.\n\n".to_owned(),
         };
+        return empty + &hidden;
     }
     let one = matches!(epic, EpicFilter::One(_));
     let mut out = String::new();
@@ -226,7 +352,25 @@ pub(super) fn board_text(mut items: Vec<Value>, needs_you: bool, epic: &EpicFilt
         }
         out.push('\n');
     }
-    out
+    out + &hidden
+}
+
+/// What the board left out, as its last line; nothing when it left out nothing.
+fn hidden_line(epics: usize, closed: usize, days: i64) -> String {
+    let plural =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let what = match (epics, closed) {
+        (0, 0) => return String::new(),
+        (0, c) => plural(c, "item", "items") + &format!(" closed over {days} days ago"),
+        (e, 0) => plural(e, "finished epic", "finished epics"),
+        (e, c) => {
+            plural(e, "finished epic", "finished epics")
+                + " and "
+                + &plural(c, "item", "items")
+                + &format!(" closed over {days} days ago")
+        }
+    };
+    format!("Not shown: {what}; --closed shows them.\n\n")
 }
 
 /// The reader's choice for an epic: its members stand in the columns until they
@@ -281,7 +425,7 @@ pub(super) fn card_line(i: &Value, place: Place) -> String {
                 .unwrap_or_default()
         );
     }
-    if let Some(w) = working(&i["jobs"]) {
+    if let Some(w) = working(&i["jobs"], i["driven"]["by"].as_str()) {
         let _ = write!(line, " · {w}");
     }
     if let Some(parent) = i["part_of"]["key"].as_str() {
@@ -442,8 +586,8 @@ pub(super) fn show_epic(item: &Value) -> String {
         if let Some(n) = m["parts"].as_u64().filter(|n| *n > 0) {
             let _ = write!(row, " · {n} parts");
         }
-        if let Some(w) =
-            working(&m["jobs"]).or_else(|| waiting_text(&m["waiting"], m["needs_you"] == true))
+        if let Some(w) = working(&m["jobs"], None)
+            .or_else(|| waiting_text(&m["waiting"], m["needs_you"] == true))
         {
             let _ = write!(row, " · {w}");
         }

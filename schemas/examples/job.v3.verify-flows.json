@@ -1,0 +1,202 @@
+{
+  "schema": "job/v3",
+  "id": "0192f0a0-0000-7000-8000-00000000006c",
+  "item": {
+    "key": "EX-12",
+    "kind": "bug",
+    "title": "Totals sit outside the box on the statement",
+    "state": "test",
+    "body": "The amounts at the top of the statement are outside the box.",
+    "contract": {
+      "directive": "The three totals of the statement sit inside their box.",
+      "context": "The statement report's header block.",
+      "verification": "1. Open the March statement at 1280 px: each total is inside its box."
+    },
+    "labels": [
+      "reports"
+    ],
+    "repositories": [
+      {
+        "name": "example-app",
+        "url": "https://github.com/example/example-app",
+        "github": "example/example-app"
+      }
+    ]
+  },
+  "column": "test",
+  "step": 0,
+  "station": {
+    "kind": "verify",
+    "name": "verify",
+    "version": "4",
+    "instructions": "Prove on stage that the merged change does what the item asked."
+  },
+  "feature_map": {
+    "version": 12,
+    "entries": [
+      {
+        "slug": "invoices",
+        "title": "Invoices",
+        "area": "invoices",
+        "url": "/accounting/invoices",
+        "menu": [
+          "Accounting",
+          "Invoices"
+        ],
+        "summary": "The list of invoices.",
+        "actions": [
+          {
+            "label": "+ Travel Invoice",
+            "to": "invoices-new"
+          },
+          {
+            "label": "Open an invoice",
+            "kind": "row",
+            "to": "invoice"
+          },
+          "Export"
+        ],
+        "status": "seen",
+        "seen_at": "2026-11-18T09:00:00Z",
+        "seen_by": "survey"
+      },
+      {
+        "slug": "invoices-new",
+        "title": "New Invoice",
+        "area": "invoices",
+        "url": "/accounting/invoices/new",
+        "summary": "A new invoice: its header, then one tile per kind of item.",
+        "fields": [
+          "Branch",
+          "Customer"
+        ],
+        "actions": [
+          {
+            "label": "Ticket",
+            "kind": "tile",
+            "to": "invoices-new-ticket",
+            "condition": "Customer is disabled until a Branch is chosen"
+          },
+          {
+            "label": "Save as Draft",
+            "to": "invoice",
+            "state": "saved as a draft",
+            "changes_data": true
+          }
+        ],
+        "status": "seen",
+        "seen_at": "2026-11-18T09:00:00Z",
+        "seen_by": "survey"
+      },
+      {
+        "slug": "invoices-new-ticket",
+        "title": "Ticket",
+        "kind": "form",
+        "area": "invoices",
+        "parent": "invoices-new",
+        "step": "click the \"Ticket\" tile",
+        "fields": [
+          "Ticket number",
+          "Passenger"
+        ],
+        "actions": [
+          {
+            "label": "Add",
+            "to": "invoices-new",
+            "state": "an item line is added"
+          }
+        ],
+        "status": "seen",
+        "seen_at": "2026-11-18T09:00:00Z",
+        "seen_by": "survey"
+      },
+      {
+        "slug": "invoice",
+        "title": "Invoice",
+        "kind": "record",
+        "area": "invoices",
+        "parent": "invoices",
+        "step": "open a row",
+        "url": "/accounting/invoices/{id}",
+        "actions": [
+          {
+            "label": "Submit",
+            "state": "submitted",
+            "changes_data": true
+          },
+          {
+            "label": "Allocations",
+            "kind": "tab",
+            "status": "stale",
+            "stale_reason": "the invoice has no Allocations tab"
+          }
+        ],
+        "status": "seen",
+        "seen_at": "2026-11-18T09:00:00Z",
+        "seen_by": "EX-9"
+      }
+    ],
+    "index": [
+      {
+        "slug": "invoice-refund",
+        "title": "Refund",
+        "parent": "invoice",
+        "status": "seen"
+      }
+    ],
+    "flows": [
+      {
+        "slug": "issue-a-ticket-invoice",
+        "title": "Issue a ticket invoice",
+        "summary": "A draft invoice with one ticket, then submitted.",
+        "steps": [
+          {
+            "entry": "invoices",
+            "action": "+ Travel Invoice"
+          },
+          {
+            "entry": "invoices-new",
+            "note": "Choose a Branch"
+          },
+          {
+            "entry": "invoices-new",
+            "action": "Ticket"
+          },
+          {
+            "entry": "invoices-new-ticket",
+            "action": "Add"
+          },
+          {
+            "entry": "invoices-new",
+            "action": "Save as Draft"
+          },
+          {
+            "entry": "invoice",
+            "action": "Submit"
+          }
+        ],
+        "status": "seen",
+        "walked_at": "2026-11-18T10:20:00Z",
+        "walked_by": "EX-9"
+      }
+    ],
+    "flow_index": [
+      {
+        "slug": "refund-a-ticket",
+        "title": "Refund a ticket",
+        "status": "stale"
+      }
+    ]
+  },
+  "scopes": [
+    "read_item",
+    "write_artifact"
+  ],
+  "budget": {
+    "tokens": 4000000,
+    "seconds": 1800,
+    "usd_micros": 3000000
+  },
+  "issued_at": "2026-10-17T09:00:00Z",
+  "deadline": "2026-10-17T09:15:00Z"
+}

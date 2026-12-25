@@ -138,6 +138,17 @@
 .chip.static {
   cursor: default;
 }
+/* How much a chip leaves out: "Show closed" counts the finished work hidden. */
+.chip-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-high, var(--outline-variant));
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+}
 /* The epic picker: a chip whose panel lists every item, the items in no epic and
    each epic with its colour and progress. The panel is drawn on the page (fixed), since the
    filter bar scrolls sideways and would clip it. */

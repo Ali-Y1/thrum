@@ -8,15 +8,24 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { EllipsisVertical, KeyRound, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
-import { humanize, secretNamePattern, stationKinds, type HmacSecret, type OrgEvent, type OrgSecret } from '../../api/models';
+import {
+  causeLabel,
+  humanize,
+  secretNamePattern,
+  stationKinds,
+  type HmacSecret,
+  type OrgEvent,
+  type OrgSecret,
+} from '../../api/models';
 import { formatTime, formatUsd } from '../../shared/lib/format';
-import { AccountMenu, Secret } from '../account/account';
-import { IconButton, PageTitle, QueryView, Readable, Section, TopBar } from '../../shared/ui/common';
+import { Secret } from '../account/account';
+import { IconButton, QueryView, Readable, Section } from '../../shared/ui/common';
 import { ConfirmDialog, DialogShell, Field, SelectField } from '../../shared/ui/dialogs';
 import { Menu } from '../../shared/ui/menu';
 import { useDialog, useSession, useShowError } from '../../shared/providers';
+import { ScreenFrame } from '../account/screen-frame';
 
-export function SecretsScreen() {
+export function SecretsScreen({ embedded = false }: { embedded?: boolean }) {
   const session = useSession();
   const queries = useQueryClient();
   const dialog = useDialog();
@@ -151,17 +160,20 @@ export function SecretsScreen() {
   const stale = (secrets.data ?? []).filter((s) => !s.keyMatches && s.opens).length;
 
   return (
-    <div className="page">
-      <TopBar
-        title={<PageTitle title="Secrets" />}
-        actions={
-          <>
-            <IconButton icon={RefreshCw} label="Refresh" onClick={reload} />
-            <AccountMenu />
-          </>
-        }
-      />
-      <div className="page-body">
+    <ScreenFrame
+      embedded={embedded}
+      title="Secrets"
+      actions={
+        <>
+          {embedded && !noKey && (
+            <button className="btn tonal compact" onClick={() => void edit()} data-testid="secrets.new">
+              <Plus size={16} aria-hidden /> New secret
+            </button>
+          )}
+          <IconButton icon={RefreshCw} label="Refresh" onClick={reload} />
+        </>
+      }
+    >
         <Readable>
           <div className="stack">
             {noKey ? (
@@ -233,13 +245,12 @@ export function SecretsScreen() {
             </Section>
           </div>
         </Readable>
-      </div>
-      {!noKey && (
+      {!embedded && !noKey && (
         <button className="fab" onClick={() => void edit()} data-testid="secrets.new">
           <Plus size={20} aria-hidden /> New secret
         </button>
       )}
-    </div>
+    </ScreenFrame>
   );
 }
 
@@ -323,6 +334,19 @@ export function eventLine(e: OrgEvent): string {
       return `Embedding items started failing: ${String(d['cause'])}`;
     case 'embeddings_recovered':
       return 'Embedding items works again';
+    // A runner said it cannot work, or that it can again.
+    case 'runner_unhealthy':
+      return `Runner ${String(d['runner'])} cannot work: ${causeLabel(String(d['cause']))}${
+        d['detail'] ? ` (${String(d['detail'])})` : ''
+      }`;
+    case 'runner_recovered':
+      return `Runner ${String(d['runner'])} works again (it had: ${causeLabel(String(d['cause']))})`;
+    // Said once; nothing is rerun until staff grant the app Actions: Read and write.
+    case 'ci_rerun_unavailable':
+      return (
+        `GitHub refused to rerun failed CI jobs in ${String(d['repository'])} (${String(d['reason'])}): ` +
+        'the board reruns none until its app has Actions: Read and write'
+      );
     case 'context_proposed':
       return d['outcome'] === 'proposed'
         ? `${who} drafted a context proposal (${formatUsd(Number(d['cost_usd_micros'] ?? 0))})`

@@ -294,7 +294,27 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
 
     // The forge finds the part by its pull request; the merge starts the web part's build.
     reviewed(&app, &p, &builder, API_PR, "thrum/ac-1.1").await;
-    assert_eq!(app.item("AC-1.1", &p.staff).await["state"], "review");
+    let api = app.item("AC-1.1", &p.staff).await;
+    assert_eq!(api["state"], "review");
+    assert_eq!(
+        api["waiting"],
+        json!({ "kind": "merge", "on": "staff" }),
+        "its check and review passed"
+    );
+    assert_eq!(api["needs_you"], true);
+    // The parent follows its parts: its row waits for the merge, and the card needs staff.
+    let parent = app.item("AC-1", &p.staff).await;
+    assert_eq!(parent["state"], "build");
+    assert_eq!(parent["waiting"], Value::Null);
+    assert_eq!(parent["parts"][0]["waiting"]["kind"], "merge");
+    assert_eq!(parent["parts"][0]["needs_you"], true);
+    assert_eq!(
+        parent["parts"][1]["waiting"],
+        json!({ "kind": "blocked", "on": null })
+    );
+    assert_eq!(parent["parts"][1]["needs_you"], false);
+    assert_eq!(parent["needs_you"], true);
+    assert_eq!(app.item("AC-1", &p.reporter).await["needs_you"], false);
     merged(&app, &p, API_PR, "thrum/ac-1.1").await;
     let api = app.item("AC-1.1", &p.staff).await;
     assert_eq!(api["state"], "test");
@@ -380,6 +400,96 @@ async fn a_spec_splits_its_item_into_parts_that_wait_and_the_item_follows_them(p
         .filter(|e| e["kind"] == "moved" && e["data"]["follows"].is_string())
         .collect();
     assert_eq!(follows.len(), 2, "to test, to close");
+}
+
+/// A merge is never held up by a sibling's work, so a part that waits for its merge
+/// makes its parent need staff while another part works; anything else of a part (a held
+/// station) waits until nothing works on the parent or its parts, as an epic's row always said.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_part_waiting_for_its_merge_needs_staff_while_a_sibling_works(pool: PgPool) {
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    repositories(&app, &p).await;
+    let builder = pusher(&app, &p).await;
+    accepted(&app, &p).await;
+    app.post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
+        .await;
+    let (status, item) = app
+        .post(
+            "/items/AC-1/parts",
+            &p.staff,
+            json!({ "parts": [
+                { "title": "calc-core profit", "repository": "api", "tasks": "- [ ] a" },
+                { "title": "invoice table", "repository": "web", "tasks": "- [ ] b" },
+            ] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    build(&app, &builder, "AC-1.1", API_PR).await;
+    // The web part's build runs, and keeps running.
+    let web_build = lease(&app, &builder).await.expect("the web build");
+    assert_eq!(web_build.job.item.key.to_string(), "AC-1.2");
+    reviewed(&app, &p, &builder, API_PR, "thrum/ac-1.1").await;
+    let (status, epic) = app
+        .post(
+            "/orgs/AC/items",
+            &p.staff,
+            json!({ "title": "Profit", "body": "The goal.", "kind": "epic" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{epic}");
+    let epic_key = epic["key"].as_str().unwrap().to_owned();
+    let (status, body) = app
+        .put("/items/AC-1/epic", &p.staff, json!({ "epic": epic_key }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let parent = app.item("AC-1", &p.staff).await;
+    assert_eq!(parent["parts"][0]["waiting"]["kind"], "merge");
+    assert_eq!(parent["parts"][0]["needs_you"], true);
+    assert_eq!(parent["parts"][1]["working"], true);
+    assert_eq!(
+        parent["needs_you"], true,
+        "the merge does not wait for the web part"
+    );
+    let epic = app.item(&epic_key, &p.staff).await;
+    assert_eq!(
+        epic["members"][0]["needs_you"], true,
+        "the epic's row says the same"
+    );
+    assert_eq!(epic["progress"]["needs_you"], 1);
+    let (_, list) = app.get("/orgs/AC/items", &p.staff).await;
+    let card = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["key"] == "AC-1")
+        .unwrap();
+    assert_eq!(card["needs_you"], true);
+
+    // Held instead, the api part waits until nothing works on the item: the parts rule.
+    let (status, body) = app
+        .post(
+            "/items/AC-1.1/rerun",
+            &p.staff,
+            json!({ "station": "review" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Review,
+        Verdict::Fail,
+        "## Findings\nA major one.\n\n## Contracts\nBroken.",
+    )
+    .await;
+    let parent = app.item("AC-1", &p.staff).await;
+    assert_eq!(parent["parts"][0]["waiting"]["kind"], "held");
+    assert_eq!(parent["parts"][0]["needs_you"], true);
+    assert_eq!(parent["needs_you"], false, "the web part still works");
+    let epic = app.item(&epic_key, &p.staff).await;
+    assert_eq!(epic["members"][0]["needs_you"], false);
 }
 
 #[sqlx::test(migrator = "thrum_server::MIGRATOR")]
@@ -1190,4 +1300,354 @@ async fn the_history_sync_moves_parts_and_retargets_the_stack_without_a_webhook(
         .count();
     assert_eq!(forge_events, 1, "the sync is idempotent");
     github.verify().await;
+}
+
+// A plan or a spec says what its item's build waits for.
+
+/// The queued or leased jobs of `key`, by station.
+async fn open_jobs(app: &TestApp, key: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT j.station FROM jobs j JOIN items i ON i.id = j.item_id \
+         WHERE i.key = $1 AND j.status IN ('queued', 'leased') ORDER BY j.created_at",
+    )
+    .bind(key)
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap()
+}
+
+fn wait(key: &str, until: thrum_protocol::Until, reason: &str) -> thrum_protocol::WaitAsk {
+    thrum_protocol::WaitAsk {
+        key: key.parse().unwrap(),
+        until,
+        reason: reason.to_owned(),
+    }
+}
+
+/// Lease the `station` job of `key` on the plain runner and pass it, saying what the build
+/// waits for.
+async fn pass_with_waits(
+    app: &TestApp,
+    p: &Org,
+    station: StationKind,
+    key: &str,
+    parts: Vec<PartPlan>,
+    waits: Vec<thrum_protocol::WaitAsk>,
+) {
+    let leased = lease(app, &p.runner)
+        .await
+        .unwrap_or_else(|| panic!("a {station} job"));
+    assert_eq!(leased.job.station.kind, station);
+    assert_eq!(leased.job.item.key.to_string(), key);
+    let body = match station {
+        StationKind::Plan => PLAN_PASS,
+        _ => SPEC_PASS,
+    };
+    let mut a = artifact(&leased.job, Verdict::Pass, body);
+    a.schema = ArtifactSchema::V3;
+    a.parts = parts;
+    a.waits_for = waits;
+    let (status, body) = submit(app, &leased, &a).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+fn entries<'a>(item: &'a Value, kind: &str) -> Vec<&'a Value> {
+    item["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == kind)
+        .collect()
+}
+
+/// AC-56's parts were built while AC-40, whose endpoint they extend, was not merged. Here
+/// AC-2's plan says it waits for AC-1: the board makes the link for the agent and shows staff
+/// who set it and why; approving the spec files the parts and builds none; merging AC-1 starts
+/// the part that waits for nothing else.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_plan_says_what_the_build_waits_for_and_the_parts_wait_with_their_item(pool: PgPool) {
+    use thrum_protocol::Until;
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    repositories(&app, &p).await;
+    let pusher = pusher(&app, &p).await;
+    // AC-1 adds the hotel list. It stands in Build, its build queued: not merged.
+    accepted(&app, &p).await;
+    let (status, item) = app
+        .post("/items/AC-1/moves", &p.staff, json!({ "to": "build" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+
+    // AC-2 extends it, and its plan says so; a wait the board cannot apply is said, not fatal.
+    file(&app, &p, &p.reporter, "Hotel list filters").await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Triage,
+        Verdict::Pass,
+        TRIAGE_PASS,
+    )
+    .await;
+    let reason = "It extends the hotel list endpoint AC-1 adds.";
+    pass_with_waits(
+        &app,
+        &p,
+        StationKind::Plan,
+        "AC-2",
+        Vec::new(),
+        vec![
+            wait("AC-1", Until::Merged, reason),
+            wait("AC-99", Until::Verified, "Its page."),
+        ],
+    )
+    .await;
+    let item = app.item("AC-2", &p.staff).await;
+    assert_eq!(
+        item["blocked_by"],
+        json!([{
+            "key": "AC-1", "title": "Totals outside the box", "state": "build",
+            "until": "merged", "reached": false,
+            "set_by": { "kind": "agent", "station": "plan" }, "reason": reason,
+        }])
+    );
+    assert_eq!(item["blocked"], true);
+    let blocked = entries(&item, "blocked");
+    assert_eq!(blocked.len(), 1, "{item}");
+    assert_eq!(blocked[0]["actor"]["kind"], "agent");
+    let plan_id = entries(&item, "artifact")
+        .iter()
+        .find(|e| e["data"]["station"] == "plan")
+        .unwrap()["data"]["artifact_id"]
+        .clone();
+    assert_eq!(
+        blocked[0]["data"],
+        json!({ "by": "AC-1", "until": "merged", "station": "plan",
+                "artifact_id": plan_id, "reason": reason })
+    );
+    let refused = entries(&item, "wait_refused");
+    assert_eq!(refused.len(), 1, "{item}");
+    assert_eq!(
+        refused[0]["data"],
+        json!({ "by": "AC-99", "until": "verified", "station": "plan",
+                "artifact_id": plan_id, "reason": "Its page.",
+                "why": "no item AC-99 in this org" })
+    );
+    // Its reporter reads the bare link: who set it and why are staff's, and so are the entries.
+    let theirs = app.item("AC-2", &p.reporter).await;
+    assert_eq!(theirs["blocked_by"][0]["key"], "AC-1");
+    assert!(theirs["blocked_by"][0].get("set_by").is_none(), "{theirs}");
+    assert!(theirs["blocked_by"][0].get("reason").is_none(), "{theirs}");
+    assert!(entries(&theirs, "blocked").is_empty(), "{theirs}");
+    assert!(entries(&theirs, "wait_refused").is_empty(), "{theirs}");
+
+    // Plan and spec go on. The spec splits the item and names no wait of its own: the plan's
+    // stands. Approving it files the parts, and no build is queued.
+    let (status, item) = app
+        .post("/items/AC-2/moves", &p.staff, json!({ "to": "spec" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    pass_with_waits(
+        &app,
+        &p,
+        StationKind::Spec,
+        "AC-2",
+        vec![part("API", "api", &[]), part("Web", "web", &[1])],
+        Vec::new(),
+    )
+    .await;
+    let (status, item) = app
+        .post("/items/AC-2/moves", &p.staff, json!({ "to": "build" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["blocked_by"][0]["set_by"]["station"], "plan");
+    let parts: Vec<(&str, bool)> = item["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["key"].as_str().unwrap(), p["blocked"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(parts, [("AC-2.1", true), ("AC-2.2", true)]);
+    for key in ["AC-2", "AC-2.1", "AC-2.2"] {
+        assert!(open_jobs(&app, key).await.is_empty(), "{key}");
+    }
+    // The part's page says what holds it, through its item; it is dropped there.
+    let part = app.item("AC-2.1", &p.staff).await;
+    assert_eq!(part["blocked"], true);
+    assert_eq!(part["waiting"]["kind"], "blocked");
+    assert_eq!(
+        part["blocked_by"],
+        json!([{
+            "key": "AC-1", "title": "Totals outside the box", "state": "build",
+            "until": "merged", "reached": false, "via": "AC-2",
+            "set_by": { "kind": "agent", "station": "plan" }, "reason": reason,
+        }])
+    );
+    // Taking its build into a session is refused with the reason.
+    let (status, body) = app
+        .post(
+            "/items/AC-2.1/claim",
+            &p.staff,
+            json!({ "station": "build" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["message"],
+        "AC-2.1's build waits: it waits for AC-1 to be merged (it is build), as its item AC-2 \
+         does. Drop the link once it is met (thrumctl unblock)."
+    );
+
+    // AC-1 is built, reviewed and merged: AC-2.1 starts; AC-2.2 waits for it, as its spec says.
+    let api = "https://github.com/example/api/pull/5";
+    build(&app, &pusher, "AC-1", api).await;
+    reviewed(&app, &p, &pusher, api, "thrum/ac-1").await;
+    assert!(open_jobs(&app, "AC-2.1").await.is_empty());
+    merged(&app, &p, api, "thrum/ac-1").await;
+    assert_eq!(app.item("AC-1", &p.staff).await["state"], "test");
+    assert_eq!(open_jobs(&app, "AC-2.1").await, ["build"]);
+    assert!(open_jobs(&app, "AC-2.2").await.is_empty());
+    let item = app.item("AC-2", &p.staff).await;
+    assert_eq!(item["blocked_by"][0]["reached"], true);
+    assert_eq!(item["blocked"], false);
+    assert_eq!(item["parts"][0]["blocked"], false);
+    assert_eq!(item["parts"][1]["blocked"], true, "it waits for AC-2.1");
+}
+
+/// A station's waits are its own: a later run of it replaces what its earlier runs declared,
+/// never a link staff made or changed; and staff drop a station's link as any other, which
+/// starts the builds it held.
+#[sqlx::test(migrator = "thrum_server::MIGRATOR")]
+async fn a_stations_waits_are_its_own_and_staff_drop_them_as_any_link(pool: PgPool) {
+    use thrum_protocol::Until;
+    let app = spawn(pool).await;
+    let p = org(&app).await;
+    repositories(&app, &p).await;
+    // AC-1 and AC-2 wait in Plan and Spec; AC-3 says it builds on both.
+    accepted(&app, &p).await;
+    file(&app, &p, &p.reporter, "Hotel rates").await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Triage,
+        Verdict::Pass,
+        TRIAGE_PASS,
+    )
+    .await;
+    answer(&app, &p.runner, StationKind::Plan, Verdict::Pass, PLAN_PASS).await;
+    file(&app, &p, &p.reporter, "Hotel list filters").await;
+    answer(
+        &app,
+        &p.runner,
+        StationKind::Triage,
+        Verdict::Pass,
+        TRIAGE_PASS,
+    )
+    .await;
+    pass_with_waits(
+        &app,
+        &p,
+        StationKind::Plan,
+        "AC-3",
+        Vec::new(),
+        vec![
+            wait("AC-1", Until::Merged, "Its endpoint."),
+            wait("AC-2", Until::Verified, "Its rates, on stage."),
+        ],
+    )
+    .await;
+    let waits = |item: &Value| -> Vec<(String, String, String)> {
+        item["blocked_by"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                (
+                    w["key"].as_str().unwrap().to_owned(),
+                    w["until"].as_str().unwrap().to_owned(),
+                    w["set_by"]["kind"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect()
+    };
+    let agent = |key: &str, until: &str| (key.to_owned(), until.to_owned(), "agent".to_owned());
+    let item = app.item("AC-3", &p.staff).await;
+    assert_eq!(
+        waits(&item),
+        [agent("AC-1", "merged"), agent("AC-2", "verified")]
+    );
+
+    // Staff make AC-2's link their own (released, not verified), then send the plan back: it
+    // no longer names AC-1, and names AC-2 as before.
+    let (status, item) = app
+        .post(
+            "/items/AC-3/blockers",
+            &p.staff,
+            json!({ "blocker": "AC-2", "until": "released" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(
+        item["blocked_by"][1]["set_by"],
+        json!({ "kind": "staff", "name": "sam@board.example" })
+    );
+    assert!(item["blocked_by"][1].get("reason").is_none(), "{item}");
+    let (status, body) = app
+        .post(
+            "/items/AC-3/rerun",
+            &p.staff,
+            json!({ "station": "plan", "feedback": "It does not need AC-1." }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    pass_with_waits(&app, &p, StationKind::Plan, "AC-3", Vec::new(), Vec::new()).await;
+    let item = app.item("AC-3", &p.staff).await;
+    assert_eq!(
+        waits(&item),
+        [("AC-2".to_owned(), "released".to_owned(), "staff".to_owned())],
+        "the plan's own wait is gone, staff's stands"
+    );
+    let dropped = entries(&item, "unblocked");
+    assert_eq!(dropped.len(), 1, "{item}");
+    assert_eq!(dropped[0]["actor"]["kind"], "agent");
+    assert_eq!(dropped[0]["data"]["by"], "AC-1");
+    assert_eq!(dropped[0]["data"]["station"], "plan");
+    assert_eq!(dropped[0]["data"]["reason"], "the plan no longer names it");
+
+    // The spec declares AC-1 again; the plan's later runs leave the spec's alone. Approved,
+    // the build waits for both links.
+    let (status, item) = app
+        .post("/items/AC-3/moves", &p.staff, json!({ "to": "spec" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    pass_with_waits(
+        &app,
+        &p,
+        StationKind::Spec,
+        "AC-3",
+        Vec::new(),
+        vec![wait("AC-1", Until::Merged, "Its endpoint, after all.")],
+    )
+    .await;
+    let (status, item) = app
+        .post("/items/AC-3/moves", &p.staff, json!({ "to": "build" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["waiting"]["kind"], "blocked");
+    assert_eq!(item["blocked_by"][1]["set_by"]["station"], "spec");
+    assert!(open_jobs(&app, "AC-3").await.is_empty());
+
+    // Staff drop both, each with its reason: the build starts with the last.
+    for (blocker, starts) in [("AC-2", false), ("AC-1", true)] {
+        let (status, item) = app
+            .post(
+                "/items/AC-3/unblock",
+                &p.staff,
+                json!({ "blocker": blocker, "reason": "It is on main already." }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{item}");
+        assert_eq!(open_jobs(&app, "AC-3").await.len(), usize::from(starts));
+    }
+    assert_eq!(open_jobs(&app, "AC-3").await, ["build"]);
+    assert_eq!(app.item("AC-3", &p.staff).await["blocked_by"], json!([]));
 }
