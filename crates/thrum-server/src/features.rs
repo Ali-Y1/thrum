@@ -950,22 +950,6 @@ pub async fn read_if_stale(state: &AppState, project_id: Uuid) -> AppResult<()> 
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_reads_from_githubs_base64_lines() {
-        let file = json!({ "encoding": "base64", "content": "IyBG\nZWF0\ndXJl\n" });
-        assert_eq!(decode(&file).unwrap(), "# Feature");
-        assert!(decode(&json!({ "encoding": "none" })).is_err());
-        assert_eq!(
-            blob_url(Some("o/r"), "abc", ".thrum/features/x.md").unwrap(),
-            "https://github.com/o/r/blob/abc/.thrum/features/x.md"
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------------------
 // One item's features
 
@@ -1426,4 +1410,20 @@ pub async fn from_artifact(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_reads_from_githubs_base64_lines() {
+        let file = json!({ "encoding": "base64", "content": "IyBG\nZWF0\ndXJl\n" });
+        assert_eq!(decode(&file).unwrap(), "# Feature");
+        assert!(decode(&json!({ "encoding": "none" })).is_err());
+        assert_eq!(
+            blob_url(Some("o/r"), "abc", ".thrum/features/x.md").unwrap(),
+            "https://github.com/o/r/blob/abc/.thrum/features/x.md"
+        );
+    }
 }

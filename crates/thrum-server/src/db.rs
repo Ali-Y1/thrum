@@ -112,39 +112,6 @@ impl Dispatch {
     }
 }
 
-#[cfg(test)]
-mod dispatch_tests {
-    use super::Dispatch;
-
-    #[test]
-    fn a_dispatch_reports_every_problem_at_once() {
-        let good = Dispatch {
-            repo: " example/app ".to_owned(),
-            workflow: "thrum-station.yml".to_owned(),
-            git_ref: "main".to_owned(),
-            token_env: "THRUM_GITHUB_TOKEN".to_owned(),
-        }
-        .trimmed();
-        assert_eq!(good.repo, "example/app");
-        assert!(good.problems().is_empty());
-        let bad = Dispatch {
-            repo: "app".to_owned(),
-            workflow: "station.sh".to_owned(),
-            git_ref: "my branch".to_owned(),
-            token_env: "1token".to_owned(),
-        };
-        assert_eq!(
-            bad.problems(),
-            [
-                "repo \"app\" is not owner/name",
-                "workflow \"station.sh\" is not a workflow file name such as thrum-station.yml",
-                "ref \"my branch\" is not a branch or tag",
-                "token_env \"1token\" is not a secret's name such as THRUM_GITHUB_TOKEN",
-            ]
-        );
-    }
-}
-
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct OrgRow {
     pub id: Uuid,
@@ -626,4 +593,37 @@ pub async fn month_spend(conn: &mut PgConnection, org_id: Uuid) -> AppResult<i64
     .fetch_one(conn)
     .await?;
     Ok(spent.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::Dispatch;
+
+    #[test]
+    fn a_dispatch_reports_every_problem_at_once() {
+        let good = Dispatch {
+            repo: " example/app ".to_owned(),
+            workflow: "thrum-station.yml".to_owned(),
+            git_ref: "main".to_owned(),
+            token_env: "THRUM_GITHUB_TOKEN".to_owned(),
+        }
+        .trimmed();
+        assert_eq!(good.repo, "example/app");
+        assert!(good.problems().is_empty());
+        let bad = Dispatch {
+            repo: "app".to_owned(),
+            workflow: "station.sh".to_owned(),
+            git_ref: "my branch".to_owned(),
+            token_env: "1token".to_owned(),
+        };
+        assert_eq!(
+            bad.problems(),
+            [
+                "repo \"app\" is not owner/name",
+                "workflow \"station.sh\" is not a workflow file name such as thrum-station.yml",
+                "ref \"my branch\" is not a branch or tag",
+                "token_env \"1token\" is not a secret's name such as THRUM_GITHUB_TOKEN",
+            ]
+        );
+    }
 }

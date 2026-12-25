@@ -100,18 +100,6 @@ fn floors(list: &str) -> AppResult<Vec<f64>> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn floors_are_similarities() {
-        assert_eq!(floors("0.6, 0.7").unwrap(), [0.6, 0.7]);
-        let refused = floors("0.6,x,2").unwrap_err();
-        assert_eq!(refused.details.len(), 2, "{:?}", refused.details);
-    }
-}
-
 /// Where related items stand for an org.
 #[derive(Debug, Serialize)]
 pub struct TuningView {
@@ -193,4 +181,16 @@ pub async fn decide(
         related_tuning::decide(&mut tx, access.org.id, id, accept, default, user.id).await?;
     tx.commit().await?;
     Ok(Json(decided))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floors_are_similarities() {
+        assert_eq!(floors("0.6, 0.7").unwrap(), [0.6, 0.7]);
+        let refused = floors("0.6,x,2").unwrap_err();
+        assert_eq!(refused.details.len(), 2, "{:?}", refused.details);
+    }
 }
