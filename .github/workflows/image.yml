@@ -1,5 +1,6 @@
 # Builds the board service image on every push to main and every version tag, and pushes it to
-# this repository's package on GHCR. Nothing deploys from here: each host pins the tag it serves.
+# GHCR as `<this repository>-server` (ghcr.io/ali-y1/thrum-server here; the bare name belongs to an
+# older package). Nothing deploys from here: each host pins the tag it serves.
 name: image
 
 on:
@@ -30,7 +31,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository }}-server
           tags: |
             type=sha,format=long
             type=semver,pattern={{version}}
