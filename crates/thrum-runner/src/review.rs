@@ -2079,6 +2079,7 @@ mod scoped_diff_tests {
             std::process::Command::new("git")
                 .arg("-C")
                 .arg(d)
+                .args(["-c", "user.name=t", "-c", "user.email=t@e"])
                 .args(["merge", "-q", "--no-edit", "origin/main"])
                 .output()
                 .is_ok_and(|o| !o.status.success())
