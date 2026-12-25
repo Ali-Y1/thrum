@@ -91,18 +91,20 @@ pub async fn sessions_of(
     session_id: Option<Uuid>,
     idle_minutes: i32,
     idle_days: i32,
+    phone_idle_days: i32,
 ) -> sqlx::Result<Vec<SessionView>> {
     let sql = format!(
         "SELECT id, created_at, last_seen_at, expires_at, ip, user_agent, \
          id IS NOT DISTINCT FROM $2 AS current, kind, name \
          FROM sessions s WHERE user_id = $1 AND {} ORDER BY created_at DESC",
-        crate::identity::auth::alive(3, 4)
+        crate::identity::auth::alive(3, 4, 5)
     );
     sqlx::query_as(&sql)
         .bind(user_id)
         .bind(session_id)
         .bind(idle_minutes)
         .bind(idle_days)
+        .bind(phone_idle_days)
         .fetch_all(conn)
         .await
 }
@@ -156,9 +158,10 @@ pub struct SessionView {
     pub ip: Option<String>,
     pub user_agent: Option<String>,
     pub current: bool,
-    /// `sign_in`, or `device` for a terminal's device session.
+    /// `sign_in`, `device` for a terminal's device session, `mcp` for an MCP client's, `phone`
+    /// for the native app's refreshing session.
     pub kind: String,
-    /// What a device session's terminal called itself.
+    /// What a terminal, an MCP client or a phone called itself.
     pub name: Option<String>,
 }
 

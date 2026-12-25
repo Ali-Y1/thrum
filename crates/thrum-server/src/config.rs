@@ -46,6 +46,10 @@ pub struct Config {
     pub device_max_days: i32,
     /// How long a device session lives unused, in days.
     pub device_idle_days: i32,
+    /// How long a phone session lives unused, in days: each refresh starts it again.
+    pub phone_idle_days: i32,
+    /// The longest a phone session lives, however busy, in days.
+    pub phone_max_days: i32,
     /// Whether staff and admins must have a second factor before anything else
     /// (`THRUM_REQUIRE_MFA=staff`).
     pub require_staff_mfa: bool,
@@ -68,6 +72,13 @@ impl Config {
             !self.require_staff_mfa || self.secrets_key.is_some() || self.public_url.is_some(),
             "THRUM_REQUIRE_MFA needs THRUM_SECRETS_KEY or THRUM_PUBLIC_URL: without them there \
              is no second factor to set up, and staff would be locked out"
+        );
+        anyhow::ensure!(
+            1 <= self.phone_idle_days && self.phone_idle_days <= self.phone_max_days,
+            "THRUM_PHONE_IDLE_DAYS is {} and THRUM_PHONE_MAX_DAYS {}: a phone session needs at \
+             least a day unused, and no more than its whole life",
+            self.phone_idle_days,
+            self.phone_max_days
         );
         anyhow::ensure!(
             (1..=365).contains(&self.board_closed_days),
@@ -130,6 +141,14 @@ impl Config {
                 .map(|v| v.parse())
                 .transpose()?
                 .unwrap_or(14),
+            phone_idle_days: var("THRUM_PHONE_IDLE_DAYS")
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(90),
+            phone_max_days: var("THRUM_PHONE_MAX_DAYS")
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(365),
             require_staff_mfa: var("THRUM_REQUIRE_MFA").as_deref() == Some("staff"),
             client_ip_header: var("THRUM_CLIENT_IP_HEADER"),
             pwned_passwords_url: match var("THRUM_PWNED_PASSWORDS_URL").as_deref() {
@@ -178,6 +197,8 @@ impl Config {
             session_idle_minutes: 60,
             device_max_days: 90,
             device_idle_days: 14,
+            phone_idle_days: 90,
+            phone_max_days: 365,
             require_staff_mfa: false,
             client_ip_header: None,
             pwned_passwords_url: None,
@@ -211,5 +232,15 @@ mod tests {
         assert!(config.clone().check().is_err());
         config.public_url = Some("https://board.example".to_owned());
         assert!(config.check().is_ok());
+    }
+
+    #[test]
+    fn a_phone_session_idles_within_its_whole_life() {
+        let mut config = Config::for_tests("/nowhere".into());
+        assert!(config.clone().check().is_ok());
+        config.phone_idle_days = 400;
+        assert!(config.clone().check().is_err());
+        config.phone_idle_days = 0;
+        assert!(config.check().is_err());
     }
 }

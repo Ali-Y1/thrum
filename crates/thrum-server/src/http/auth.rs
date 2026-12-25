@@ -20,6 +20,7 @@ use crate::identity::auth::{
 };
 use crate::identity::mfa;
 use crate::identity::passwords::{self, MAX_CHARS};
+use crate::identity::phone::{self, PhoneTokens};
 use crate::identity::secrets::{
     check_password, hash_password_off_thread, needs_rehash, token_hash,
 };
@@ -49,6 +50,11 @@ pub struct SignedIn {
     /// Absent when the session went into a cookie: page scripts never see it.
     #[serde(skip_serializing_if = "Option::is_none")]
     token: Option<String>,
+    /// A phone session's refresh token, and how many seconds its access token lasts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_in: Option<i64>,
     user: UserView,
 }
 
@@ -56,44 +62,99 @@ impl SignedIn {
     pub(super) fn with_token(token: String, user: &UserRow) -> SignedIn {
         SignedIn {
             token: Some(token),
+            refresh_token: None,
+            expires_in: None,
+            user: user.into(),
+        }
+    }
+
+    pub(super) fn phone(tokens: PhoneTokens, user: &UserRow) -> SignedIn {
+        SignedIn {
+            token: Some(tokens.token),
+            refresh_token: Some(tokens.refresh_token),
+            expires_in: Some(phone::ACCESS_SECONDS),
             user: user.into(),
         }
     }
 }
 
-/// Starts `user`'s session and commits `tx`, which holds the account: in a cookie when a browser
-/// asked for one, else as a token. `with_factor` says it proved a second factor just now.
+/// How a sign-in hands over its session: a browser's cookie, a phone's refreshing pair named
+/// after the phone, or a plain token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Handover {
+    Token,
+    Cookie,
+    Phone(String),
+}
+
+impl Handover {
+    /// From what the sign-in asked for; a browser never holds a refresh token.
+    fn asked(cookie: bool, phone: Option<&str>) -> AppResult<Handover> {
+        match (cookie, phone) {
+            (true, Some(_)) => Err(AppError::bad_request(
+                "a browser keeps its session in a cookie: send `cookie` or `phone`, not both",
+            )),
+            (true, None) => Ok(Handover::Cookie),
+            (false, Some(name)) => Ok(Handover::Phone(super::device::device_name(
+                Some(name),
+                "phone",
+            )?)),
+            (false, None) => Ok(Handover::Token),
+        }
+    }
+
+    pub(super) fn from_ticket(ticket: &mfa::Ticket) -> Handover {
+        match (&ticket.phone, ticket.cookie) {
+            (Some(name), _) => Handover::Phone(name.clone()),
+            (None, true) => Handover::Cookie,
+            (None, false) => Handover::Token,
+        }
+    }
+}
+
+/// Starts `user`'s session and commits `tx`, which holds the account, handed over as `handover`
+/// says. `with_factor` says it proved a second factor just now.
 pub(super) async fn open_session(
     mut tx: Transaction<'_, Postgres>,
     state: &AppState,
     user: &UserRow,
     client: &Client,
-    cookie: bool,
+    handover: &Handover,
     with_factor: bool,
 ) -> AppResult<Response> {
+    if let Handover::Phone(name) = handover {
+        let tokens =
+            phone::new_phone_session(&mut tx, &state.config, user.id, name, client, with_factor)
+                .await?;
+        auth::record(&mut tx, user.id, "signed_in", client).await?;
+        tx.commit().await?;
+        return Ok(Json(SignedIn::phone(tokens, user)).into_response());
+    }
     let token = new_session(&mut tx, &state.config, user.id, client, with_factor).await?;
     auth::record(&mut tx, user.id, "signed_in", client).await?;
     tx.commit().await?;
-    if cookie {
+    if *handover == Handover::Cookie {
         let max_age = i64::from(state.config.session_max_hours) * 3600;
         let value = session_cookie(&state.config, &token, max_age);
         let body = SignedIn {
             token: None,
+            refresh_token: None,
+            expires_in: None,
             user: user.into(),
         };
         return Ok(([(header::SET_COOKIE, value)], Json(body)).into_response());
     }
-    let body = SignedIn {
-        token: Some(token),
-        user: user.into(),
-    };
-    Ok(Json(body).into_response())
+    Ok(Json(SignedIn::with_token(token, user)).into_response())
 }
 
 /// The answer to a change that rotated the session: `body`, with the new token or cookie.
 pub(super) fn rotated_answer(rotated: Rotated, mut body: Value) -> Response {
     if let Some(token) = rotated.token {
         body["token"] = json!(token);
+    }
+    if let Some(refresh) = rotated.refresh_token {
+        body["refresh_token"] = json!(refresh);
+        body["expires_in"] = json!(phone::ACCESS_SECONDS);
     }
     let mut response = Json(body).into_response();
     if let Some(value) = rotated.cookie.and_then(|c| HeaderValue::from_str(&c).ok()) {
@@ -115,6 +176,9 @@ pub struct Login {
     /// A browser asks for the session in a cookie.
     #[serde(default)]
     cookie: bool,
+    /// The native app asks for a phone session, named so.
+    #[serde(default)]
+    phone: Option<String>,
 }
 
 pub async fn login(
@@ -123,6 +187,7 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<Login>,
 ) -> AppResult<Response> {
+    let handover = Handover::asked(body.cookie, body.phone.as_deref())?;
     if body.cookie {
         same_site_browser(&headers, &state.config)?;
     }
@@ -171,7 +236,11 @@ pub async fn login(
     auth::hold_account(&mut tx, &user).await?;
     let factors = mfa::factors(&mut tx, user.id).await?;
     if factors.any() {
-        let ticket = mfa::new_ticket(&mut tx, user.id, body.cookie).await?;
+        let phone = match &handover {
+            Handover::Phone(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let ticket = mfa::new_ticket(&mut tx, user.id, body.cookie, phone).await?;
         tx.commit().await?;
         return Ok(Json(json!({
             "mfa_required": true,
@@ -180,7 +249,7 @@ pub async fn login(
         }))
         .into_response());
     }
-    open_session(tx, &state, &user, &client, body.cookie, false).await
+    open_session(tx, &state, &user, &client, &handover, false).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -213,7 +282,12 @@ pub async fn exchange(
     }
     let user: UserRow = store::auth::user_row(&mut *tx, user_id).await?;
     auth::hold_account(&mut tx, &user).await?;
-    open_session(tx, &state, &user, &client, body.cookie, false).await
+    let handover = if body.cookie {
+        Handover::Cookie
+    } else {
+        Handover::Token
+    };
+    open_session(tx, &state, &user, &client, &handover, false).await
 }
 
 pub async fn logout(
@@ -342,6 +416,7 @@ pub async fn sessions(
         user.session_id,
         state.config.session_idle_minutes,
         state.config.device_idle_days,
+        state.config.phone_idle_days,
     )
     .await?;
     Ok(Json(rows))

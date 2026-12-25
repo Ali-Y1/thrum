@@ -43,6 +43,15 @@ pub const ADDRESS: Limit = Limit {
     forgotten_after: Some(3600),
 };
 
+/// A phone naming a pairing: its secret is too long to guess, so a run of wrong ones
+/// is a scan, and an address gets a few before it waits.
+pub const PAIRING: Limit = Limit {
+    free: 10,
+    longest: 900,
+    disabled_at: None,
+    forgotten_after: Some(3600),
+};
+
 /// The key of the account someone typed.
 pub fn account_key(email: &str) -> String {
     format!("account:{}", token_hash(&email.trim().to_lowercase()))
@@ -55,6 +64,11 @@ pub fn second_factor_key(user_id: uuid::Uuid) -> String {
 
 pub fn address_key(address: &str) -> String {
     format!("address:{address}")
+}
+
+/// The key of an address naming pairings, apart from its sign-ins.
+pub fn pairing_key(address: &str) -> String {
+    format!("pairing:{address}")
 }
 
 /// How long to wait after `failures`, `None` while they are free.

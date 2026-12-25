@@ -18,12 +18,14 @@ const TOUCH_SECONDS: i64 = 60;
 const EVENT_DAYS: i32 = 365;
 
 /// The condition a session `s` meets while it lives: before its end, and used recently enough
-/// for its kind: a browser's sign-in by minutes, a terminal's or an MCP client's by days.
-/// `$mins` and `$days` are the binds of the idle limits.
-pub fn alive(mins: u8, days: u8) -> String {
+/// for its kind: a browser's sign-in by minutes, a terminal's, an MCP client's or a phone's by
+/// days. `$mins`, `$days` and `$phone_days` are the binds of the idle limits, bound in that order.
+pub fn alive(mins: u8, days: u8, phone_days: u8) -> String {
     format!(
         "s.expires_at > now() AND s.last_seen_at > now() - CASE s.kind \
-         WHEN 'sign_in' THEN make_interval(mins => ${mins}) ELSE make_interval(days => ${days}) END"
+         WHEN 'sign_in' THEN make_interval(mins => ${mins}) \
+         WHEN 'phone' THEN make_interval(days => ${phone_days}) \
+         ELSE make_interval(days => ${days}) END"
     )
 }
 
@@ -96,6 +98,7 @@ pub struct SessionIdentity {
     pub session_id: Uuid,
     pub last_seen_at: DateTime<Utc>,
     pub kind: String,
+    pub access_used: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -231,10 +234,11 @@ pub async fn new_mcp_session(
 }
 
 /// A session's new token, for a caller that just changed what protects the account: in the
-/// cookie if it came by cookie, else in the answer.
+/// cookie if it came by cookie, else in the answer, with a phone session's new refresh token.
 pub struct Rotated {
     pub token: Option<String>,
     pub cookie: Option<String>,
+    pub refresh_token: Option<String>,
 }
 
 /// Gives the session `user` is on a new token. The owner's response to a suspected theft is to
@@ -245,27 +249,42 @@ pub async fn rotate_session(
     user: &UserRow,
 ) -> AppResult<Rotated> {
     let token = new_token();
-    sqlx::query("UPDATE sessions SET token_hash = $2 WHERE id = $1")
-        .bind(user.session_id)
-        .bind(token_hash(&token))
-        .execute(conn)
-        .await?;
+    // A phone's refresh token is the stronger copy: it goes too, and is not kept as spent, so
+    // the old one is simply dead rather than a retry within the grace.
+    let refresh = new_token();
+    let kind: Option<String> = sqlx::query_scalar(
+        "UPDATE sessions SET token_hash = $2, \
+         refresh_hash = CASE WHEN kind = 'phone' THEN $3 END, \
+         access_expires_at = CASE WHEN kind = 'phone' \
+             THEN now() + make_interval(secs => $4) END, \
+         refreshed_at = CASE WHEN kind = 'phone' THEN now() END, \
+         access_used = false \
+         WHERE id = $1 RETURNING kind",
+    )
+    .bind(user.session_id)
+    .bind(token_hash(&token))
+    .bind(token_hash(&refresh))
+    .bind(crate::identity::phone::ACCESS_SECONDS as f64)
+    .fetch_optional(conn)
+    .await?;
     if user.session_in_cookie {
         let max_age = i64::from(config.session_max_hours) * 3600;
         return Ok(Rotated {
             token: None,
             cookie: Some(session_cookie(config, &token, max_age)),
+            refresh_token: None,
         });
     }
     Ok(Rotated {
         token: Some(token),
         cookie: None,
+        refresh_token: (kind.as_deref() == Some("phone")).then_some(refresh),
     })
 }
 
 /// Ends every session of `user_id` but `keep`, any sign-in still waiting for its second factor,
-/// any passkey being registered and any terminal's grant or MCP client's code approved but not
-/// yet collected; answers how many sessions ended.
+/// any passkey being registered, any pairing a phone could still use, and any terminal's grant
+/// or MCP client's code approved but not yet collected; answers how many sessions ended.
 pub async fn end_sessions(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -275,6 +294,7 @@ pub async fn end_sessions(
         "mfa_tickets",
         "passkey_registrations",
         "device_grants",
+        "device_pairings",
         "oauth_requests",
     ] {
         sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
@@ -380,13 +400,17 @@ pub async fn record(
 pub async fn sweep(state: &AppState) -> anyhow::Result<()> {
     sqlx::query(&format!(
         "DELETE FROM sessions s WHERE NOT ({})",
-        alive(1, 2)
+        alive(1, 2, 3)
     ))
     .bind(state.config.session_idle_minutes)
     .bind(state.config.device_idle_days)
+    .bind(state.config.phone_idle_days)
     .execute(&state.db)
     .await?;
     sqlx::query("DELETE FROM device_grants WHERE expires_at < now()")
+        .execute(&state.db)
+        .await?;
+    sqlx::query("DELETE FROM device_pairings WHERE expires_at < now()")
         .execute(&state.db)
         .await?;
     sqlx::query("DELETE FROM oauth_requests WHERE expires_at < now()")
@@ -421,15 +445,17 @@ pub async fn session_by_token(
 ) -> AppResult<Option<SessionIdentity>> {
     let sql = format!(
         "SELECT u.id, u.email, u.name, u.password_hash, u.is_admin, \
-         s.id AS session_id, s.last_seen_at, s.kind \
+         s.id AS session_id, s.last_seen_at, s.kind, s.access_used \
          FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.token_hash = $1 AND {}",
-        alive(2, 3)
+         WHERE s.token_hash = $1 AND {} \
+         AND (s.access_expires_at IS NULL OR s.access_expires_at > now())",
+        alive(2, 3, 4)
     );
     Ok(sqlx::query_as(&sql)
         .bind(hash)
         .bind(config.session_idle_minutes)
         .bind(config.device_idle_days)
+        .bind(config.phone_idle_days)
         .fetch_optional(conn)
         .await?)
 }
@@ -437,6 +463,16 @@ pub async fn session_by_token(
 /// Whether a session last used at `last_seen_at` is due for a new mark.
 pub fn touch_due(last_seen_at: DateTime<Utc>) -> bool {
     Utc::now() - last_seen_at > Duration::seconds(TOUCH_SECONDS)
+}
+
+/// Marks a phone session's access token as having reached its phone: from now on an earlier
+/// refresh token is a copy, never a retry.
+pub async fn mark_access_used(conn: &mut PgConnection, hash: &str) -> AppResult<()> {
+    sqlx::query("UPDATE sessions SET access_used = true WHERE token_hash = $1")
+        .bind(hash)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Marks a session as used now.

@@ -47,6 +47,8 @@ services:
       THRUM_SESSION_IDLE_MINUTES: ${THRUM_SESSION_IDLE_MINUTES:-}
       THRUM_DEVICE_MAX_DAYS: ${THRUM_DEVICE_MAX_DAYS:-}
       THRUM_DEVICE_IDLE_DAYS: ${THRUM_DEVICE_IDLE_DAYS:-}
+      THRUM_PHONE_MAX_DAYS: ${THRUM_PHONE_MAX_DAYS:-}
+      THRUM_PHONE_IDLE_DAYS: ${THRUM_PHONE_IDLE_DAYS:-}
       # New passwords are checked against Pwned Passwords; `off` stops it.
       THRUM_PWNED_PASSWORDS_URL: ${THRUM_PWNED_PASSWORDS_URL:-}
       # Optional: insights read PRs and commits with it; without it they show no delivery.

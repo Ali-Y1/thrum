@@ -13,6 +13,7 @@ pub mod handoff;
 pub mod items;
 pub mod mfa;
 pub mod orgs;
+pub mod pairing;
 pub mod projects;
 pub mod routines;
 pub mod runner;

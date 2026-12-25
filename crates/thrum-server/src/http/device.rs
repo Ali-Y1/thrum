@@ -1,4 +1,5 @@
-//! A terminal signs in through a grant its person approves in the app (after RFC 8628).
+//! A terminal signs in through a grant its person approves in the app (after RFC 8628);
+//! a phone does the same with the pairing its person's browser showed it.
 
 use crate::store::{
     self,
@@ -16,6 +17,7 @@ use crate::db::UserRow;
 use crate::error::{AppError, AppResult};
 use crate::identity::auth::{self, Client, Session};
 use crate::identity::secrets::{new_token, token_hash};
+use crate::identity::{phone, throttle};
 
 /// How long a grant waits for its person.
 const GRANT_SECONDS: i64 = 600;
@@ -57,25 +59,55 @@ fn shown(code: &str) -> String {
     format!("{}-{}", &code[..4], &code[4..])
 }
 
+/// What a terminal or a phone calls itself, trimmed, `default` when empty.
+pub(super) fn device_name(raw: Option<&str>, default: &str) -> AppResult<String> {
+    let name = raw.map(str::trim).unwrap_or_default();
+    let name = if name.is_empty() { default } else { name };
+    if name.chars().count() > NAME_CHARS || name.chars().any(char::is_control) {
+        return Err(AppError::bad_request(format!(
+            "a name has at most {NAME_CHARS} characters and no control characters"
+        )));
+    }
+    Ok(name.to_owned())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Start {
     #[serde(default)]
     name: Option<String>,
+    /// The secret a phone read from its person's QR code.
+    #[serde(default)]
+    pairing: Option<String>,
 }
 
-/// `POST /auth/device`: a terminal asks to sign in. Only it ever sees the device code.
+fn no_pairing() -> AppError {
+    AppError::not_found("that code expired or was used: show a new one and scan it again")
+}
+
+/// `POST /auth/device`: a terminal, or a phone with a pairing, asks to sign in. Only it ever
+/// sees the device code.
 pub async fn start(
     State(state): State<AppState>,
     client: Client,
     Json(body): Json<Start>,
 ) -> AppResult<Json<Value>> {
-    let name = body.name.as_deref().map(str::trim).unwrap_or_default();
-    let name = if name.is_empty() { "thrumctl" } else { name };
-    if name.chars().count() > NAME_CHARS || name.chars().any(char::is_control) {
-        return Err(AppError::bad_request(format!(
-            "a name has at most {NAME_CHARS} characters and no control characters"
-        )));
+    let default = if body.pairing.is_some() {
+        "phone"
+    } else {
+        "thrumctl"
+    };
+    let name = device_name(body.name.as_deref(), default)?;
+    // Counted before the pairing is looked up, so parallel guesses share one allowance.
+    let guesses = body.pairing.as_ref().map(|_| {
+        throttle::pairing_key(
+            &client
+                .throttle_address()
+                .unwrap_or_else(|| "unknown".into()),
+        )
+    });
+    if let Some(key) = &guesses {
+        throttle::reserve(&state.db, key, &throttle::PAIRING).await?;
     }
     let ip = client.ip.map(|ip| ip.to_string());
     let mut tx = state.db.begin().await?;
@@ -85,6 +117,14 @@ pub async fn start(
             return Err(AppError::too_many_attempts(Some(GRANT_SECONDS)));
         }
     }
+    let pairing = match &body.pairing {
+        Some(secret) => Some(
+            phone::take_pairing(&mut tx, secret, GRANT_SECONDS)
+                .await?
+                .ok_or_else(no_pairing)?,
+        ),
+        None => None,
+    };
     let device_code = new_token();
     let mut code = None;
     for _ in 0..5 {
@@ -93,10 +133,11 @@ pub async fn start(
             &mut *tx,
             token_hash(&device_code),
             &candidate,
-            name,
+            &name,
             &ip,
             &client.user_agent,
             GRANT_SECONDS as f64,
+            pairing,
         )
         .await?;
         if inserted.rows_affected() == 1 {
@@ -106,6 +147,9 @@ pub async fn start(
     }
     let code = code.ok_or_else(|| AppError::internal("no free user code in five draws"))?;
     tx.commit().await?;
+    if let Some(key) = &guesses {
+        throttle::refund(&state.db, key).await?;
+    }
     let page = state
         .config
         .public_url
@@ -135,7 +179,7 @@ fn expired() -> AppError {
 }
 
 /// `POST /auth/device/token`: the terminal asks whether its grant was decided. Approved, it gets
-/// its device session's token, once.
+/// its device session's token, once; a phone gets a phone session's pair.
 pub async fn token(
     State(state): State<AppState>,
     client: Client,
@@ -170,20 +214,29 @@ pub async fn token(
     auth::hold_account(&mut tx, &user)
         .await
         .map_err(|_| expired())?;
-    let token =
-        auth::new_device_session(&mut tx, &state.config, user.id, &grant.name, &client).await?;
+    let answer = if grant.phone {
+        // The factor was proved in the browser that approved, not on this phone.
+        let tokens =
+            phone::new_phone_session(&mut tx, &state.config, user.id, &grant.name, &client, false)
+                .await?;
+        SignedIn::phone(tokens, &user)
+    } else {
+        let token =
+            auth::new_device_session(&mut tx, &state.config, user.id, &grant.name, &client).await?;
+        SignedIn::with_token(token, &user)
+    };
     auth::record(&mut tx, user.id, "signed_in", &client).await?;
     tx.commit().await?;
-    Ok(Json(SignedIn::with_token(token, &user)))
+    Ok(Json(answer))
 }
 
 fn no_request() -> AppError {
     AppError::not_found("no such sign-in request, or it expired or was decided")
 }
 
-async fn open_request(state: &AppState, code: &str) -> AppResult<DeviceRequest> {
+async fn open_request(state: &AppState, user: &UserRow, code: &str) -> AppResult<DeviceRequest> {
     let found: Option<DeviceRequest> =
-        store::device::open_request(&state.db, normalize(code)).await?;
+        store::device::open_request(&state.db, normalize(code), user.id).await?;
     let mut found = found.ok_or_else(no_request)?;
     found.user_code = shown(&found.user_code);
     Ok(found)
@@ -196,7 +249,7 @@ pub async fn show(
     Path(code): Path<String>,
 ) -> AppResult<Json<DeviceRequest>> {
     refuse_chat(&user)?;
-    Ok(Json(open_request(&state, &code).await?))
+    Ok(Json(open_request(&state, &user, &code).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -219,7 +272,7 @@ pub async fn approve(
 ) -> AppResult<StatusCode> {
     refuse_chat(&user)?;
     // Before the identity check, which may spend a recovery code on a request that is gone.
-    open_request(&state, &code).await?;
+    open_request(&state, &user, &code).await?;
     confirm_identity(&state, &user, &client, &body.password, body.code.as_deref()).await?;
     decide(&state, &user, &client, &code, true).await
 }
@@ -247,8 +300,10 @@ async fn decide(
     auth::hold_account(&mut tx, user).await?;
     let column = if approve { "approved_at" } else { "denied_at" };
     let decided = store::device::decide_grant(&mut *tx, normalize(code), user.id, column).await?;
-    if decided.rows_affected() == 0 {
-        return Err(no_request());
+    let pairing = decided.ok_or_else(no_request)?;
+    if let Some(pairing) = pairing {
+        let decision = if approve { "approved" } else { "denied" };
+        store::device::decide_pairing(&mut *tx, pairing, decision).await?;
     }
     let kind = if approve {
         "device_approved"

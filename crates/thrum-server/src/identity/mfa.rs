@@ -306,17 +306,24 @@ pub async fn factors(conn: &mut PgConnection, user_id: Uuid) -> AppResult<Factor
     .await?)
 }
 
-/// A ticket's holder knows the password and has five minutes to finish.
-pub async fn new_ticket(conn: &mut PgConnection, user_id: Uuid, cookie: bool) -> AppResult<String> {
+/// A ticket's holder knows the password and has five minutes to finish. `phone` names the
+/// phone session the native app asked for.
+pub async fn new_ticket(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    cookie: bool,
+    phone: Option<&str>,
+) -> AppResult<String> {
     let ticket = new_token();
     sqlx::query(
-        "INSERT INTO mfa_tickets (ticket_hash, user_id, cookie, expires_at) \
-         VALUES ($1, $2, $3, now() + make_interval(mins => $4))",
+        "INSERT INTO mfa_tickets (ticket_hash, user_id, cookie, expires_at, phone) \
+         VALUES ($1, $2, $3, now() + make_interval(mins => $4), $5)",
     )
     .bind(token_hash(&ticket))
     .bind(user_id)
     .bind(cookie)
     .bind(TICKET_MINUTES)
+    .bind(phone)
     .execute(conn)
     .await?;
     Ok(ticket)
@@ -327,11 +334,12 @@ pub struct Ticket {
     pub user_id: Uuid,
     pub cookie: bool,
     pub passkey_state: Option<serde_json::Value>,
+    pub phone: Option<String>,
 }
 
 pub async fn ticket(conn: &mut PgConnection, ticket: &str) -> AppResult<Ticket> {
     let found: Option<Ticket> = sqlx::query_as(
-        "SELECT user_id, cookie, passkey_state FROM mfa_tickets \
+        "SELECT user_id, cookie, passkey_state, phone FROM mfa_tickets \
          WHERE ticket_hash = $1 AND expires_at > now()",
     )
     .bind(token_hash(ticket))
