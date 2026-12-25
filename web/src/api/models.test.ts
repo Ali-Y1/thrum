@@ -58,6 +58,7 @@ import {
   decodeSignInAnswer,
   decodeTotpConfirmed,
   decodeTotpSetup,
+  decodePairing,
   isMfaNeeded,
   decodeFeatureMap,
   decodeMapChange,
@@ -907,6 +908,26 @@ describe('authentication', () => {
     });
     expect(m).toMatchObject({ totp: true, recoveryCodes: 9, totpAvailable: true, passkeysAvailable: false });
     expect(m.passkeys[0].lastUsedAt?.toISOString()).toBe('2026-10-31T09:00:00.000Z');
+  });
+
+  it('reads a pairing, its request only while asked, and refuses a status it does not know', () => {
+    const waiting = decodePairing({ id: 'p', status: 'waiting', expires_at: '2026-12-25T08:10:00Z', request: null });
+    expect(waiting).toEqual({ id: 'p', status: 'waiting', expiresAt: new Date('2026-12-25T08:10:00Z'), request: null });
+    const asked = decodePairing({
+      id: 'p',
+      status: 'asked',
+      expires_at: '2026-12-25T08:10:00Z',
+      request: {
+        user_code: 'BCDF-GHJK',
+        name: 'Pixel 9',
+        ip: null,
+        user_agent: null,
+        created_at: '2026-12-25T08:01:00Z',
+        expires_at: '2026-12-25T08:11:00Z',
+      },
+    });
+    expect(asked.request?.name).toBe('Pixel 9');
+    expect(() => decodePairing({ id: 'p', status: 'lost', expires_at: '2026-12-25T08:10:00Z' })).toThrow(FormatError);
   });
 
   it('reads a TOTP setup, and recovery codes only when the first factor brought them', () => {

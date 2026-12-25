@@ -1,15 +1,14 @@
-// Signed-in state: server, user, orgs and the chosen org. The
-// server, the last org and the device's choices live in localStorage under fixed names.
-// The session itself never does: on the board's own origin it
-// is a cookie this code cannot read, and against another origin a token in memory, gone with
-// the page.
+// Signed-in state: user, orgs and the chosen org. The board is the one that served the page,
+// or `VITE_THRUM_URL`: a browser cannot sign in to another board anyway, its cookie being
+// `SameSite=Strict`. The last org and the device's choices live in localStorage under fixed
+// names. The session itself never does: on the board's own origin it is a cookie this code
+// cannot read, and against another origin a token in memory, gone with the page.
 
 import { ApiError, isSameOrigin, ThrumApi } from '../api/client';
 import { isMfaNeeded, type AuthResult, type Json, type Me, type Org, type Space, type User } from '../api/models';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-export const kServer = 'thrum.server';
 export const kOrg = 'thrum.org';
 export const kTheme = 'thrum.theme';
 /** The space staff look at in org [key], on this device. */
@@ -22,8 +21,9 @@ export const kEpicsFolded = 'thrum.epics-folded';
 export const kMapProject = (key: string) => `thrum.feature-map.${key}`;
 
 /**
- * The server used when none is saved: `VITE_THRUM_URL` when the build names one,
- * else the address the app was served from (the board serves the app itself).
+ * The board this app talks to: `VITE_THRUM_URL` when the build names one, else the address the
+ * app was served from (the board serves the app itself). Nothing typed or saved changes it; a
+ * `thrum.server` an older build saved is ignored.
  */
 export function defaultServerUrl(): string {
   const fromEnv = import.meta.env.VITE_THRUM_URL as string | undefined;
@@ -103,6 +103,8 @@ export interface PendingSignIn {
 export class Session {
   private readonly prefs: SafeStorage;
   private readonly factory: ApiFactory;
+  /** The board, as [defaultServerUrl] names it; tests pass another. */
+  readonly serverUrl: string;
   private listeners = new Set<() => void>();
   /** Moves on every change; React reads it through useSyncExternalStore. */
   version = 0;
@@ -124,9 +126,10 @@ export class Session {
   /** Called when the session ends, so cached reads of the old user go. */
   onSignedOut: (() => void) | null = null;
 
-  constructor(storage: Storage | null, factory: ApiFactory = httpApi) {
+  constructor(storage: Storage | null, factory: ApiFactory = httpApi, server: string = defaultServerUrl()) {
     this.prefs = new SafeStorage(storage);
     this.factory = factory;
+    this.serverUrl = parseServer(server);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -227,10 +230,6 @@ export class Session {
     this.notify();
   }
 
-  get serverUrl(): string {
-    return this.prefs.get(kServer) || defaultServerUrl();
-  }
-
   get isSignedIn(): boolean {
     return this.currentApi != null && this.user != null;
   }
@@ -279,7 +278,7 @@ export class Session {
    * find: its token went with the last page.
    */
   async restore(): Promise<void> {
-    const base = parseServer(this.serverUrl);
+    const base = this.serverUrl;
     if (!isSameOrigin(base)) {
       this.checked = true;
       this.notify();
@@ -302,10 +301,9 @@ export class Session {
    * `POST /auth/login`; throws an ApiError on a refusal. On an account with a second factor
    * nobody is signed in yet: the answer is what `finishSignIn` needs.
    */
-  async signIn(server: string, email: string, password: string): Promise<PendingSignIn | null> {
-    const base = parseServer(server);
+  async signIn(email: string, password: string): Promise<PendingSignIn | null> {
+    const base = this.serverUrl;
     const answer = await this.factory(base, null).login(email, password);
-    this.prefs.set(kServer, base);
     if (isMfaNeeded(answer)) return { server: base, ticket: answer.ticket, methods: answer.methods };
     await this.enter(base, answer);
     return null;
@@ -329,7 +327,7 @@ export class Session {
   async exchange(code: string, item?: string | null): Promise<boolean> {
     let chosen = false;
     await this.whileBusy(async () => {
-      const base = parseServer(this.serverUrl);
+      const base = this.serverUrl;
       await this.enter(base, await this.factory(base, null).exchange(code));
       if (item) {
         const match = this.orgs.find((o) => o.key === orgOf(item));

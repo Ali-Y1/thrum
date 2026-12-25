@@ -35,6 +35,7 @@ import { DecisionsScreen } from '../features/decisions/decisions';
 import { ChatScreen } from '../features/chat/chat';
 import { SecurityScreen } from '../features/account/security';
 import { DeviceScreen } from '../features/account/device';
+import { PhoneScreen } from '../features/account/phone';
 import { RoutineRunScreen, RoutineScreen, RoutinesScreen } from '../features/routines/routines';
 import { FeatureMapScreen } from '../features/feature-map/feature-map';
 import { ConnectScreen } from '../features/account/connect';
@@ -64,6 +65,7 @@ export function AppRoutes() {
       <Route element={<SignedIn />}>
         <Route path="/security" element={<SecurityScreen />} />
         <Route path="/device" element={<DeviceScreen />} />
+        <Route path="/phone" element={<PhoneScreen />} />
         <Route path="/connect" element={<ConnectScreen />} />
         <Route path="/items/new" element={<WithOrg><NewItemScreen /></WithOrg>} />
         <Route path="/items/:key" element={<ItemDetailScreen />} />

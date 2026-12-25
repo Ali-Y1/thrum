@@ -6,6 +6,8 @@ import {
   authEventJson,
   deviceRequestJson,
   deviceSessionJson,
+  newPairingJson,
+  pairingJson,
   featureMapJson,
   itemJson,
   mapChangeJson,
@@ -345,6 +347,23 @@ describe('ThrumApi sign-in and account security', () => {
     await api.denyDevice('BCDF-GHJK');
     expect(board.sent('POST /auth/device/BCDF-GHJK/approve')[0].body).toEqual({ password: 'pw', code: '123456' });
     expect(board.sent('POST /auth/device/BCDF-GHJK/deny')).toHaveLength(1);
+  });
+
+  it('makes a pairing for a phone and reads who asked with it', async () => {
+    const board = new FakeBoard()
+      .on('GET /me/sessions', [{ ...deviceSessionJson(), kind: 'phone', name: 'Pixel 9' }])
+      .on('POST /me/pairings', newPairingJson())
+      .on('GET /me/pairings/pair-1', pairingJson('asked'));
+    const api = apiOf(board);
+    expect((await api.listSessions())[0]).toMatchObject({ kind: 'phone', name: 'Pixel 9' });
+    const made = await api.createPairing();
+    expect(made).toMatchObject({ id: 'pair-1', qr: newPairingJson().qr });
+    expect(JSON.parse(made.payload)).toMatchObject({ thrum: 'pair', board: 'https://board.example' });
+    expect(made.expiresAt).toEqual(new Date('2026-12-25T08:10:00Z'));
+    expect(board.sent('POST /me/pairings')[0].body).toEqual({});
+    const pairing = await api.pairing('pair-1');
+    expect(pairing.status).toBe('asked');
+    expect(pairing.request).toMatchObject({ userCode: 'BCDF-GHJK', name: 'Pixel 9' });
   });
 });
 
