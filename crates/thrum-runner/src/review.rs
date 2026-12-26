@@ -398,11 +398,8 @@ async fn since(dir: &Path, base: &str, refspec: &str, sha: Option<&str>) -> Sinc
                 stop = Stop::Complete;
                 break;
             }
-            if git(dir, &["fetch", "--quiet", step, "origin", refspec])
-                .await
-                .is_err()
-            {
-                stop = Stop::FetchFailed;
+            if let Err(error) = git(dir, &["fetch", "--quiet", step, "origin", refspec]).await {
+                stop = Stop::FetchFailed(git_reason(&error));
                 break;
             }
             missing = gap(dir, base, sha).await;
@@ -455,14 +452,28 @@ enum Gap {
 }
 
 /// Why deepening the clone stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Stop {
     /// Every step ran.
     Deepened,
     /// The clone is not shallow: it holds the whole history.
     Complete,
-    /// A deepening fetch failed.
-    FetchFailed,
+    /// A deepening fetch failed, with the first line of git's reason.
+    FetchFailed(String),
+}
+
+/// The first line of what git said when a command of [`git`] failed, for a reason a person
+/// reads; the command itself is left out.
+fn git_reason(error: &anyhow::Error) -> String {
+    let text = error.to_string();
+    let said = text
+        .split_once(" failed: ")
+        .map_or(text.as_str(), |(_, said)| said);
+    said.lines()
+        .next()
+        .unwrap_or("no reason given")
+        .trim()
+        .to_owned()
 }
 
 /// What the scoped diff since `sha` lacks in the clone at `dir`, if anything: the head, its
@@ -503,13 +514,13 @@ fn whole_reason(sha: &str, base: &str, gap: Gap, stop: Stop) -> String {
     };
     let how = match (stop, gap) {
         (Stop::Complete, Gap::Head | Gap::NotAncestor | Gap::Fold) => {
-            ", and the clone holds the whole history (a force-push)"
+            ", and the clone holds the whole history (a force-push)".to_owned()
         }
-        (Stop::Complete, Gap::Base) => ", and the clone holds the whole history",
-        (Stop::FetchFailed, _) => ", and deepening the clone failed",
-        (Stop::Deepened, Gap::Base) => ", even with the clone deepened",
+        (Stop::Complete, Gap::Base) => ", and the clone holds the whole history".to_owned(),
+        (Stop::FetchFailed(why), _) => format!(", and deepening the clone failed ({why})"),
+        (Stop::Deepened, Gap::Base) => ", even with the clone deepened".to_owned(),
         (Stop::Deepened, _) => {
-            ", even with the clone deepened (a force-push, or a head too far back)"
+            ", even with the clone deepened (a force-push, or a head too far back)".to_owned()
         }
     };
     format!("{what}{how}")
@@ -2129,10 +2140,15 @@ mod scoped_diff_tests {
     fn the_whole_pull_requests_reason_says_what_was_missing_and_how_deepening_ended() {
         let sha = "0123456789abcdef0123456789abcdef01234567";
         assert_eq!(
-            whole_reason(sha, "main", Gap::NotAncestor, Stop::FetchFailed),
+            whole_reason(
+                sha,
+                "main",
+                Gap::NotAncestor,
+                Stop::FetchFailed("fatal: the remote end hung up".to_owned())
+            ),
             format!(
                 "the head the last review read, `{sha}`, is not in the history of HEAD, and \
-                 deepening the clone failed"
+                 deepening the clone failed (fatal: the remote end hung up)"
             )
         );
         assert_eq!(
