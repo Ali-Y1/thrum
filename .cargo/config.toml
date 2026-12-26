@@ -2,3 +2,6 @@
 # in it. Development credentials only; nothing secret.
 [env]
 DATABASE_URL = "postgres://thrum:thrum_dev@localhost:5440/thrum"
+# A test thread gets the 8 MiB the binaries' main threads have: since clap 4.6.10, parsing
+# thrumctl's command tree in a debug build needs more than the default 2 MiB.
+RUST_MIN_STACK = "8388608"
