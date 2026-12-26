@@ -2,7 +2,8 @@
 
 One task store with a standard life cycle, an agent station on every move, one artifact per station
 run. A Rust workspace (rules, protocol, board service, runner) and a React app in `web/`. The plan is
-`docs/PLAN.md` (section 14 lists decisions, section 17 what is built). English only,
+`docs/PLAN.md` (section 14 lists decisions, section 17 what is built); decisions are
+`docs/decisions/ADR-NNNN`. English only,
 in code, docs and artifacts. Push only when asked, never force-push `main`, and keep `.dev/` (accounts,
 tokens, backups) out of the repository.
 
@@ -20,6 +21,7 @@ tokens, backups) out of the repository.
 | `plugins/thrum`, `.claude-plugin/marketplace.json` | the Claude Code plugin: `/board`, `/item`, `/build`, `/station`, `/approve`, `/sendback`, `/say` |
 | `web/` | React (Vite, TypeScript, TanStack Query); `src/app`, `src/features/<feature>`, `src/shared`, `src/api` mirrors docs/api.md; `npm run build` → `web/dist` for `THRUM_APP_DIR` |
 | `docs/api.md` | the HTTP contract; change it with the endpoint, and the app with it |
+| `docs/decisions/` | one ADR per decision, from ADR-0093; how to write one is its README |
 | `schemas/` | generated; the contract the app and other readers use |
 
 ## Gates
@@ -57,7 +59,8 @@ commit it with the change. `generated` fails on a stale file.
   (`deny_unknown_fields`), so an added field is a change too.
 - Validation reports every problem at once (`Result<(), Vec<Error>>`), in a stable order,
   and tests assert the whole list.
-- A behaviour, policy or format decision gets a line in the plan's section 14 in the same commit.
+- A behaviour, policy or format decision gets an ADR in `docs/decisions/` and a line in the plan's
+  section 14 in the same commit.
 - Server: every write happens in one transaction through `board/engine.rs` or a handler's own transaction, with handlers' SQL in `store/`; visibility is
   `Access::can_see` (staff see every item; reporters and testers their space's, never an
   internal one), and a hidden item is
@@ -76,6 +79,6 @@ commit it with the change. `generated` fails on a stale file.
 ## Commits
 
 Conventional Commits: `<type>(<scope>): <subject>`, header at most 100 characters, a body
-saying why, `Co-Authored-By` last. Types: feat, fix,
+saying why, `Decision: ADR-NNNN` when one applies, `Co-Authored-By` last. Types: feat, fix,
 perf, refactor, docs, test, build, ci, chore, revert. Scopes: `lifecycle`, `protocol`,
 `schemas`, `server`, `runner`, `cli`, `plugin`, `app`, `docs`, `repo`.

@@ -37,8 +37,8 @@ query appears inside it. In `web/`, `app` may import `features` and `shared`, an
 
 ## Rules worth knowing
 
-- A behaviour, policy or format decision gets a line in section 14 of `docs/PLAN.md` in the same pull
-  request, saying what was decided and why.
+- A behaviour, policy or format decision gets an ADR in `docs/decisions/` (its README says how) and a
+  line in section 14 of `docs/PLAN.md`, in the same pull request, saying what was decided and why.
 - An endpoint changes together with `docs/api.md` and `web/src/api`.
 - A change to a type in `thrum-protocol` or `thrum-lifecycle` changes `schemas/`: run
   `THRUM_BLESS=1 cargo test -p thrum-protocol --test generated` and commit the diff.
