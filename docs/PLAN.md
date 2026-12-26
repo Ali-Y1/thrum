@@ -282,6 +282,8 @@ built.
 
 ## 14. Decided
 
+One row per ruling. From ADR-0093 on, each has its record in [decisions](decisions/README.md).
+
 | Date | Ruling |
 |---|---|
 | 2026-10-07 | One task store; GitHub as the forge; Jira read-only after an import; Paperclip not used |
