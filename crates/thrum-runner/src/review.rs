@@ -1939,20 +1939,10 @@ mod scoped_diff_tests {
 
         /// A clone as the runner makes one: `--depth 50` of the default branch, then the pull
         /// request's branch fetched as deep and checked out.
-        fn runner_clone(&self, name: &str) -> PathBuf {
+        async fn runner_clone(&self, name: &str) -> PathBuf {
             let clone = self.root.join(name);
             let url = format!("file://{}", self.bare.display());
-            run(
-                &self.root,
-                &[
-                    "clone",
-                    "-q",
-                    "--depth",
-                    "50",
-                    &url,
-                    clone.to_str().unwrap(),
-                ],
-            );
+            crate::run::clone_default(&url, &clone).await.unwrap();
             run(&clone, &["fetch", "-q", "--depth=50", "origin", PR]);
             run(&clone, &["checkout", "-q", "-B", "pr", "origin/pr"]);
             clone
@@ -2185,7 +2175,7 @@ mod scoped_diff_tests {
             &lines(&[(2, "pr 2"), (4, "pr 4"), (9, "base 9")]),
         );
         repo.push("pr");
-        let clone = repo.runner_clone("merged");
+        let clone = repo.runner_clone("merged").await;
         let since = since(&clone, "main", PR, Some(&reviewed)).await;
         let Since::Scoped {
             from,
@@ -2221,7 +2211,7 @@ mod scoped_diff_tests {
         commit(d, "b.rs", "b\n");
         repo.push("pr");
         // Two commits back: in the clone, nothing is fetched.
-        let clone = repo.runner_clone("near");
+        let clone = repo.runner_clone("near").await;
         let shallow = clone.join(".git/shallow");
         let before = std::fs::read_to_string(&shallow).unwrap();
         let near = since(&clone, "main", PR, Some(&reviewed)).await;
@@ -2232,7 +2222,10 @@ mod scoped_diff_tests {
             commit(d, "a.rs", &format!("{n}\n"));
         }
         repo.push("pr");
-        let clone = repo.runner_clone("far");
+        let clone = repo.runner_clone("far").await;
+        // Else git's background maintenance rewrites `.git/shallow` under the deepening fetch.
+        let auto = git(&clone, &["config", "maintenance.auto"]).await;
+        assert_eq!(auto.unwrap(), "false");
         let missing = format!("{reviewed}^{{commit}}");
         assert!(git(&clone, &["cat-file", "-e", &missing]).await.is_err());
         let far = since(&clone, "main", PR, Some(&reviewed)).await;
