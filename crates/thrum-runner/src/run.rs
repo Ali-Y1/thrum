@@ -1389,6 +1389,10 @@ async fn clone(url: &str, git_ref: Option<&str>, target: &Path) -> anyhow::Resul
             .args([
                 "clone",
                 "--quiet",
+                // Kept in the clone's config: git's background maintenance after a fetch may
+                // rewrite `.git/shallow` under the next fetch, which then fails.
+                "--config",
+                "maintenance.auto=false",
                 "--depth",
                 &build::CLONE_DEPTH.to_string(),
                 url,
